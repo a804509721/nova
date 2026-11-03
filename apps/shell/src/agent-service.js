@@ -1,0 +1,685 @@
+// ============================================================
+// 知行 — Agent 执行服务
+// 封装 codex / hermes 两个真实 agent 的进程调用，以及
+// 任务调度（startRun/runOneRequest）、接力协作（runRelay）、
+// 群聊讨论（runDiscuss/stopDiscuss）、审批（pendingApprovals）
+// 依赖注入：factory({ config, store, models, skills, utils }) → agentService
+// ============================================================
+const fs = require('fs');
+const path = require('path');
+const { spawn, execSync } = require('child_process');
+const createDevAgentAdapter = require('./agents/devagent.adapter');
+
+module.exports = function createAgentService({ config, store, models, skills, utils, nodeService }) {
+  const { shellQuote, safeSend, findDanger } = utils;
+  const findModel = models.findModel;
+
+  // ===== 工作区初始化（项目目录 + git 仓库）=====
+  // 目录 = 当前项目根（随项目切换），无项目时退回默认工作区
+  function currentProjectDir() {
+    const { current, projects } = store.listProjects();
+    const cur = projects.find(p => p.id === current);
+    if (!cur) return config.defaultProject;
+    return path.join(config.defaultProject, cur.dir || cur.id);
+  }
+  function ensureWorkspace() {
+    const proj = currentProjectDir();
+    if (!fs.existsSync(proj)) fs.mkdirSync(proj, { recursive: true });
+    if (!fs.existsSync(path.join(proj, '.git'))) {
+      try {
+        execSync('git init -q', { cwd: proj, stdio: ['ignore', 'ignore', 'ignore'] });
+        execSync('git config user.email zhixing@localhost', { cwd: proj, stdio: ['ignore', 'ignore', 'ignore'] });
+        execSync('git config user.name zhixing', { cwd: proj, stdio: ['ignore', 'ignore', 'ignore'] });
+        fs.writeFileSync(path.join(proj, 'README.md'), '# 知行工作区\n');
+        execSync('git add .', { cwd: proj, stdio: ['ignore', 'ignore', 'ignore'] });
+        execSync('git commit -qm init', { cwd: proj, stdio: ['ignore', 'ignore', 'ignore'] });
+      } catch (e) {}
+    }
+  }
+
+  // ===== Codex agent 执行（JSON 事件流，turn.completed 即完成）=====
+  // 定位：把 codex 当作"知行里持续陪伴用户的编程助手"，像飞书对话那样，既能日常问答、也能动手改项目。
+  // codex 真·多轮会话：会话 id 持久化在 conv 的 codexSession 字段{id,project}，跨知行重启也能 resume。
+  // 首轮 exec 建会话抓 thread_id 写回 store；后续轮 exec resume 续聊。
+  // 从 codex item 提取工具名 + 参数（command_execution / function_call / tool_call 三种形态兼容）
+  function extractToolCall(item) {
+    let tool = '';
+    let args = '';
+    if (item.type === 'command_execution') {
+      tool = 'bash';
+      args = item.command || '';
+    } else {
+      tool = item.name || item.command || '';
+      if (item.arguments != null) {
+        try {
+          const a = typeof item.arguments === 'string' ? JSON.parse(item.arguments) : item.arguments;
+          args = a && typeof a === 'object' ? JSON.stringify(a) : String(a);
+        } catch { args = String(item.arguments); }
+      }
+    }
+    return { tool, args };
+  }
+
+  function runCodex(prompt, onDelta, onTool, onDone, convId, onToolCall, dangerHandler) {
+    ensureWorkspace();
+    const proj = currentProjectDir();
+    // 复用会话须满足：已有 id 且所属项目仍是当前项目(切项目视为新会话，避免新旧项目上下文混淆)
+    const conv = convId ? store.getConversation(convId) : null;
+    const sess = conv ? conv.codexSession : null;
+    const existing = (sess && sess.id && sess.project === proj) ? sess : null;
+    // 首轮初始化注入：git 状态 + 知行已存的早期历史(升级前聊过也连贯)；后续轮 codex 自己有真记忆，不再注入
+    let wsState = '';
+    let initialHistory = '';
+    if (!existing) {
+      try {
+        const gopt = { cwd: proj, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
+        const stat = execSync('git diff HEAD --stat', gopt).toString().trim();
+        const por = execSync('git status --porcelain', gopt).toString().trim();
+        wsState = (stat || por)
+          ? ('当前项目改动概览：' + (stat || ('共 ' + por.split('\n').filter(Boolean).length + ' 个文件有未提交改动')))
+          : '当前项目工作区干净（无未提交改动）';
+      } catch (e) { wsState = ''; }
+      if (convId) {
+        try {
+          const c = store.getConversation(convId);
+          const ms = (c && c.messages) || [];
+          const hist = ms.filter(m => (m.role === 'user' || m.role === 'assistant') && m.content).slice(-10)
+            .map(m => `${m.role === 'user' ? '用户' : '助手'}：${String(m.content).slice(0, 800)}`).join('\n');
+          if (hist) initialHistory = `\n\n【本会话此前的对话历史，供开局参考，延续这之前的交流】\n${hist}`;
+        } catch (e) {}
+      }
+    }
+    // 首轮：带"持续编程助手"人设 + 项目状态；后续轮：直接续聊(codex 有真记忆)
+    const effPrompt = existing
+      ? String(prompt || '')
+      : `你是知行里用户在一个项目上长期配合的编程助手（代号 codex）。用自然语言和用户正常对话，就像飞书里的助手和用户聊天一样：
+- 用户问问题，直接清楚、简洁地回答；
+- 用户让你改/写/建/调试/运行项目里的东西，就动手去做，改完后用一两句说明你改了什么、现在什么状态；
+- 保持连贯：后续每一轮都会基于本会话延续，不要把用户当陌生人重新介绍项目；
+- 不要为了显得"在干活"而去动无关文件，专注于用户当下的诉求。
+${wsState ? ('现在项目状态：' + wsState) : ''}${initialHistory}
+
+现在用户的消息：
+${prompt}`;
+    const started = Date.now();
+    let cancelled = false;
+    let activeProc = null;
+
+    function startAttempt(attempt, attemptPrompt) {
+      const sessNow = convId ? (store.getConversation(convId) || {}).codexSession : null;
+      const resumable = (sessNow && sessNow.id && sessNow.project === proj) ? sessNow : existing;
+      const base = resumable
+        ? `exec ${config.codexBin} exec resume --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox ${resumable.id}`
+        : `exec ${config.codexBin} exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox`;
+      let buf = '';
+      let doneSent = false;
+      let sawTurnEnd = false;
+      let pausedForApproval = false;
+      const spawnCmd = `${base} ${shellQuote(attemptPrompt)} < /dev/null`;
+      const env = {
+        ...process.env,
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'safe.directory',
+        GIT_CONFIG_VALUE_0: proj
+      };
+      const proc = spawn('/bin/sh', ['-c', spawnCmd], { cwd: proj, env, stdio: ['ignore', 'pipe', 'pipe'] });
+      activeProc = proc;
+
+      const finish = (code, elapsed) => {
+        if (doneSent) return;
+        doneSent = true;
+        try { onDone(code, elapsed); } catch {}
+        if (sawTurnEnd && !cancelled) { try { proc.kill('SIGKILL'); } catch {} }
+      };
+
+      proc.stdout.on('data', chunk => {
+        buf += chunk.toString('utf8');
+        let idx;
+        while ((idx = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, idx);
+          buf = buf.slice(idx + 1);
+          if (!line.trim()) continue;
+          let evt;
+          try { evt = JSON.parse(line); } catch { onDelta(line + '\n'); continue; }
+          const t = evt.type || '';
+          if (t === 'thread.started') {
+            if (convId && evt.thread_id) {
+              const cur = (store.getConversation(convId) || {}).codexSession;
+              if (!cur || cur.id !== evt.thread_id) store.setConversationMeta(convId, { codexSession: { id: String(evt.thread_id), project: proj } });
+            }
+          } else if (t === 'item.started') {
+            const item = evt.item || {};
+            if (item.type === 'command_execution' || item.type === 'tool_call' || item.type === 'function_call') {
+              const { tool, args } = extractToolCall(item);
+              const id = item.id || item.call_id || ('t' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+              if (onToolCall) onToolCall({ type: 'tool_call', id, tool, args, output: '', status: 'running' });
+              else if (tool) onTool('⚙ ' + (args ? tool + ' ' + args : tool));
+              // 危险命令审批闸：暂停后续解析，等审批结果；保留未解析数据在下一次输出时恢复
+              if (dangerHandler && item.type === 'command_execution' && !pausedForApproval) {
+                const apprCfg = skills.getApprovals() || {};
+                const hit = (apprCfg.enabled && apprCfg.requireConfirm) ? findDanger(args, apprCfg.dangerousKeywords) : null;
+                if (hit) {
+                  pausedForApproval = true;
+                  try { proc.kill('SIGSTOP'); } catch {}
+                  dangerHandler({ id, tool, args, hit, convId: convId || null }).then(allow => {
+                    if (!allow) {
+                      try { proc.kill('SIGKILL'); } catch {}
+                      finish(-2, ((Date.now() - started) / 1000).toFixed(1));
+                    } else {
+                      try { proc.kill('SIGCONT'); } catch {}
+                    }
+                    pausedForApproval = false;
+                  });
+                  break;
+              }
+            }
+          }
+          } else if (t === 'item.completed') {
+            const item = evt.item || {};
+            if (item.type === 'agent_message' && item.text) onDelta(item.text);
+            else if (item.type === 'error') {
+              const m = item.message || '';
+              if (!m.includes('Model metadata')) onTool('✗ ' + m);
+            } else if (item.type === 'command_execution' || item.type === 'tool_call' || item.type === 'function_call') {
+              const { tool, args } = extractToolCall(item);
+              const output = item.output || item.aggregated_output || item.result || '';
+              const id = item.id || item.call_id || ('t' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+              if (onToolCall) onToolCall({ type: 'tool_call', id, tool, args, output: String(output).slice(0, 5000), status: 'done' });
+              else if (tool) onTool('⚙ ' + (args ? tool + ' ' + args : tool));
+            }
+          } else if (t === 'turn.completed') {
+            sawTurnEnd = true;
+            finish(0, ((Date.now() - started) / 1000).toFixed(1));
+          } else if (t === 'turn.failed' || t === 'error') {
+            sawTurnEnd = true;
+            const em = (evt.error && evt.error.message) || evt.message || '';
+            if (em && !em.includes('Model metadata')) onTool('✗ ' + em);
+            finish(-1, ((Date.now() - started) / 1000).toFixed(1));
+          }
+        }
+      });
+      proc.stderr.on('data', chunk => {
+        const s = chunk.toString('utf8').trim();
+        const noise = ['Reading additional input', 'Model metadata', 'request_user_input', 'OutputTextDelta without active item', 'ReasoningSummaryDelta without active item', 'ReasoningSummaryPartAdded without active item'];
+        if (s && !noise.some(n => s.includes(n))) onTool(s);
+      });
+      proc.on('close', code => {
+        if (activeProc === proc) activeProc = null;
+        if (doneSent || sawTurnEnd) {
+          finish(code == null ? 0 : code, ((Date.now() - started) / 1000).toFixed(1));
+          return;
+        }
+        const cleanExitNoCompletion = typeof code !== 'number' || code === 0;
+        if (attempt === 0 && cleanExitNoCompletion && !cancelled) {
+          setTimeout(() => {
+            if (cancelled) return;
+            onTool('⚠️ Codex 流提前中断（exit=' + (code == null ? 'null' : code) + '），已自动续跑一次');
+            startAttempt(1, `上一次执行在上游被截断，但没有产生最终完成事件。请基于当前会话和已有工具结果继续完成任务，不要重复已经说过的内容。原始请求是：${effPrompt}`);
+          }, 200);
+          return;
+        }
+        onTool('✗ codex 异常退出(exit=' + (code == null ? 'null' : code) + ')，未收到完成事件');
+        finish(cleanExitNoCompletion ? -1 : code, ((Date.now() - started) / 1000).toFixed(1));
+      });
+      proc.on('error', err => {
+        if (activeProc === proc) activeProc = null;
+        onTool('✗ 启动失败: ' + err.message);
+        finish(-1, '0');
+      });
+    }
+
+    startAttempt(0, effPrompt);
+    return {
+      kill(signal = 'SIGTERM') {
+        cancelled = true;
+        try { activeProc && activeProc.kill(signal); } catch {}
+      },
+      cancel() {
+        cancelled = true;
+        try { activeProc && activeProc.kill('SIGTERM'); } catch {}
+      }
+    };
+  }
+
+  // ===== Hermes agent 执行（非交互 -z）=====
+  function runHermes(prompt, onDelta, onTool, onDone) {
+    ensureWorkspace();
+    const proc = spawn('/bin/sh', ['-c',
+      `exec ${config.hermesBin} -z ${shellQuote(prompt)} --stream`
+    ], { cwd: currentProjectDir(), env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const started = Date.now();
+    proc.stdout.on('data', chunk => { const s = chunk.toString('utf8'); if (s.trim()) onDelta(s); });
+    proc.stderr.on('data', chunk => { const s = chunk.toString('utf8').trim(); if (s) onTool(s); });
+    proc.on('close', code => { onDone(code, ((Date.now() - started) / 1000).toFixed(1)); });
+    proc.on('error', err => { onTool('✗ 启动失败: ' + err.message); onDone(-1, '0'); });
+    return proc;
+  }
+
+  // ===== dsh (DeepSeek Harness) agent 执行 —— 经宿主 dsh-agent-http 服务（容器内 node20 跑不了 dsh，由宿主 node22 跑 headless）=====
+  const DSH_AGENT_URL = process.env.DSH_AGENT_URL || 'http://172.18.0.1:33082/';
+  function runDsh(prompt, onDelta, onTool, onDone) {
+    const started = Date.now();
+    let doneSent = false, aborted = false;
+    const finish = (code, elapsed) => { if (doneSent) return; doneSent = true; try { onDone(code, elapsed); } catch {} };
+    (async () => {
+      try {
+        const resp = await fetch(DSH_AGENT_URL, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt }), signal: AbortSignal.timeout(600000)
+        });
+        if (!resp.ok || !resp.body) { onTool('✗ dsh 服务异常: HTTP ' + resp.status); finish(-1, ((Date.now()-started)/1000).toFixed(1)); return; }
+        const reader = resp.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let idx;
+          while ((idx = buf.indexOf('\n\n')) >= 0) {
+            const evt = buf.slice(0, idx); buf = buf.slice(idx + 2);
+            const dl = evt.split('\n').find(l => l.startsWith('data: '));
+            if (!dl) continue;
+            let j; try { j = JSON.parse(dl.slice(6)); } catch { continue; }
+            if (j.delta) onDelta(j.delta);
+            else if (j.tool) onTool(j.tool);
+            else if (j.done) finish(j.code ?? 0, j.elapsed ?? ((Date.now()-started)/1000).toFixed(1));
+          }
+        }
+        finish(0, ((Date.now()-started)/1000).toFixed(1));
+      } catch (e) {
+        if (!aborted) { onTool('✗ dsh 调用失败: ' + (e.message || e)); finish(-1, ((Date.now()-started)/1000).toFixed(1)); }
+      }
+    })();
+    return { cancel: () => { aborted = true; } }; // 前端取消：dsh 经宿主跑，无法强杀进程，仅标记停止输出
+  }
+
+  // ===== 远程节点 agent 执行（把任务派给远程机器上的 agent 节点）=====
+  function runOnNode(modelCfg, prompt, onDelta, onTool, onDone) {
+    const cb = {
+      onDelta, onTool, onDone,
+      onError: err => { onTool('✗ ' + err); onDone(-1, '0'); },
+    };
+    return nodeService.runOnNode(modelCfg.nodeId, prompt, modelCfg, cb);
+  }
+
+  // ===== Agent 注册表（动态）：type -> run(modelCfg, prompt, onDelta, onTool, onDone) =====
+  // 早期是写死的 if/else，新 agent 只能改代码→重构为注册表，外部可 registerAgent 热插拔。
+  // 所有 run 统一签名 (modelCfg, prompt, onDelta, onTool, onDone)。
+  const AGENTS = new Map();
+  function registerAgent(type, run) { AGENTS.set(type, run); }
+  const DEFAULT_AGENT = 'codex';
+  // 内置 agent（包装掉旧的 (prompt,...) 签名，统一为 (modelCfg,...)）
+  registerAgent('hermes', (mc, p, d, t, tc, o) => runHermes(p, d, t, o));
+  registerAgent('codex',  (mc, p, d, t, tc, o, conv, dh) => runCodex(p, d, t, o, conv, tc, dh));
+  registerAgent('dsh',    (mc, p, d, t, tc, o) => runDsh(p, d, t, o));
+  registerAgent('node',   (mc, p, d, t, tc, o) => runOnNode(mc, p, d, t, o));
+
+  // ===== devagent 执行器（独立 Python 内核，走 ACP JSON-RPC over stdio）=====
+  // 不把内核代码搬进知行的进程：devagent 崩了只死一个执行器，还能部署到远程节点。
+  const devagent = createDevAgentAdapter({ config, utils });
+  registerAgent('devagent', (mc, p, d, t, tc, o, conv, dh) =>
+    devagent.run(mc, p, d, t, tc, o, conv, dh, currentProjectDir()));
+
+  // 统一执行：查注册表，未知 type 回退默认 agent
+  function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler) {
+    const type = (modelCfg && modelCfg.type) || '';
+    const run = AGENTS.get(type) || AGENTS.get(DEFAULT_AGENT);
+    return run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler);
+  }
+
+  // ===== 群聊上下文：把会话历史注入 prompt，让每个 agent 能看到群里说了什么 =====
+  function buildContext(convId, prompt) {
+    const c = store.getConversation(convId);
+    if (!c || !c.messages || !c.messages.length) return prompt;
+    const prior = c.messages.slice(0, -1); // 排除最后一条（本次用户输入，prompt 已含）
+    if (!prior.length) return prompt;
+    const hist = prior.filter(m => (m.role === 'user' || m.role === 'assistant') && m.content).slice(-20);
+    if (!hist.length) return prompt;
+    const ctx = hist.map(m => {
+      const who = m.model || (m.role === 'user' ? '用户' : 'agent');
+      return `【${who}】${String(m.content).slice(0, 1500)}`;
+    }).join('\n\n');
+    return `【群聊上下文】以下是本会话之前的对话（含其他 agent 的产出，供参考，不要复述已完成内容）：\n${ctx}\n\n【本轮你的任务】\n${prompt}`;
+  }
+
+  // ===== 群聊判断 prompt（三档：寒暄 / 评论 / 明确任务）=====
+  function buildDiscussPrompt(prompt, round, agentName) {
+    const who = agentName ? `你的名字是「${agentName}」。` : '';
+    if (round === 1) {
+      // 第一句：让 agent 自主判断该不该接话（微信式点名）。只有消息明显在叫它 / 只有它能处理时才回，否则明确说"无需我参与"。
+      // 不再强制全员回应，否则问 codex 时 Hermes 也会抢着报到。
+      return `${who}你是一个 AI agent，正在参加一个多 agent 的微信群聊。用户刚发了一句消息，群里所有成员都会收到。
+请先判断这句消息是否在针对你：只有下面情况才适合你回应——
+  1. 消息明确提到了你的名字、或在点你（如"xxx收到请回复"）；
+  2. 消息内容只有你能处理（如点名要你执行的编码任务、专属能力）；
+  3. 你确实有实质性的补充/看法，值得说一句。
+判断依据：如果用户在消息里点名了其他 agent（如"codex 收到请回复""让 dsh 干这个"），那你不是被点的那个，就不要插话。
+【适合回应】就自然简短地说 1-2 句。
+【不适合回应】只回复这一行：——无需我参与——
+绝对不要复述别人，不要强行凑话。用户消息：${prompt}`;
+    }
+    return `（群聊继续深入）话题：${prompt}。基于前面各位的发言，看是否还需要你补充一点有价值的内容；如果已经讲清、不需要你，就只回复：——无需我参与——`;
+  }
+
+  // ===== 判断是否为"面向全体的寒暄"：纯问候/打招呼 → 全员都应回应 =====
+  function isCasualGreeting(prompt) {
+    const s = String(prompt || '').replace(/[，,。.！!？?～~@\s]/g, '').toLowerCase();
+    if (!s || s.length > 14) return false;            // 太长的多半夹带任务/话题，不强行全员
+    if (/(帮我|请|告诉我们|查|写|做|生成|推荐|讨论|介绍|说一下|怎么)/.test(s)) return false; // 夹带任务意图 → 不算纯寒暄
+    return /(大家|各位|你们|朋友|亲).{0,3}(好|早|安|嗨|哈)|^(你好|哈喽|嗨|hi|hello|大家|各位|你们好|早上好|下午好|晚上好|中午好|在吗|都在吗|都在)/i.test(s) || /(好呀|好啊|大家早|早上好|下午好|晚上好)/.test(s);
+  }
+
+  // ===== 判断一条消息是否在点名某 agent（用于决定是否强制其首句回应）=====
+  // 启发式：消息里出现该 agent 的名字/ID/关键子串，或消息放疑似点名单词（@、“收到请回复”等）时仍让模型自己判。
+  // 我们只在"明确是别人的活/明确点名别人"时不强制；其余情况留给模型自主判断。
+  function isAddressedTo(mc, prompt) {
+    try {
+      const s = String(prompt || '').toLowerCase();
+      const name = String(mc.name || mc.id || '').toLowerCase();
+      const id = String(mc.id || '').toLowerCase();
+      // 命中本 agent 的名字/ID 片段
+      const self_hit = (name && s.includes(name)) || (id && s.includes(id));
+      // 命中"别人"的分词：若消息点名了其它 agent，且没同时点我，则不算"点我"
+      const others = { hermes: ['hermes'], codex: ['codex'], dsh: ['dsh'], openclawnode: ['openclaw', 'claw'], deepseek: ['deepseek'], minimax: ['minimax'], ollama: ['ollama', '本地'], huoshan: ['huoshan', '火山'] };
+      let someoneElse = false;
+      for (const [oid, oks] of Object.entries(others)) {
+        if (String(mc.id || '') === oid) continue; // 自己不算别人
+        if (oks.some(o => o && s.includes(o))) someoneElse = true;
+      }
+      if (someoneElse && !self_hit) return false; // 明确叫了别人，不是叫我
+      return self_hit ? true : false; // 没点名任何人 → 不强制（留给模型自主判断）
+    } catch (e) { return false; }
+  }
+
+  // ===== 协作汇总判定：消息带"最终汇总/汇总输出/整合成/收个尾"等收口意图时 =====
+  // 触发后进入"全员先贡献 → 指定汇总者收口成一份最终答案"的流程，避免有的成员退回"无需我参与"、无人收口。
+  function isSummarizeTask(prompt) {
+    const s = String(prompt || '');
+    return /(最终汇总|汇总输出|输出汇总|最终输出|收个尾|收个口|整合成|把大家|综合.*大家|由.{0,6}(汇总|整合)|(汇总|整合).{0,4}最终)/.test(s);
+  }
+
+  // 找到汇总者：优先用户点名的那个 agent（isAddressedTo 命中）；否则默认 Hermes（主汇总者）。
+  function findSummarizer(execs, prompt) {
+    if (!execs || !execs.length) return null;
+    for (const mc of execs) { if (isAddressedTo(mc, prompt)) return mc; }
+    const pref = execs.find(mc => String(mc.id || mc.name || '').toLowerCase().includes('hermes'));
+    return pref || execs[0];
+  }
+
+  // 汇总者是否在该"协作汇总"中既贡献又收口：不需要——汇总者只做最后收口
+  // （反之，若 execs 里除汇总者外就没人了，也允许汇总者先贡献一句再由自己收口，这里留空逻辑，可在 runDiscuss 内按 count 处理）
+
+  // ===== 运行中任务追踪（看板 + 取消） =====
+  // 单个 agent 任务 / 接力 / 群聊 都会注册，前端可查询并停止
+  const runningTasks = new Map(); // convId -> { cancel, info }
+  function trackTask(convId, info, cancel) { runningTasks.set(convId, { cancel, info: { ...info, startedAt: Date.now() } }); }
+  function untrackTask(convId) { runningTasks.delete(convId); }
+  function stopTask(convId) { const t = runningTasks.get(convId); if (t) { try { t.cancel(); } catch {} } }
+  function getRunning() {
+    const now = Date.now();
+    return [...runningTasks.entries()].map(([convId, t]) => ({ convId, ...t.info, elapsed: Math.round((now - t.info.startedAt) / 1000) }));
+  }
+
+  // ===== 项目改动摘要（git diff），任务结束后把改了什么发给用户 =====
+  function projectDiff(projDir) {
+    try {
+      const por = execSync('git status --porcelain', { cwd: projDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+      if (!por) return null;
+      const stat = execSync('git diff HEAD --stat', { cwd: projDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+      const files = por.split('\n').filter(Boolean).length;
+      const text = '📝 **本次改动（未提交）**\n\n' + (stat || ('共 ' + files + ' 个文件有变动')) + '\n\n' + '`' + files + '` 个文件有变动，建议 review 后提交';
+      return { text, files };
+    } catch (e) { return null; }
+  }
+
+  // ===== 待审批任务：id -> { ws, prompt, model, convId } =====
+  const pendingApprovals = new Map();
+  // 并发锁：同一会话同时只允许一条任务在跑，避免抢同一 codex 会话导致上下文错乱
+  const runningConvs = new Set();
+
+  // ===== 单个 agent 任务执行（发出 start、跑 agent、落库+通知）=====
+function startRun(ws, modelCfg, prompt, convId) {
+    // 并发锁：同会话已完成上一条任务前，忽略新消息(避免抢同一 codex 会话)
+    if (convId && runningConvs.has(convId)) {
+      console.log('[agent] convId=' + convId + ' 正在运行，忽略并发消息');
+      safeSend(ws, { type: 'error', text: '上一条任务还没跑完，请等它结束再发。', convId });
+      return { cancel() {} }; // 空的占位 proc，避免上游 trackTask 崩溃
+    }
+    runningConvs.add(convId);
+    // codex 走"真会话记忆"(runCodex 内部用 codex session resume 续聊)，不用静态 buildContext 拼历史
+    // 其它 agent(hermes 等)仍走静态历史注入
+    const sendPrompt = (modelCfg.type === 'codex') ? prompt : buildContext(convId, prompt);
+    store.setConversationStatus(convId, 'running');
+    safeSend(ws, { type: 'start', mode: 'agent', model: modelCfg.id, convId });
+    let full = '';
+    let liveText = '';
+    const flushAssistant = (code = 0, elapsed = '') => {
+      const hasLiveText = !!liveText;
+      const needsFailureNote = code !== 0 && !full;
+      if (hasLiveText || needsFailureNote) {
+        store.appendMessage(convId, {
+          role: 'assistant',
+          content: liveText || '（进程异常退出，没有文本输出）',
+          at: Date.now(), model: modelCfg.id, mode: 'agent', rc: code, elapsed
+        });
+      }
+      if (hasLiveText || needsFailureNote) {
+        liveText = '';
+        safeSend(ws, { type: 'assistant_flush', convId });
+      }
+    };
+    const doneCb = (code, elapsed) => {
+      runningConvs.delete(convId);
+      console.log(`[agent] doneCb model=${modelCfg.id} code=${code} elapsed=${elapsed}`);
+      try {
+        untrackTask(convId);
+        flushAssistant(code, elapsed);
+        store.setConversationStatus(convId, code === 0 ? 'done' : 'failed');
+        if (code === 0) {
+          const d = projectDiff(currentProjectDir());
+          if (d) {
+            store.appendMessage(convId, { role: 'assistant', content: d.text, at: Date.now(), model: modelCfg.id, mode: 'diff', rc: 0 });
+            safeSend(ws, { type: 'diff', convId });
+          }
+        }
+        const notif = store.addNotification('task', code === 0 ? '任务完成' : '任务失败', String(prompt || '').slice(0, 30) + (code === 0 ? ' ✓' : ' ✗'), convId);
+        safeSend(ws, { type: 'done', mode: 'agent', rc: code, elapsed, convId });
+        console.log('[agent] doneCb sent done');
+        safeSend(ws, { type: 'notify', notif });
+      } catch (e) {
+        console.log('[agent] doneCb ERROR: ' + e.message);
+        try { safeSend(ws, { type: 'done', mode: 'agent', rc: code, elapsed, convId }); } catch {}
+      }
+    };
+    const toolCb = tool => { const s = String(tool); store.appendRunLog(convId, { at: Date.now(), kind: 'tool', text: s.slice(0, 300) }); console.log('[tool]', s.slice(0, 200)); safeSend(ws, { type: 'tool', text: tool }); };
+    const toolCallCb = tc => {
+      if (liveText) {
+        store.appendMessage(convId, { role: 'assistant', content: liveText, at: Date.now(), model: modelCfg.id, mode: 'agent' });
+        liveText = '';
+        safeSend(ws, { type: 'assistant_flush', convId });
+      }
+      store.appendRunLog(convId, { at: Date.now(), kind: 'tool_call', text: (tc.tool || '') + (tc.args ? ' ' + tc.args : '') });
+      store.upsertToolCall(convId, tc); // 持久化为会话消息，历史回放可恢复成卡片
+      safeSend(ws, { type: 'tool_call', id: tc.id, tool: tc.tool, args: tc.args, output: tc.output || '', status: tc.status });
+    };
+    // 危险命令审批：命中时弹窗，用户确认返回 Promise<boolean>
+    const dangerHandler = info => new Promise(resolve => {
+      const aid = 'ac' + Date.now() + Math.floor(Math.random() * 999);
+      pendingApprovals.set(aid, { ws, prompt: info.args, model: modelCfg.id, convId, kind: 'command', resolve });
+      safeSend(ws, { type: 'approval', id: aid, prompt: info.args, reason: '命令命中危险关键词「' + info.hit + '」', command: true, convId });
+      // 2 分钟未确认视为拒绝
+      setTimeout(() => {
+        if (pendingApprovals.has(aid)) { pendingApprovals.delete(aid); resolve(false); }
+      }, 120000);
+    });
+    const deltaCb = delta => { full += delta; liveText += delta; safeSend(ws, { type: 'delta', text: delta }); };
+    const proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler);
+    trackTask(convId, { model: modelCfg.id, type: 'agent', prompt: String(prompt).slice(0, 40) }, () => { try { proc && proc.cancel ? proc.cancel() : proc.kill('SIGTERM'); } catch {} });
+    return proc;
+  }
+
+  // ===== 单个请求（接力/群聊内每个 agent 一次），返回 Promise =====
+  function runOneRequest(ws, modelCfg, prompt, convId, mode, opts) {
+    opts = opts || {};
+    return new Promise(resolve => {
+      let full = '';
+      const delta = d => { full += d; safeSend(ws, { type: 'delta', text: d, model: modelCfg.id, mode }); };
+      const tool = t => safeSend(ws, { type: 'tool', text: t });
+      const toolCall = tc => {
+        store.upsertToolCall(convId, tc);
+        safeSend(ws, { type: 'tool_call', id: tc.id, tool: tc.tool, args: tc.args, output: tc.output || '', status: tc.status });
+      };
+      const done = (code, elapsed) => {
+        // skip 判定：仅当回复几乎只有"无需我参与"占位符（去除占位符后无实质内容）才算 skip；
+        // 若 agent 说完占位符后又接话（如"无需我参与...祝你顺利"），应保留其真实内容
+        const stripped = String(full).replace(/——?\s*无需我参与\s*——?/g, '').trim();
+        let skipped = mode === 'discuss' && (!stripped || stripped.length <= 2);
+        if (opts.forceReply) skipped = false; // 强制回应：即使模型说无需参与也保留
+        // 补充轮（silentSkip）的 skip 是正常"无补充"，不显示占位气泡（前端根据 silentSkip 处理）
+        // 节点离线/失败：给明确提示，避免显示吓人的"（无输出）"
+        let content = full || '（无输出）';
+        if (!full && code !== 0) content = '（节点离线，未参与）';
+        store.appendMessage(convId, { role: 'assistant', content, at: Date.now(), model: modelCfg.id, mode: skipped ? 'skip' : mode, rc: code, elapsed });
+        if (mode === 'discuss' || mode === 'relay') safeSend(ws, { type: 'agent_done', model: modelCfg.id, rc: code, elapsed, skipped, silentSkip: !!opts.silentSkip });
+        resolve({ code, full, skipped });
+      };
+      const dangerHandler = info => new Promise(resolve => {
+        const aid = 'ac' + Date.now() + Math.floor(Math.random() * 999);
+        pendingApprovals.set(aid, { ws, prompt: info.args, model: modelCfg.id, convId, kind: 'command', resolve });
+        safeSend(ws, { type: 'approval', id: aid, prompt: info.args, reason: '命令命中危险关键词「' + info.hit + '」', command: true, convId });
+        setTimeout(() => { if (pendingApprovals.has(aid)) { pendingApprovals.delete(aid); resolve(false); } }, 120000);
+      });
+      const p = opts.noContext ? prompt : buildContext(convId, prompt);
+      dispatchRun(modelCfg, p, delta, tool, toolCall, done, convId, dangerHandler);
+    });
+  }
+
+  // ===== 接力协作：依次派给多个 agent，每个基于历史+原始任务执行 =====
+  function runRelay(ws, agents, prompt, convId) {
+    store.setConversationStatus(convId, 'running');
+    safeSend(ws, { type: 'start', mode: 'relay', agents, convId });
+    const rflag = { stop: false };
+    trackTask(convId, { model: agents.join('+'), type: 'relay', prompt: String(prompt).slice(0, 40) }, () => { rflag.stop = true; });
+    (async () => {
+      let failed = null;
+      for (const a of agents) {
+        if (rflag.stop) break;
+        const mc = findModel(a);
+        if (!mc || !mc.canAgent) continue;
+        const r = await runOneRequest(ws, mc, prompt, convId, 'relay');
+        if (r.code !== 0) { failed = a; break; }
+      }
+      untrackTask(convId);
+      store.setConversationStatus(convId, failed ? 'failed' : 'done');
+      const notif = store.addNotification('task', failed ? '接力失败' : '接力完成', failed ? `${failed} 环节出错` : `${agents.length} 个 agent 协作完成 ✓`, convId);
+      safeSend(ws, { type: 'done', mode: 'relay', rc: failed ? -1 : 0, convId });
+      safeSend(ws, { type: 'notify', notif });
+    })();
+  }
+
+  // ===== 群聊讨论：agent 们互相接话 =====
+  const runningDiscusses = new Map(); // convId -> {stop}
+  function runDiscuss(ws, agents, prompt, convId, rounds) {
+    store.setConversationStatus(convId, 'running');
+    safeSend(ws, { type: 'start', mode: 'discuss', agents, rounds, convId });
+    const flag = { stop: false };
+    runningDiscusses.set(convId, flag);
+    trackTask(convId, { model: agents.join('+'), type: 'discuss', prompt: String(prompt).slice(0, 40) }, () => { flag.stop = true; });
+    (async () => {
+      let spoke = 0;
+      const execs = agents.map(a => { const mc = findModel(a); return (mc && mc.canAgent) ? mc : null; }).filter(Boolean);
+      if (rounds <= 1) {
+        // 单轮讨论
+        const greet = isCasualGreeting(prompt);
+        const summarizer = isSummarizeTask(prompt) ? findSummarizer(execs, prompt) : null;
+        if (summarizer) {
+          // ===== 协作汇总模式：全员先各自贡献，最后由指定汇总者收口成一份最终答案 =====
+          const sname = summarizer.name || summarizer.id;
+          let contributed = 0;
+          for (const mc of execs) {
+            if (flag.stop) break;
+            if (mc.id === summarizer.id) continue; // 汇总者留到最后收口
+            const sp = `【群聊协作】用户让大家各出一份，并指定由「${sname}」最终汇总。你作为「${mc.name || mc.id}」现在先贡献一段素材：
+- 围绕用户问题给出你的实质内容（候选、角度、你拿手的一块皆可），2-4 行为宜，不用你自己整理成完整清单；
+- 独立发言，简短、有你自己的味道，不要复述别人。
+不要回"无需我参与"。用户消息：${prompt}`;
+            await runOneRequest(ws, mc, sp, convId, 'discuss', { forceReply: true, noContext: true });
+            contributed++;
+          }
+          if (!flag.stop) {
+            const sp2 = `【群聊最终汇总】你是「${sname}」，负责把大家刚才贡献的内容整合成一份清晰的最终交付给用户（上方群聊历史可见各成员产出）。要求：综合其他成员的贡献，不要只留你自己一套，也不要照搬某一人；最终结果精炼、可直接用/可抄（用户要几注就整理成几注）；言简意赅，结尾直接给结论。用户原始要求：${prompt}`;
+            await runOneRequest(ws, summarizer, sp2, convId, 'discuss', { forceReply: true });
+          }
+          spoke += contributed + (flag.stop ? 0 : 1);
+        } else {
+          // 原有单轮判断逻辑
+          let sub = 1;
+          for (const mc of execs) {
+          if (flag.stop) break;
+          let dpp, rOpts;
+          if (greet) {
+            // 面向全体的寒暄：每个成员都热情回应一句，不让任何人推辞
+dpp = `【群聊寒暄】用户向大家问好。请以「${mc.name || mc.id}」的身份，独立地对用户说一句简短的寒暄（1 句话、像正常群里自然冒泡）。要求独立发言：不要提到或复述其他成员，不要排比式自我介绍，言简意赅、带上你自己惯常的语气和擅长点。不要说"无需我参与"。用户消息：${prompt}`;
+            rOpts = { noContext: true, forceReply: true };
+          } else {
+            dpp = buildDiscussPrompt(prompt, 1, mc.name || mc.id);
+            rOpts = sub === 1 ? { noContext: true } : {};
+          }
+          // 第一句（sub===1）不注入历史相关注判断；后续才注入前面发言
+          let res = await runOneRequest(ws, mc, dpp, convId, 'discuss', rOpts);
+          // 仅当消息确实在点名"本 agent"（或其专属能力）时，才强制首句回应；否则尊重其"无需我参与"的正确判断（避免问 codex 时 Hermes/其他人抢话）
+          if (res.skipped && sub === 1 && isAddressedTo(mc, prompt)) {
+            res = await runOneRequest(ws, mc,
+              `这是群聊，用户明确点名要你（${mc.name || mc.id}）回应。请直接以你自己身份围绕这句话自然说一句（寒暄/看法/祝福皆可，1-2 句）。不要拒绝，不要说"无需我参与"。用户消息：${prompt}`,
+              convId, 'discuss', { noContext: true, forceReply: true });
+          }
+          spoke++;
+          sub++;
+          if (res.code !== 0 && flag.stop) break;
+        }
+        } // 关闭协作汇总的 else
+      } else {
+        // 多轮讨论：顺序跑，后面的人能看到前面人的观点再接话
+        const greet2 = isCasualGreeting(prompt);
+        outer:
+        for (let r = 1; r <= rounds; r++) {
+          for (const mc of execs) {
+            if (flag.stop) break outer;
+            // 首轮（r===1）被点名发言，skip 则仅在"消息点名本 agent"时才强制回应；补充轮（r>1）可正常跳过，不显示占位气泡
+            let dpp, opts2;
+            if (r === 1 && greet2) {
+dpp = `【群聊寒暄】用户向大家问好。请以「${mc.name || mc.id}」的身份，独立地对用户说一句简短的寒暄（1 句话、像正常群里自然冒泡）。要求独立发言：不要提到或复述其他成员，不要排比式自我介绍，言简意赅、带上你自己惯常的语气和擅长点。不要说"无需我参与"。用户消息：${prompt}`;
+              opts2 = { noContext: true, forceReply: true };
+            } else {
+              dpp = buildDiscussPrompt(prompt, r, mc.name || mc.id);
+              opts2 = r === 1 ? { noContext: true } : { silentSkip: true };
+            }
+            const res = await runOneRequest(ws, mc, dpp, convId, 'discuss', opts2);
+            if (res.skipped && r === 1 && isAddressedTo(mc, prompt)) {
+              await runOneRequest(ws, mc,
+                `这是群聊，用户明确点名要你（${mc.name || mc.id}）回应。请直接以你自己身份围绕这句话自然说一句（寒暄/看法/祝福皆可，1-2 句）。不要拒绝，不要说"无需我参与"。用户消息：${prompt}`,
+                convId, 'discuss', { noContext: true, forceReply: true });
+            }
+            spoke++;
+            if (flag.stop) break outer;
+          }
+        }
+      }
+      runningDiscusses.delete(convId);
+      untrackTask(convId);
+      store.setConversationStatus(convId, 'done');
+      const notif = store.addNotification('task', '群聊结束', `共 ${spoke} 次发言 ✓`, convId);
+      safeSend(ws, { type: 'done', mode: 'discuss', rc: 0, convId, spoke });
+      safeSend(ws, { type: 'notify', notif });
+    })();
+  }
+
+  function stopDiscuss(convId) { const f = runningDiscusses.get(convId); if (f) f.stop = true; }
+
+  return {
+    runCodex, runHermes, buildContext, buildDiscussPrompt, startRun,
+    runOneRequest, runRelay, runDiscuss, stopDiscuss, pendingApprovals,
+    stopTask, getRunning, projectDiff, dispatchRun, registerAgent,
+  };
+};

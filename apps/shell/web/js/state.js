@@ -1,0 +1,59 @@
+/* ===== 集中式全局状态 ===== */
+export const state = {
+  ws: null,
+  running: false,
+  cur: null,             // 当前单人回话气泡
+  asstBuf: '',           // 单人流式缓冲
+  currentModel: null,
+  models: [],
+  currentConv: null,
+  msgSeq: 0,             // 当前会话消息渲染序号（删除定位用，与后端存储 index 一致）
+  convs: [],
+  notifs: [],
+  notifSwitch: true,
+  curGroupAgents: null,  // 当前会话绑定的群聊 agent
+  curGroupRounds: 2,
+  curOrchestrate: false,  // 编排模式开关
+  groupMode: false,      // 当前会话是否为群聊模式（顶栏显示群聊标记）
+  thinkingEl: null,
+  modelCfg: [],
+  apprCfg: { enabled:false, requireConfirm:true, dangerousKeywords:[] },
+  modalCloseCb: null,
+  skills: [],            // 知行自维护通用指令
+  hermesSkills: [],      // Hermes 原生技能
+  pendingSkill: null,    // 待提交的 Hermes skill id
+  skillPickerOpen: false,
+  spGroups: [],
+  pendingImages: [],     // 待发送图片：[{ dataUrl, name, w, h }]
+  pendingVideos: [],     // 待发送视频：[{ url, name }]（已上传到服务器后得到的 URL）
+  approvalId: null,
+  rcTimer: null,
+  lastPongAt: Date.now(),
+  multiMode: false,
+  openBubbles: {},       // 多 agent 讨论：按 agent 分流气泡
+  runningTasks: [],      // 运行中任务看板：[{convId, model, type, prompt, elapsed}]
+  runLogs: [],           // 当前会话运行过程（落盘回放缓存）
+  tasks: [],             // 后台任务列表
+  schedules: [],         // 定时任务
+  pendingQueue: (()=>{try{return JSON.parse(localStorage.getItem('zx_pq')||'[]')}catch{return []}})(),
+};
+
+/* DOM 引用缓存（main.js 初始化时填充） */
+export let els = {};
+export function bindEls(){
+  els = {
+    msgs:document.getElementById('msgs'), dot:document.getElementById('dot'), stat:document.getElementById('stat'), input:document.getElementById('q'), send:document.getElementById('send'), connbar:document.getElementById('connbar'),
+    sheet:document.getElementById('sheet'), sheetBody:document.getElementById('sheetBody'), modelSel:document.getElementById('modelSel'), selSec:document.getElementById('selSec'),
+    selName:document.getElementById('selName'), selGrp:document.getElementById('selGrp'), convList:document.getElementById('convList'), newConv:document.getElementById('newConv'),
+    groupBar:document.getElementById('groupBar'), groupAvatars:document.getElementById('groupAvatars'), groupBarSub:document.getElementById('groupBarSub'),
+    notifBadge:document.getElementById('notifBadge'), notifBody:document.getElementById('notifBody'), notifPanel:document.getElementById('notifPanel'),
+    btnRunning:document.getElementById('btnRunning'), runBadge:document.getElementById('runBadge'),
+    fileHead:document.getElementById('fileHead'), fileList:document.getElementById('fileList'),
+    projName:document.getElementById('projName'), projMenu:document.getElementById('projMenu'), projList:document.getElementById('projList'),
+    taskList:document.getElementById('taskList'), attachInput:document.getElementById('attachInput'), attachBtn:document.getElementById('attachBtn'), imgPreview:document.getElementById('imgPreview'),
+    vidPreview:document.getElementById('vidPreview'),
+    memInput:document.getElementById('memInput'), memAdd:document.getElementById('memAdd'), memList:document.getElementById('memList'),
+    gSearch:document.getElementById('gSearch'), gSearchBtn:document.getElementById('gSearchBtn'), searchList:document.getElementById('searchList'),    settingsMenuView:document.getElementById('settingsMenuView'), settingsMenu:document.getElementById('settingsMenu'), settingsPage:document.getElementById('settingsPage'),
+    modal:document.getElementById('modal'), modalTitle:document.getElementById('modalTitle'), modalBody:document.getElementById('modalBody'), modalFoot:document.getElementById('modalFoot'), modalClose:document.getElementById('modalClose'),
+  };
+}

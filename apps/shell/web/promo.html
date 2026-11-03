@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>知行 · 你的 Agent 工作台</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  background:#0d1117;color:#e6edf3;font-size:15px;line-height:1.6;-webkit-text-size-adjust:100%;
+  background-image:radial-gradient(1200px 500px at 50% -100px,rgba(188,132,241,.12),transparent),
+    radial-gradient(800px 400px at 90% 20%,rgba(88,166,255,.08),transparent);
+  min-height:100vh}
+.wrap{max-width:680px;margin:0 auto;padding:0 18px 60px}
+
+/* ---- Hero ---- */
+.hero{padding:52px 0 30px;text-align:center}
+.logo{width:74px;height:74px;margin:0 auto 18px;border-radius:22px;display:flex;align-items:center;justify-content:center;
+  font-size:40px;font-weight:700;color:#fff;
+  background:linear-gradient(135deg,#bc84f1,#58a6ff 60%,#f778ba);
+  box-shadow:0 10px 34px rgba(188,132,241,.35)}
+.hero h1{font-size:26px;font-weight:700;letter-spacing:1px}
+.hero .sub{font-size:15px;color:#8b949e;margin-top:8px}
+.hero .tagline{margin-top:16px;font-size:13px;color:#bc84f1;background:rgba(188,132,241,.1);
+  border:1px solid rgba(188,132,241,.3);display:inline-block;padding:5px 14px;border-radius:20px}
+.hero .badges{margin-top:18px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.hero .pd{font-size:12px;color:#8b949e;background:rgba(139,148,158,.1);border:1px solid rgba(139,148,158,.2);
+  padding:3px 10px;border-radius:12px}
+
+/* ---- Section ---- */
+.sec{margin-top:34px}
+.sec h2{font-size:16px;font-weight:700;color:#fff;display:flex;align-items:center;gap:8px;margin-bottom:14px}
+.sec h2 .ic{font-size:18px}
+.sec h2::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,rgba(188,132,241,.35),transparent);margin-left:6px}
+
+/* ---- Cards ---- */
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.card{background:rgba(22,27,34,.7);border:1px solid rgba(48,54,61,.8);border-radius:14px;padding:16px;
+  backdrop-filter:blur(4px);transition:transform .15s,border-color .15s}
+.card:active{transform:scale(.98)}
+.card .ci{font-size:22px}
+.card .ct{font-size:14px;font-weight:600;color:#fff;margin-top:8px}
+.card .cd{font-size:12px;color:#8b949e;margin-top:4px;line-height:1.5}
+.card.hot{border-color:rgba(188,132,241,.45);background:linear-gradient(160deg,rgba(188,132,241,.13),rgba(22,27,34,.7))}
+.card .cb{margin-top:10px;display:inline-block;font-size:11px;color:#bc84f1;background:rgba(188,132,241,.1);
+  border:1px solid rgba(188,132,241,.3);padding:2px 8px;border-radius:10px}
+
+/* ---- Feature lists ---- */
+.flist{display:flex;flex-direction:column;gap:8px}
+.fitem{display:flex;align-items:center;gap:10px;background:rgba(22,27,34,.6);border:1px solid rgba(48,54,61,.8);
+  border-radius:12px;padding:12px 14px}
+.fitem .fi{font-size:18px;flex-shrink:0}
+.fitem .fb{flex:1}
+.fitem .ft{font-size:13px;font-weight:600;color:#fff}
+.fitem .fd{font-size:12px;color:#8b949e;margin-top:2px}
+
+/* ---- Footer ---- */
+.foot{margin-top:40px;text-align:center;font-size:12px;color:#484f58}
+.foot .btn{display:inline-block;margin-top:14px;padding:11px 30px;border-radius:12px;
+  background:linear-gradient(135deg,#bc84f1,#58a6ff);color:#fff;font-size:14px;font-weight:600;
+  text-decoration:none;box-shadow:0 8px 24px rgba(188,132,241,.3)}
+.foot .ver{margin-top:14px;color:#484f58}
+
+@media (max-width:360px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <div class="logo">知</div>
+    <h1>知行</h1>
+    <div class="sub">你的 Agent 工作台</div>
+    <div class="tagline">不造模型，专接 Agent —— 让每个 Agent 替你干活</div>
+    <div class="badges">
+      <span class="pd">🤖 对接任意 Agent</span>
+      <span class="pd">🔀 多 Agent 编排</span>
+      <span class="pd">🔒 自托管私有</span>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2><span class="ic">🤖</span>对接任意 Agent · 一屏指挥它们干活</h2>
+    <div class="grid">
+      <div class="card hot"><div class="ci">🔌</div><div class="ct">开放对接</div><div class="cd">Codex、Hermes、OpenCode… 把你已有的 Agent 都接进知行，一个入口统一指挥，不再挨个登录。</div><span class="cb">核心</span></div>
+      <div class="card"><div class="ci">💻</div><div class="ct">编码 Agent</div><div class="cd">对接会写代码的 Agent 真执行——改文件、跑命令、部署，干完交付结果。</div></div>
+      <div class="card"><div class="ci">⚡</div><div class="ct">运维 Agent</div><div class="cd">对接处理系统命令、脚本、自动化的 Agent，命令行操作交给它。</div></div>
+      <div class="card"><div class="ci">🧭</div><div class="ct">智能路由</div><div class="cd">知行看任务自主判断派给哪个 Agent——写代码、查资料、跑命令各归其位。</div></div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2><span class="ic">🤝</span>Agent 协作 · 一个人干不完，让一群 Agent 一起</h2>
+    <div class="grid">
+      <div class="card hot"><div class="ci">💬</div><div class="ct">群聊协作</div><div class="cd">多个 Agent 同群接话、各自接活，围绕一个任务分工配合。</div><span class="cb">编排</span></div>
+      <div class="card"><div class="ci">▶</div><div class="ct">接力执行</div><div class="cd">一个任务依次交给多个 Agent，前一步的结果喂给下一步。</div></div>
+      <div class="card"><div class="ci">📋</div><div class="ct">后台任务</div><div class="cd">长任务丢后台跑，断网切后台不丢，随时回来收结果。</div></div>
+      <div class="card"><div class="ci">⏰</div><div class="ct">定时任务</div><div class="cd">按 cron 让 Agent 自动干活，定时巡检、自动出报告。</div></div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2><span class="ic">⚙</span>工作台 · 让 Agent 融入你的工作流</h2>
+    <div class="flist">
+      <div class="fitem"><div class="fi">🧠</div><div class="fb"><div class="ft">记忆 + 全局检索</div><div class="fd">跨会话记住常驻信息，全局搜历史，Agent 不用被重复交代。</div></div></div>
+      <div class="fitem"><div class="fi">🖥</div><div class="fb"><div class="ft">内置终端</div><div class="fd">像 SSH 一样直接操作你的服务器，想自己动手时随时敲命令。</div></div></div>
+      <div class="fitem"><div class="fi">📁</div><div class="fb"><div class="ft">工作区 / 项目管理</div><div class="fd">多项目隔离，每个 Agent 有独立干活目录，文件一目了然。</div></div></div>
+      <div class="fitem"><div class="fi">⚡</div><div class="fb"><div class="ft">快捷指令</div><div class="fd">「/」触发预设指令，一键调度 Agent 执行你常用的工作流。</div></div></div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2><span class="ic">🔧</span>底层 · 引擎随你换</h2>
+    <div class="flist">
+      <div class="fitem"><div class="fi">🔀</div><div class="fb"><div class="ft">多模型可切换</div><div class="fd">Agent 背后的模型引擎随意换，不锁死任何一家。</div></div></div>
+      <div class="fitem"><div class="fi">🔒</div><div class="fb"><div class="ft">自托管私有</div><div class="fd">部署在你自己的服务器，数据和 Agent 都在你手里。</div></div></div>
+      <div class="fitem"><div class="fi">📝</div><div class="fb"><div class="ft">Markdown + 代码高亮</div><div class="fd">Agent 的汇报渲染清晰排版，代码自动着色，一键复制。</div></div></div>
+    </div>
+  </div>
+
+  <div class="foot">
+    <div class="btn">开始使用</div>
+    <div class="ver">知行 · Agent 工作台</div>
+  </div>
+</div>
+</body>
+</html>

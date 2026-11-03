@@ -1,0 +1,209 @@
+/* ===== 任务中心：后台任务列表 + 新建/重跑/取消/删除 ===== */
+import { state, els } from '../state.js';
+import { esc, fmtTime, agentColor } from '../utils.js';
+import { api } from '../api.js';
+import { openModal, closeModal } from '../modal.js';
+import { openConv } from './conv.js';
+import { addPlan, addErr } from './chat.js';
+
+const ST = {
+  queued: { t: '排队中', c: 'st-q' },
+  running: { t: '运行中', c: 'st-r' },
+  done: { t: '完成', c: 'st-d' },
+  failed: { t: '失败', c: 'st-f' },
+  cancelled: { t: '已取消', c: 'st-c' },
+};
+
+export async function loadTasks(){
+  try{
+    const r=await api.tasks();
+    state.tasks=await r;
+    renderTasks();
+  }catch{ addErr('任务列表加载失败'); }
+}
+
+export function renderTasks(){
+  if(!state.tasks||!state.tasks.length){els.taskList.innerHTML='<div class="empty"><span class="eico">📋</span>暂无后台任务，点「新建」提交一个长任务</div>';return}
+  els.taskList.innerHTML=state.tasks.map(t=>{
+    const st=ST[t.status]||{t:t.status,c:'st-c'};
+    const m=(state.models.find(mm=>mm.id===t.model)||{name:t.model}).name;
+    const prompt=esc(t.prompt||'').length>60?esc(t.prompt).slice(0,60)+'…':esc(t.prompt||'');
+    const time=t.finishedAt?fmtTime(t.finishedAt):fmtTime(t.createdAt);
+    const res=t.resultPreview?`<div class="tk-res">${esc(t.resultPreview)}</div>`:'';
+    const canCancel=(t.status==='queued'||t.status==='running');
+    const canRetry=(t.status==='done'||t.status==='failed'||t.status==='cancelled');
+    return `<div class="taskcard" data-id="${t.id}">
+      <div class="tc-top">
+        <span class="tk-badge ${st.c}">${st.t}</span>
+        <span class="tk-model">${esc(m)}</span>
+        <span class="tk-el">${t.elapsed?('耗时 '+t.elapsed+'s'):''}</span>
+        <span class="tk-time">${time}</span>
+      </div>
+      <div class="tk-prompt">${prompt}</div>
+      ${res}
+      <div class="tk-actions">
+        ${canRetry?'<button class="tk-btn" data-act="retry">↻ 重跑</button>':''}
+        ${canCancel?'<button class="tk-btn" data-act="cancel">⏹ 取消</button>':''}
+        <button class="tk-btn danger" data-act="del">✕ 删除</button>
+      </div>
+    </div>`;
+  }).join('');
+  els.taskList.querySelectorAll('.taskcard').forEach(card=>{
+    card.querySelectorAll('[data-act]').forEach(btn=>{
+      btn.onclick=async e=>{
+        e.stopPropagation();
+        const id=card.dataset.id;const act=btn.dataset.act;
+        if(act==='del'){await api.delTask(id);loadTasks();}
+        else if(act==='cancel'){await api.cancelTask(id);loadTasks();}
+        else if(act==='retry'){await api.retryTask(id);addPlan('↻ 已重新提交任务');loadTasks();}
+      };
+    });
+    card.onclick=()=>{ if(card.dataset.conv)openConv(card.dataset.conv); };
+  });
+}
+
+/* ===== 新建后台任务 ===== */
+function openNewTask(){
+  const models=state.models.filter(m=>m.canAgent||m.canChat);
+  if(!models.length){addErr('没有可用模型');return;}
+  const opts=models.map(m=>`<option value="${m.id}">${esc(m.name)}${m.canAgent?'（可执行）':''}</option>`).join('');
+  openModal('📋 新建后台任务',
+    '<div class="mfield"><label>模型</label><select id="ntModel">'+opts+'</select></div>'+
+    '<div class="mfield"><label>任务内容</label><textarea id="ntPrompt" rows="4" placeholder="交给 agent 在后台执行，切后台/断网也不丢…"></textarea></div>'+
+    '<div class="mfield" style="font-size:12px;color:var(--mut)">提交后由后台执行器排队执行，结果自动落盘并通知。</div>',
+    '<button class="btn-primary" id="ntSubmit">提交任务</button>');
+  document.getElementById('ntSubmit').onclick=async()=>{
+    const model=document.getElementById('ntModel').value;
+    const prompt=document.getElementById('ntPrompt').value.trim();
+    if(!prompt)return;
+    closeModal();
+    try{
+      await api.newTask({model,prompt,convId:state.currentConv||null});
+      addPlan('📋 后台任务已提交 → '+esc(model));
+      loadTasks();
+    }catch{addErr('提交失败');}
+  };
+}
+
+export function initTasks(){
+  els.taskList=document.getElementById('taskList');
+  els.btnTemplates=document.getElementById('btnTemplates');
+  state.tasks=[];
+  document.getElementById('newTask').onclick=openNewTask;
+  if(els.btnTemplates)els.btnTemplates.onclick=openTemplates;
+}
+/* ===== 任务模板 / 配方库 ===== */
+async function openTemplates(){
+  let list=[];
+  try{ list=await api.templates(); }catch{ addErr('模板加载失败'); return; }
+  renderTemplates(list);
+}
+
+function renderTemplates(list){
+  const head='<div style="display:flex;justify-content:flex-end;margin-bottom:10px"><button class="btn-primary" id="tplNew">＋ 新建模板</button></div>';
+  const body=list&&list.length
+    ? list.map(t=>`
+        <div class="tpl-item" data-id="${esc(t.id)}">
+          <div class="tpl-head">
+            <span class="tpl-name">${esc(t.name)}</span>
+            <span class="tpl-model">${esc((state.models.find(mm=>mm.id===t.model)||{name:t.model}).name)}</span>
+          </div>
+          ${t.desc?`<div class="tpl-desc">${esc(t.desc)}</div>`:''}
+          <div class="tpl-meta">
+            <span class="tpl-param">${(t.params&&t.params.length)?t.params.length+' 个参数':'无参数'}</span>
+            <span class="tpl-time">${esc(fmtTime(t.at))}</span>
+          </div>
+          <div class="tpl-actions">
+            <button class="tpl-btn primary" data-run="${esc(t.id)}">▶ 执行</button>
+            <button class="tpl-btn danger" data-del="${esc(t.id)}">✕ 删除</button>
+          </div>
+        </div>
+      `).join('')
+    : '<div class="empty"><span class="eico">📑</span>暂无模板，点上方「＋ 新建模板」创建第一个</div>';
+  openModal('📑 任务模板 / 配方库', head+'<div class="tpl-list" id="tplList">'+body+'</div>','<button class="btn-primary" id="tplClose">关闭</button>');
+  document.getElementById('tplClose').onclick=closeModal;
+  document.getElementById('tplNew').onclick=()=>{ openNewTemplate(); };
+  const listEl=document.getElementById('tplList');
+  listEl.querySelectorAll('[data-run]').forEach(b=>{
+    b.onclick=()=>{ const t=list.find(x=>x.id===b.dataset.run); if(t)openRunTemplate(t); };
+  });
+  listEl.querySelectorAll('[data-del]').forEach(b=>{
+    b.onclick=async()=>{
+      if(!confirm('删除这个模板？')) return;
+      try{ await api.delTemplate(b.dataset.del); addPlan('📑 模板已删除'); openTemplates(); }catch{ addErr('删除失败'); }
+    };
+  });
+}
+
+function openNewTemplate(){
+  const models=state.models.filter(m=>m.canAgent||m.canChat);
+  if(!models.length){ addErr('没有可用模型'); return; }
+  const defaultModel=models.find(m=>m.id==='codex')?models.find(m=>m.id==='codex').id:models[0].id;
+  const opts=models.map(m=>`<option value="${esc(m.id)}" ${m.id===defaultModel?'selected':''}>${esc(m.name)}${m.canAgent?'（可执行）':''}</option>`).join('');
+  openModal('📑 新建模板',
+    '<div class="mfield"><label>名称</label><input type="text" id="tplName" placeholder="给模板起个名字"></div>'+
+    '<div class="mfield"><label>描述（可选）</label><input type="text" id="tplDesc" placeholder="模板用途说明"></div>'+
+    '<div class="mfield"><label>模型</label><select id="tplModel">'+opts+'</select></div>'+
+    '<div class="mfield"><label>模板内容</label><textarea id="tplPrompt" rows="5" placeholder="支持 {{变量名}} 占位符"></textarea></div>'+
+    '<div class="mfield"><label>参数列表（可选，一行一个）</label><textarea id="tplParams" rows="3" placeholder="变量名:标签:默认值&#10;例如：&#10;topic:主题:人工智能&#10;count:数量:3"></textarea></div>',
+    '<button id="tplCancel">取消</button><button class="btn-primary" id="tplSubmit">创建</button>');
+  document.getElementById('tplCancel').onclick=closeModal;
+  document.getElementById('tplSubmit').onclick=async()=>{
+    const name=document.getElementById('tplName').value.trim();
+    const desc=document.getElementById('tplDesc').value.trim();
+    const model=document.getElementById('tplModel').value;
+    const prompt=document.getElementById('tplPrompt').value.trim();
+    const paramsRaw=document.getElementById('tplParams').value.trim();
+    if(!name){ addErr('名称不能为空'); return; }
+    if(!prompt){ addErr('模板内容不能为空'); return; }
+    const params=parseTplParams(paramsRaw);
+    try{
+      await api.newTemplate({name,desc,model,prompt,params});
+      closeModal();
+      addPlan('📑 模板「'+name+'」已创建');
+      openTemplates();
+    }catch{ addErr('创建失败'); }
+  };
+}
+
+function parseTplParams(raw){
+  if(!raw) return [];
+  const out=[];
+  raw.split('\n').forEach(line=>{
+    line=line.trim();
+    if(!line) return;
+    const parts=line.split(':').map(s=>s.trim());
+    const name=parts[0]||'';
+    if(!name) return;
+    out.push({
+      name,
+      label: parts[1] || name,
+      placeholder: parts[1] || name,
+      default: parts[2] || '',
+    });
+  });
+  return out;
+}
+
+function openRunTemplate(t){
+  const params=Array.isArray(t.params)?t.params:[];
+  const preview='<div class="mfield"><label>模板预览</label><div class="tpl-preview">'+esc(t.prompt||'')+'</div></div>';
+  const fields=params.length
+    ? params.map(p=>
+        '<div class="mfield"><label>'+esc(p.label||p.name)+'</label><input type="text" id="tplRun_'+esc(p.name)+'" placeholder="'+esc(p.placeholder||p.label||p.name)+'" value="'+esc(p.default||'')+'"></div>'
+      ).join('')
+    : '<div class="mfield" style="font-size:12px;color:var(--mut)">该模板无参数，直接提交即可。</div>';
+  openModal('📑 执行模板：'+esc(t.name), preview+fields,
+    '<button id="tplRunCancel">取消</button><button class="btn-primary" id="tplRunSubmit">提交后台任务</button>');
+  document.getElementById('tplRunCancel').onclick=closeModal;
+  document.getElementById('tplRunSubmit').onclick=async()=>{
+    const values={};
+    params.forEach(p=>{ values[p.name]=document.getElementById('tplRun_'+p.name).value; });
+    closeModal();
+    try{
+      await api.runTemplate(t.id, values, state.currentConv||null);
+      addPlan('📑 已用模板提交任务');
+      loadTasks();
+    }catch{ addErr('提交失败'); }
+  };
+}

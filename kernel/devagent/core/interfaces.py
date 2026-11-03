@@ -1,0 +1,208 @@
+"""Core interfaces - implement these to extend DevAgent"""
+from __future__ import annotations
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import AsyncIterator, Any
+import time
+
+
+class AgentMode(str, Enum):
+    """Agent execution modes."""
+    PLAN = "plan"      # Analyze → create plan → execute step by step
+    AGENT = "agent"    # Normal: think → act → observe loop
+    YOLO = "yolo"      # Auto-approve all tool calls, no confirmations
+
+
+class Role(str, Enum):
+    SYSTEM = "system"
+    USER = "user"
+    ASSISTANT = "assistant"
+    TOOL = "tool"
+
+
+@dataclass
+class Message:
+    role: Role
+    content: str | list[dict]  # str for text, list for multimodal (vision)
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    tool_call_id: str | None = None
+    name: str | None = None
+    reasoning: str | None = None  # thinking/reasoning content
+    images: list[str] = field(default_factory=list)  # base64-encoded images or URLs
+    timestamp: float = field(default_factory=time.time)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ToolCall:
+    id: str
+    name: str
+    arguments: dict[str, Any]
+
+
+@dataclass
+class ToolResult:
+    content: str
+    is_error: bool = False
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class StreamChunk:
+    """A chunk from model streaming"""
+    delta: str = ""
+    reasoning_delta: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    done: bool = False
+    usage: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass
+class ModelInfo:
+    """Information about a model"""
+    id: str
+    name: str
+    provider: str
+    context_length: int = 128000
+    supports_tools: bool = True
+    supports_streaming: bool = True
+    supports_reasoning: bool = False
+    supports_vision: bool = False
+    cost_per_1k_input: float = 0.0
+    cost_per_1k_output: float = 0.0
+
+
+@dataclass
+class AgentConfig:
+    """Agent configuration"""
+    model: str = "auto"
+    max_iterations: int = 50
+    max_tokens: int = 16384  # Increased from 4096 for longer responses
+    temperature: float = 0.0
+    system_prompt: str = ""
+    auto_approve: bool = False  # YOLO mode
+    mode: AgentMode = AgentMode.AGENT
+    workspace: str = "."
+    rules: list[str] = field(default_factory=list)
+
+
+# ===== Abstract Base Classes =====
+
+class Provider(ABC):
+    """LLM Provider interface - implement this to add a new model provider"""
+
+    @abstractmethod
+    def name(self) -> str:
+        """Provider name"""
+        ...
+
+    @abstractmethod
+    async def chat(
+        self, messages: list[Message], tools: list[dict] | None = None, config: AgentConfig | None = None
+    ) -> Message:
+        """Non-streaming chat completion"""
+        ...
+
+    @abstractmethod
+    async def stream(
+        self, messages: list[Message], tools: list[dict] | None = None, config: AgentConfig | None = None
+    ) -> AsyncIterator[StreamChunk]:
+        """Streaming chat completion"""
+        ...
+
+    @abstractmethod
+    def models(self) -> list[ModelInfo]:
+        """List available models"""
+        ...
+
+    def supports_model(self, model_id: str) -> bool:
+        """Check if this provider supports a model"""
+        return any(m.id == model_id for m in self.models())
+
+
+class Tool(ABC):
+    """Tool interface - implement this to add a new tool"""
+
+    @abstractmethod
+    def name(self) -> str:
+        """Tool name (used in function calls)"""
+        ...
+
+    @abstractmethod
+    def description(self) -> str:
+        """Human-readable description"""
+        ...
+
+    @abstractmethod
+    def parameters_schema(self) -> dict:
+        """JSON Schema for parameters"""
+        ...
+
+    @abstractmethod
+    async def execute(self, args: dict[str, Any], context: dict[str, Any]) -> ToolResult:
+        """Execute the tool"""
+        ...
+
+    def needs_approval(self) -> bool:
+        """Whether this tool needs user approval before execution"""
+        return False
+
+    def to_openai_schema(self) -> dict:
+        """Convert to OpenAI function calling schema"""
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": self.description(),
+                "parameters": self.parameters_schema(),
+            }
+        }
+
+
+class SessionStore(ABC):
+    """Session persistence interface"""
+
+    @abstractmethod
+    async def save(self, session_id: str, messages: list[Message], metadata: dict) -> None:
+        ...
+
+    @abstractmethod
+    async def load(self, session_id: str) -> tuple[list[Message], dict] | None:
+        ...
+
+    @abstractmethod
+    async def list_sessions(self) -> list[dict]:
+        ...
+
+    @abstractmethod
+    async def delete(self, session_id: str) -> None:
+        ...
+
+
+class Plugin(ABC):
+    """Plugin interface - implement this to create extensions"""
+
+    @abstractmethod
+    def name(self) -> str:
+        ...
+
+    @abstractmethod
+    def version(self) -> str:
+        ...
+
+    def tools(self) -> list[Tool]:
+        """Tools provided by this plugin"""
+        return []
+
+    def providers(self) -> list[Provider]:
+        """Providers provided by this plugin"""
+        return []
+
+    async def init(self, app_context: dict) -> None:
+        """Initialize the plugin"""
+        pass
+
+    async def shutdown(self) -> None:
+        """Cleanup when the plugin is unloaded"""
+        pass

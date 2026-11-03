@@ -1,0 +1,261 @@
+/* ===== 会话列表 + 模型选择器 + 新建会话 ===== */
+import { state, els } from '../state.js';
+import { esc, statusBadge, fmtTime, modelName, agentAvatar, agentAvatarClass } from '../utils.js';
+import { api } from '../api.js';
+import { switchView, addAsst, addUser, addToolCall, setStat, contentToParts, updateImgBtnState, renderMarkdown } from './chat.js';
+import { sendGroupMembers } from '../ws.js';
+
+/* ===== 会话列表 ===== */
+export async function loadConvs(){
+  const r=await api.conversations();state.convs=await r;
+  if(!state.convs.length){els.convList.innerHTML='<div class="empty"><span class="eico">💬</span>暂无会话，点上方「新建」开始</div>';return}
+  els.convList.innerHTML=state.convs.map(c=>{
+    const time=fmtTime(c.updatedAt);
+    const isGroup=!!(c.groupAgents&&c.groupAgents.length);
+    const mlabel=isGroup
+      ?'💬 群聊 · '+c.groupAgents.map(id=>modelName(state.models,id)).join(' + ')
+      :modelName(state.models,c.model);
+    let preview='';
+    if(c.lastMsg!=null){
+      let lm=c.lastMsg;
+      if(Array.isArray(lm)){
+        const t=lm.filter(p=>p&&p.type==='text'&&p.text).map(p=>p.text).join(' ');
+        const hasImg=lm.some(p=>p&&p.type==='image_url');
+        lm=(t?t+' ':'')+(hasImg?'[图片]':'');
+        if(!lm)lm='[图片]';
+      }
+      preview=String(lm).replace(/\s+/g,' ').slice(0,28);
+    }
+    return `<div class="convitem ${isGroup?'group':''} ${c.id===state.currentConv?'active':''}" data-id="${c.id}">
+      <div class="ct"><div class="ctitle">${esc(c.title)} ${statusBadge(c.status)} ${isGroup?'<span class="cgroup">群聊</span>':'<span class="cmodel">'+esc(mlabel)+'</span>'}</div>
+      <div class="cmeta">${isGroup?esc(mlabel)+' · ':''}${preview?esc(preview)+' · ':''}${c.messageCount} 条 · ${time}</div></div>
+      <button class="del" data-del="${c.id}">✕</button></div>`;
+  }).join('');
+  els.convList.querySelectorAll('.convitem').forEach(el=>{
+    el.onclick=e=>{if(e.target.dataset.del)return;openConv(el.dataset.id)};
+  });
+  els.convList.querySelectorAll('.del').forEach(el=>{
+    el.onclick=async e=>{e.stopPropagation();
+      await api.delConversation(el.dataset.del);
+      if(state.currentConv===el.dataset.del)state.currentConv=null;
+      loadConvs();
+    };
+  });
+}
+
+export async function openConv(id){
+  state.currentConv=id;
+  state.msgSeq=0;
+  const r=await api.conversation(id);const c=await r;
+  if(!c||!c.id){addErr('会话不存在或已删除');return}
+  els.msgs.innerHTML='';
+  if(c.model&&state.models.some(mm=>mm.id===c.model)){state.currentModel=c.model;renderModelSel();}
+  if(c.groupAgents&&c.groupAgents.length){
+    state.curGroupAgents=c.groupAgents;state.curGroupRounds=2;state.groupMode=true;
+    const names=c.groupAgents.map(id=>modelName(state.models,id)).join(' + ');
+    setStat('群聊：'+names+(c.groupAgents.length<2?'（成员不足）':'（消息全员可见，自主判断谁接）'),'live');
+    els.groupBar.style.display='flex';
+    renderGroupAvatars();
+    renderModelSel(); // 群聊时顶栏显示群聊标记，隐藏单 agent 误导
+  }else{state.curGroupAgents=null;state.groupMode=false;setStat('已连接','live');els.groupBar.style.display='none';renderModelSel();}
+  document.getElementById('discussBar')&&(document.getElementById('discussBar').style.display='none');
+  (c.messages||[]).forEach(m=>{
+    if(m.role==='user')addUser(m.content); // contentToParts 内部兼容 string / 数组 / {text,hasImage}
+    else if(m.role==='tool'){
+      if(!(m.tool||m.args||m.output))return;
+      addToolCall({ id: m.tcId || m.id, tool: m.tool, args: m.args, output: m.output, status: m.status || 'done' });
+    }
+    else if(m.role==='assistant'&&m.mode!=='skip'&&m.content!=='（无文本输出）'){
+      const p=contentToParts(m.content);
+      const el=addAsst(p.text,{model:m.model,mode:m.mode,rc:m.rc,elapsed:m.elapsed});
+      // 历史回放同样做 markdown 渲染（与实时消息一致）
+      const at=el&&el.querySelector('.at');
+      if(at)renderMarkdown(at);
+    }
+  });
+  // 运行过程回放（落盘的 tool 调用序列，可折叠）
+  if(c.runLogs&&c.runLogs.length){
+    const rblock=document.createElement('div');rblock.className='runlog';
+    rblock.innerHTML='<div class="runlog-t">⚙ 运行过程（'+c.runLogs.length+' 条）<span class="rl-toggle">▸</span></div><div class="runlog-b" style="display:none"></div>';
+    const body=rblock.querySelector('.runlog-b');
+    body.innerHTML=c.runLogs.map(l=>{
+      let t='--:--:--';try{t=new Date(l.at).toTimeString().slice(0,8);}catch{}
+      return '<div class="rl-item"><span class="rl-time">'+t+'</span><span class="rl-text">'+esc(l.text)+'</span></div>';
+    }).join('');
+    rblock.querySelector('.runlog-t').onclick=()=>{const b=rblock.querySelector('.runlog-b');const show=b.style.display==='none';b.style.display=show?'':'none';rblock.querySelector('.rl-toggle').textContent=show?'▾':'▸';};
+    els.msgs.appendChild(rblock);
+  }
+  switchView('Chat');
+  loadConvs();
+  updateImgBtnState();
+}
+
+/* ===== 模型选择器 ===== */
+export function renderModelSel(){
+  if(state.groupMode){
+    els.selName.textContent='💬 群聊';
+    els.selSec.textContent='多人';
+    els.selGrp.textContent=state.curGroupAgents?state.curGroupAgents.length+'人':'';
+    return;
+  }
+  const m=state.models.find(mm=>mm.id===state.currentModel)||{};
+  els.selName.textContent=state.currentModel==='auto'?'🤖 智能路由':(m.name||'选择模型');
+  els.selSec.textContent=state.currentModel==='auto'?'路由':(m.canAgent?'Agent':'模型');
+  els.selGrp.textContent=state.currentModel==='auto'?'自动':(m.group||'');
+}
+
+function groupModels(list){
+  const groups={};
+  list.forEach(m=>{const g=m.group||'其他';(groups[g]=groups[g]||[]).push(m)});
+  return Object.keys(groups).map(g=>
+    '<div class="sheetgrp">'+esc(g)+'</div>'+groups[g].map(m=>
+      `<div class="sheetopt ${m.id===state.currentModel?'sel':''}" data-id="${m.id}">
+        <span class="nm">${esc(m.name)}${m.canAgent?'<span class="tag">干</span>':''}</span>
+        <span class="ck">✓</span></div>`
+    ).join('')
+  ).join('');
+}
+
+export function buildSheet(){
+  const agents=state.models.filter(m=>m.canAgent);
+  const chats=state.models.filter(m=>!m.canAgent);
+  let solo='<div class="sheetopt'+(state.currentModel==='auto'?' sel':'')+'" data-id="auto"><span class="nm">🤖 智能路由<span class="tag">自动</span></span><span class="ck">✓</span></div>';
+  if(agents.length)solo+='<div class="sheetsec">Agent<span class="en">能执行任务</span></div>'+groupModels(agents);
+  if(chats.length)solo+='<div class="sheetsec">模型<span class="en">纯对话</span></div>'+groupModels(chats);
+  const agentOpts=agents.map(a=>`<div class="relayopt" data-id="${a.id}"><span class="rnum"></span><span class="nm">${esc(a.name)}<span class="tag">干</span></span></div>`).join('');
+  els.sheetBody.innerHTML=`
+    <div class="modetabs"><span class="mtab on" data-mode="solo">单人</span><span class="mtab" data-mode="group">群聊讨论</span></div>
+    <div class="msolo">${solo}</div>
+    <div class="mgroup" style="display:none">
+      <p class="relayhint">选要拉进群的 agent（至少2个）。新建后你发的每条消息群里全员可见，各自判断谁来接；「讨论：」开头则多轮深入（会弹出轮数选择）。</p>
+      <div class="relaybody">${agentOpts}</div>
+      <button class="modbtn primary" id="groupStart">开始群聊</button>
+    </div>`;
+  els.sheetBody.querySelectorAll('.sheetopt').forEach(o=>o.onclick=()=>selectModel(o.dataset.id));
+  els.sheetBody.querySelectorAll('.mtab').forEach(t=>t.onclick=()=>{
+    els.sheetBody.querySelectorAll('.mtab').forEach(x=>x.classList.remove('on'));
+    t.classList.add('on');
+    const grp=t.dataset.mode==='group';
+    els.sheetBody.querySelector('.msolo').style.display=grp?'none':'';
+    els.sheetBody.querySelector('.mgroup').style.display=grp?'':'none';
+  });
+  const picked=[];
+  els.sheetBody.querySelectorAll('.relayopt').forEach(o=>o.onclick=()=>{
+    const id=o.dataset.id;const i=picked.indexOf(id);
+    if(i>=0){picked.splice(i,1);o.classList.remove('on');o.querySelector('.rnum').textContent='';}
+    else{picked.push(id);o.classList.add('on');o.querySelector('.rnum').textContent=picked.length;}
+  });
+  let groupRounds=2;
+  els.sheetBody.querySelector('#groupStart').onclick=async()=>{
+    if(picked.length<2){setStat('请至少选2个参与讨论的 agent','err');return}
+    try{
+      const c=await api.newConversation({groupAgents:picked});
+      els.sheet.classList.remove('show');
+      openConv(c.id);
+    }catch(e){addErr('创建群聊失败')}
+  };
+}
+
+/* ===== 微信群化：群顶栏成员头像行 + 成员管理 ===== */
+export function renderGroupAvatars(){
+  const box=els.groupAvatars;
+  if(!box)return;
+  const ids=state.curGroupAgents||[];
+  const hasIds=ids.some(id=>id!==''); // 排除空串(单模型群聊)避免误显示空头像
+  box.innerHTML='';
+  ids.filter(id=>id&&id!=='llm').forEach(id=>{
+    const m=state.models.find(mm=>mm.id===id);
+    const nm=(m&&m.name)||id;
+    const av=agentAvatar(id), ac=agentAvatarClass(id);
+    const el=document.createElement('div');
+    el.className='qb-av';
+    el.title=nm;
+    el.innerHTML=`<span class="qb-avc ${ac}">${esc(av)}</span><span class="qb-avn">${esc(nm.replace(/^(Codex Agent|Hermes|DeepSeek Harness|OpenClaw 节点|火山).*$/,'$1'))}</span>`;
+    el.onclick=()=>openGroupManager();
+    box.appendChild(el);
+  });
+  // 末尾 "+" 加人
+  const plus=document.createElement('div');
+  plus.className='qb-av qb-add';plus.title='管理群成员';
+  plus.innerHTML='<span class="qb-avc av-add">+</span><span class="qb-avn">管理</span>';
+  plus.onclick=()=>openGroupManager();
+  box.appendChild(plus);
+}
+
+// 群成员管理面板(微信群化)：列所有可选 agent，勾选增减
+export function openGroupManager(){
+  const agents=state.models.filter(mm=>mm.canAgent&&mm.id!=='llm');
+  const cur=(state.curGroupAgents||[]).filter(id=>id&&id!=='llm');
+  const body=agents.map(m=>{
+    const on=cur.includes(m.id)?' on':'';
+    const sel=cur.includes(m.id)?'✓':'';
+    return `<div class="gm-row${on}" data-id="${m.id}">
+      <span class="qb-avc gm-av ${agentAvatarClass(m.id)}">${esc(agentAvatar(m.id))}</span>
+      <span class="gm-nm">${esc(m.name)}</span>
+      <span class="gm-ck">${on?sel:''}</span>
+    </div>`;
+  }).join('')||'<div class="empty">暂无可加入的 agent</div>';
+  const curIds=[...cur];
+  const wrap=document.createElement('div');
+  wrap.className='gm-box';
+  wrap.innerHTML=`
+    <div class="gm-panel">
+      <div class="gm-hd">群成员 <span class="gm-hint">点选增减，随时生效</span></div>
+      <div class="gm-list">${body}</div>
+      <div class="gm-foot">
+        <button class="gm-btn gm-cancel" id="gmCancel">取消</button>
+        <button class="gm-btn gm-save" id="gmSave">确定</button>
+      </div>
+    </div>`;
+  wrap.onclick=e=>{if(e.target===wrap)wrap.remove()};
+  document.body.appendChild(wrap);
+  wrap.querySelectorAll('.gm-row').forEach(row=>{
+    row.onclick=()=>{
+      const id=row.dataset.id;const i=curIds.indexOf(id);
+      if(i>=0){curIds.splice(i,1);row.classList.remove('on');row.querySelector('.gm-ck').textContent='';}
+      else{curIds.push(id);row.classList.add('on');row.querySelector('.gm-ck').textContent='✓';}
+    };
+  });
+  wrap.querySelector('#gmCancel').onclick=()=>wrap.remove();
+  wrap.querySelector('#gmSave').onclick=()=>{
+    if(curIds.length<2){setStat('群聊至少保留2个成员','err');return;}
+    state.curGroupAgents=curIds;
+    renderGroupAvatars();
+    setStat('群聊：'+curIds.map(id=>modelName(state.models,id)).join(' + ')+'（消息全员可见）','live');
+    sendGroupMembers(curIds);
+    wrap.remove();
+  };
+}
+
+export async function selectModel(id){
+  state.currentModel=id;
+  renderModelSel();buildSheet();
+  els.sheet.classList.remove('show');
+  updateImgBtnState();
+  // 真正新建一个会话并进入：选模型即进入新对话，列表立即出现新项
+  try{
+    const c=await api.newConversation({model:id});
+    await openConv(c.id);
+    loadConvs();
+  }catch(e){ addErr('新建会话失败'); }
+}
+
+export async function loadLastConv(){
+  try{
+    const list=await api.conversations();
+    if(list&&list.length)openConv(list[0].id);
+  }catch(e){}
+}
+
+export function initModels(){
+  api.models().then(r=>{
+    state.models=r;
+    state.currentModel=state.models.find(m=>m.id==='codex')?'codex':(state.models.length?state.models[0].id:null);
+    renderModelSel();buildSheet();
+    loadLastConv();
+  }).catch(()=>addErr('无法加载模型列表'));
+  els.modelSel.onclick=()=>{els.sheet.classList.add('show');buildSheet();};
+  els.sheet.onclick=e=>{if(e.target.id==='sheet'||e.target.id==='sheetClose')els.sheet.classList.remove('show')};
+  els.newConv.onclick=()=>{els.sheet.classList.add('show');buildSheet();};
+  document.getElementById('btnNew').onclick=()=>{els.sheet.classList.add('show');buildSheet();};
+}

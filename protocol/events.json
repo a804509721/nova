@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "nova shell <-> kernel contract",
+  "transport": "json-rpc-2.0 over stdio (one JSON per line, utf-8)",
+  "requests": {
+    "initialize": {
+      "params": ["clientInfo"],
+      "result": ["protocolVersion", "serverInfo", "capabilities"]
+    },
+    "tools/list": {
+      "params": [],
+      "result": ["tools"]
+    },
+    "chat/send": {
+      "params": ["message", "model", "autoApprove", "sessionId?"],
+      "result": ["content", "sessionId", "usage"],
+      "note": "non-streaming, emits no notifications"
+    },
+    "chat/stream": {
+      "params": ["message", "model", "autoApprove", "sessionId?", "denyPatterns?"],
+      "result": ["streamId"]
+    },
+    "chat/cancel": {
+      "params": ["streamId"],
+      "result": ["cancelled"]
+    }
+  },
+  "notifications": {
+    "chat/streamChunk": ["streamId", "delta"],
+    "chat/toolCall": ["streamId", "id", "name", "arguments"],
+    "chat/toolResult": ["streamId", "id", "name", "content", "is_error"],
+    "chat/streamDone": ["streamId", "sessionId", "usage"],
+    "chat/streamError": ["streamId", "error"]
+  },
+  "toolResultMarkers": {
+    "syntax": "[校验]",
+    "impact": "[影响面]"
+  },
+  "process": {
+    "reuseKey": "workspace::model::baseUrl",
+    "cwd": "workspace",
+    "env": ["PYTHONIOENCODING=utf-8", "PYTHONUTF8=1", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"],
+    "stdinIsProtocolChannel": true,
+    "note": "内核内的所有子进程必须 stdin=DEVNULL，否则会继承协议管道而挂死"
+  }
+}

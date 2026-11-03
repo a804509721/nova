@@ -1,0 +1,588 @@
+"""
+OpenAI-compatible provider — works with OpenAI, DeepSeek, Qwen, mimo, vLLM,
+Together, Groq, Fireworks, Cerebras, SambaNova, and any OpenAI-compatible API.
+
+Features:
+  - Connection pool reuse (httpx.AsyncClient instance variable)
+  - Full error handling with exponential backoff retry
+  - reasoning_content (chain-of-thought) support
+  - Complete function calling format
+  - Vision (image input) support
+  - Dynamic model list fetching (GET /v1/models)
+  - Custom base_url for all OpenAI-compatible APIs
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import time
+from typing import Any, AsyncIterator
+
+import httpx
+
+from devagent.core.interfaces import (
+    Provider, Message, Role, StreamChunk, ModelInfo, ToolCall, AgentConfig,
+)
+
+logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Well-known model metadata  (id-prefix → context_length, vision, reasoning)
+# ---------------------------------------------------------------------------
+_KNOWN_MODELS: dict[str, dict[str, Any]] = {
+    "gpt-4o":            {"ctx": 128_000, "vision": True,  "reasoning": False, "cost_in": 2.50,  "cost_out": 10.00},
+    "gpt-4o-mini":       {"ctx": 128_000, "vision": True,  "reasoning": False, "cost_in": 0.15,  "cost_out": 0.60},
+    "gpt-4-turbo":       {"ctx": 128_000, "vision": True,  "reasoning": False, "cost_in": 10.00, "cost_out": 30.00},
+    "gpt-4":             {"ctx": 8_192,   "vision": False, "reasoning": False, "cost_in": 30.00, "cost_out": 60.00},
+    "gpt-3.5-turbo":     {"ctx": 16_385,  "vision": False, "reasoning": False, "cost_in": 0.50,  "cost_out": 1.50},
+    "o1":                {"ctx": 200_000, "vision": True,  "reasoning": True,  "cost_in": 15.00, "cost_out": 60.00},
+    "o1-mini":           {"ctx": 128_000, "vision": False, "reasoning": True,  "cost_in": 3.00,  "cost_out": 12.00},
+    "o1-preview":        {"ctx": 128_000, "vision": False, "reasoning": True,  "cost_in": 15.00, "cost_out": 60.00},
+    "o3":                {"ctx": 200_000, "vision": True,  "reasoning": True,  "cost_in": 10.00, "cost_out": 40.00},
+    "o3-mini":           {"ctx": 200_000, "vision": False, "reasoning": True,  "cost_in": 1.10,  "cost_out": 4.40},
+    "o4-mini":           {"ctx": 200_000, "vision": True,  "reasoning": True,  "cost_in": 1.10,  "cost_out": 4.40},
+    "deepseek-chat":     {"ctx": 64_000,  "vision": False, "reasoning": False, "cost_in": 0.14,  "cost_out": 0.28},
+    "deepseek-coder":    {"ctx": 128_000, "vision": False, "reasoning": False, "cost_in": 0.14,  "cost_out": 0.28},
+    "deepseek-reasoner": {"ctx": 64_000,  "vision": False, "reasoning": True,  "cost_in": 0.55,  "cost_out": 2.19},
+    "qwen-max":          {"ctx": 32_000,  "vision": False, "reasoning": False, "cost_in": 1.60,  "cost_out": 6.40},
+    "qwen-plus":         {"ctx": 131_072, "vision": False, "reasoning": False, "cost_in": 0.40,  "cost_out": 1.20},
+    "qwen-turbo":        {"ctx": 131_072, "vision": False, "reasoning": False, "cost_in": 0.05,  "cost_out": 0.20},
+    "qwen-vl-max":       {"ctx": 32_000,  "vision": True,  "reasoning": False, "cost_in": 1.60,  "cost_out": 6.40},
+    "glm-4":             {"ctx": 128_000, "vision": False, "reasoning": False, "cost_in": 0.72,  "cost_out": 0.72},
+    "glm-4v":            {"ctx": 2_000,   "vision": True,  "reasoning": False, "cost_in": 0.72,  "cost_out": 0.72},
+}
+
+# Default retry configuration
+_MAX_RETRIES = 4
+_BASE_DELAY = 1.0  # seconds
+
+
+def _match_known_model(model_id: str) -> dict[str, Any] | None:
+    """Find the best matching known-model entry for a given model id."""
+    mid = model_id.lower()
+    # Exact match first
+    if mid in _KNOWN_MODELS:
+        return _KNOWN_MODELS[mid]
+    # Prefix match (longest prefix wins)
+    best_key = ""
+    for key in _KNOWN_MODELS:
+        if mid.startswith(key) and len(key) > len(best_key):
+            best_key = key
+    if best_key:
+        return _KNOWN_MODELS[best_key]
+    return None
+
+
+class OpenAIProvider(Provider):
+    """
+    Provider for any OpenAI-compatible chat completions API.
+
+    Works with: OpenAI, DeepSeek, Qwen, mimo, vLLM, Together, Groq,
+    Fireworks, Cerebras, SambaNova, LiteLLM, etc.
+    """
+
+    def __init__(
+        self,
+        api_key: str | None = None,
+        base_url: str = "https://api.openai.com/v1",
+        name: str = "openai",
+        timeout: float = 180.0,
+        max_retries: int = _MAX_RETRIES,
+    ):
+        self._name = name
+        self.api_key = api_key or os.environ.get("OPENAI_API_KEY", "")
+        if self.api_key and not self.api_key.isascii():
+            raise ValueError(
+                "API key 含非 ASCII 字符（形如 '••••dd46'，说明拿到的是打码后的"
+                "展示值而非真实密钥）。请改用未脱敏的配置来源，"
+                "例如 models-service.findModel() 而不是 listConfig()。"
+            )
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+        self.max_retries = max_retries
+
+        # Persistent connection pool — reused across all requests
+        self._client: httpx.AsyncClient | None = None
+        self._model_cache: list[ModelInfo] | None = None
+        self._model_cache_ts: float = 0.0
+
+    # ------------------------------------------------------------------
+    # Lifecycle — ensure the httpx client is alive
+    # ------------------------------------------------------------------
+
+    async def _get_client(self) -> httpx.AsyncClient:
+        """Return (and lazily create) the shared httpx.AsyncClient."""
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(
+                timeout=httpx.Timeout(self.timeout, connect=10.0),
+                limits=httpx.Limits(
+                    max_connections=32,
+                    max_keepalive_connections=16,
+                    keepalive_expiry=120,
+                ),
+                headers={
+                    "Authorization": f"Bearer {self.api_key}",
+                    "Content-Type": "application/json",
+                },
+            )
+        return self._client
+
+    async def close(self) -> None:
+        """Gracefully close the HTTP client."""
+        if self._client and not self._client.is_closed:
+            await self._client.aclose()
+            self._client = None
+
+    # ------------------------------------------------------------------
+    # Provider interface
+    # ------------------------------------------------------------------
+
+    def name(self) -> str:
+        return self._name
+
+    def models(self) -> list[ModelInfo]:
+        """Return cached models (or placeholder until discover_models is called)."""
+        if self._model_cache:
+            return self._model_cache
+        return [
+            ModelInfo(
+                id="default",
+                name="Default (from config)",
+                provider=self._name,
+                context_length=128_000,
+                cost_per_1k_input=0,
+                cost_per_1k_output=0,
+            ),
+        ]
+
+    async def discover_models(self) -> list[ModelInfo]:
+        """
+        Fetch model list from GET /v1/models and enrich with known metadata.
+        Caches for 5 minutes.
+        """
+        now = time.monotonic()
+        if self._model_cache and (now - self._model_cache_ts) < 300:
+            return self._model_cache
+
+        try:
+            client = await self._get_client()
+            resp = await self._request_with_retry(
+                client.get, f"{self.base_url}/models"
+            )
+            resp.raise_for_status()
+            data = resp.json()
+
+            models_list: list[dict] = data.get("data", [])
+            result: list[ModelInfo] = []
+            for item in models_list:
+                mid = item.get("id", "")
+                if not mid:
+                    continue
+                known = _match_known_model(mid)
+                result.append(ModelInfo(
+                    id=mid,
+                    name=mid,
+                    provider=self._name,
+                    context_length=known["ctx"] if known else 128_000,
+                    supports_tools=True,
+                    supports_streaming=True,
+                    supports_reasoning=known["reasoning"] if known else False,
+                    supports_vision=known["vision"] if known else False,
+                    cost_per_1k_input=known["cost_in"] if known else 0.0,
+                    cost_per_1k_output=known["cost_out"] if known else 0.0,
+                ))
+
+            if result:
+                self._model_cache = result
+                self._model_cache_ts = now
+                logger.info("Discovered %d models from %s", len(result), self.base_url)
+            return result
+
+        except Exception as exc:
+            logger.warning("Failed to discover models from %s: %s", self.base_url, exc)
+            return self._model_cache or []
+
+    # ------------------------------------------------------------------
+    # Message formatting
+    # ------------------------------------------------------------------
+
+    def _format_content(self, msg: Message) -> str | list[dict]:
+        """
+        Build the ``content`` field for an API message.
+
+        Supports three cases:
+          1. Plain text → str
+          2. Message already has multimodal content → pass through
+          3. Text + images (msg.images) → multimodal list
+        """
+        # Already multimodal (list of content blocks)
+        if isinstance(msg.content, list):
+            return msg.content
+
+        text = msg.content or ""
+
+        # Attach images if present
+        if msg.images:
+            parts: list[dict] = [{"type": "text", "text": text}]
+            for img in msg.images:
+                if img.startswith(("http://", "https://")):
+                    parts.append({
+                        "type": "image_url",
+                        "image_url": {"url": img},
+                    })
+                else:
+                    # Assume base64
+                    parts.append({
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/png;base64,{img}"},
+                    })
+            return parts
+
+        return text
+
+    def _format_messages(self, messages: list[Message]) -> list[dict]:
+        result: list[dict] = []
+        for m in messages:
+            msg: dict[str, Any] = {
+                "role": m.role.value,
+                "content": self._format_content(m),
+            }
+            # Assistant tool calls
+            if m.tool_calls:
+                msg["tool_calls"] = [
+                    {
+                        "id": tc.id,
+                        "type": "function",
+                        "function": {
+                            "name": tc.name,
+                            "arguments": json.dumps(tc.arguments, ensure_ascii=False),
+                        },
+                    }
+                    for tc in m.tool_calls
+                ]
+                # If assistant only has tool_calls and empty content, set to None
+                if not msg["content"]:
+                    msg["content"] = None
+            # Reasoning content — must be passed back for reasoning models (DeepSeek, o1, etc.)
+            if m.reasoning and m.role == Role.ASSISTANT:
+                msg["reasoning_content"] = m.reasoning
+            # Tool result messages
+            if m.tool_call_id:
+                msg["tool_call_id"] = m.tool_call_id
+            if m.name:
+                msg["name"] = m.name
+            result.append(msg)
+        return result
+
+    # ------------------------------------------------------------------
+    # Request helpers with retry
+    # ------------------------------------------------------------------
+
+    async def _request_with_retry(self, method, url: str, **kwargs) -> httpx.Response:
+        """Execute an HTTP request with exponential backoff retry."""
+        last_exc: Exception | None = None
+        for attempt in range(self.max_retries):
+            try:
+                resp = await method(url, **kwargs)
+                # Retry on rate-limit / server errors
+                if resp.status_code == 429 or resp.status_code >= 500:
+                    if attempt < self.max_retries - 1:
+                        delay = _BASE_DELAY * (2 ** attempt)
+                        # Respect Retry-After header
+                        retry_after = resp.headers.get("retry-after")
+                        if retry_after:
+                            try:
+                                delay = max(delay, float(retry_after))
+                            except ValueError:
+                                pass
+                        logger.warning(
+                            "HTTP %d on %s, retrying in %.1fs (attempt %d/%d)",
+                            resp.status_code, url, delay, attempt + 1, self.max_retries,
+                        )
+                        await asyncio.sleep(delay)
+                        continue
+                return resp
+            except (httpx.ConnectError, httpx.ReadTimeout, httpx.WriteTimeout,
+                    httpx.RemoteProtocolError, UnicodeError) as exc:
+                last_exc = exc
+                if attempt < self.max_retries - 1:
+                    delay = _BASE_DELAY * (2 ** attempt)
+                    logger.warning(
+                        "%s on %s, retrying in %.1fs (attempt %d/%d)",
+                        type(exc).__name__, url, delay, attempt + 1, self.max_retries,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                raise
+
+        # All retries exhausted
+        if last_exc:
+            raise last_exc
+        # Return last response (e.g. 429 after all retries)
+        return resp  # type: ignore[possibly-unbound]
+
+    # ------------------------------------------------------------------
+    # Non-streaming chat
+    # ------------------------------------------------------------------
+
+    async def chat(
+        self,
+        messages: list[Message],
+        tools: list[dict] | None = None,
+        config: AgentConfig | None = None,
+    ) -> Message:
+        model = (config.model if config and config.model != "auto" else None) or "gpt-4o-mini"
+        body: dict[str, Any] = {
+            "model": model,
+            "messages": self._format_messages(messages),
+            "max_tokens": (config.max_tokens if config else 16384) or 16384,
+            "temperature": config.temperature if config else 0.0,
+        }
+        if tools:
+            body["tools"] = tools
+            body["tool_choice"] = "auto"
+
+        client = await self._get_client()
+        resp = await self._request_with_retry(
+            client.post,
+            f"{self.base_url}/chat/completions",
+            json=body,
+        )
+
+        if resp.status_code >= 400:
+            error_text = resp.text
+            raise RuntimeError(
+                f"OpenAI API error {resp.status_code}: {error_text}"
+            )
+
+        try:
+            data = resp.json()
+        except Exception:
+            raise RuntimeError(f"OpenAI API returned non-JSON ({resp.status_code}): {resp.text[:300]}")
+
+        choices = data.get("choices")
+        if not choices:
+            raise RuntimeError(f"OpenAI API returned empty choices: {json.dumps(data, ensure_ascii=False)[:300]}")
+        choice = choices[0]
+        msg_data = choice.get("message", {})
+
+        # --- Tool calls ---
+        tool_calls: list[ToolCall] = []
+        for tc in msg_data.get("tool_calls") or []:
+            try:
+                fn = tc.get("function", {})
+                args = json.loads(fn.get("arguments", "{}"))
+                tool_calls.append(ToolCall(
+                    id=tc.get("id", ""),
+                    name=fn.get("name", ""),
+                    arguments=args,
+                ))
+            except (json.JSONDecodeError, KeyError, TypeError) as exc:
+                logger.warning("Skipping malformed tool call: %s", exc)
+                args = {}
+
+        # --- Reasoning / thinking content ---
+        reasoning_text: str | None = None
+        # Some providers put reasoning in message.reasoning_content
+        if "reasoning_content" in msg_data and msg_data["reasoning_content"]:
+            reasoning_text = msg_data["reasoning_content"]
+        # o1/o3 style: reasoning in a separate field
+        if not reasoning_text and "reasoning" in msg_data:
+            reasoning_text = msg_data["reasoning"]
+
+        content = msg_data.get("content") or ""
+
+        # --- Usage ---
+        usage = data.get("usage", {})
+
+        result = Message(
+            role=Role.ASSISTANT,
+            content=content,
+            tool_calls=tool_calls,
+            reasoning=reasoning_text,
+            metadata={"usage": usage} if usage else {},
+        )
+        return result
+
+    # ------------------------------------------------------------------
+    # Streaming chat
+    # ------------------------------------------------------------------
+
+    async def stream(
+        self,
+        messages: list[Message],
+        tools: list[dict] | None = None,
+        config: AgentConfig | None = None,
+    ) -> AsyncIterator[StreamChunk]:
+        model = (config.model if config and config.model != "auto" else None) or "gpt-4o-mini"
+        body: dict[str, Any] = {
+            "model": model,
+            "messages": self._format_messages(messages),
+            "max_tokens": (config.max_tokens if config else 16384) or 16384,
+            "temperature": config.temperature if config else 0.0,
+            "stream": True,
+        }
+        if tools:
+            body["tools"] = tools
+            body["tool_choice"] = "auto"
+
+        client = await self._get_client()
+
+        last_exc: Exception | None = None
+        content_yielded = False
+        for attempt in range(self.max_retries):
+            try:
+                async with client.stream(
+                    "POST",
+                    f"{self.base_url}/chat/completions",
+                    json=body,
+                ) as resp:
+                    if resp.status_code >= 400:
+                        error_bytes = await resp.aread()
+                        error_text = error_bytes.decode("utf-8", errors="replace")
+                        # Non-retriable client errors — yield error and return
+                        if resp.status_code != 429 and resp.status_code < 500:
+                            yield StreamChunk(
+                                delta=f"\n[API Error {resp.status_code}: {error_text[:200]}]\n",
+                                done=True,
+                            )
+                            return
+                        if (resp.status_code == 429 or resp.status_code >= 500) and attempt < self.max_retries - 1:
+                            delay = _BASE_DELAY * (2 ** attempt)
+                            retry_after = resp.headers.get("retry-after")
+                            if retry_after:
+                                try:
+                                    delay = max(delay, float(retry_after))
+                                except ValueError:
+                                    pass
+                            logger.warning(
+                                "Stream HTTP %d, retrying in %.1fs", resp.status_code, delay
+                            )
+                            await asyncio.sleep(delay)
+                            continue
+                        raise RuntimeError(
+                            f"OpenAI API error {resp.status_code}: {error_text}"
+                        )
+
+                    # Successfully connected — process stream
+                    tool_calls_buf: dict[int, dict[str, str]] = {}
+                    async for line in resp.aiter_lines():
+                        line = line.strip()
+                        if not line:
+                            continue
+                        if line == "data: [DONE]":
+                            yield StreamChunk(done=True)
+                            return
+                        if not line.startswith("data: "):
+                            continue
+
+                        try:
+                            data = json.loads(line[6:])
+                        except json.JSONDecodeError:
+                            continue
+
+                        choices = data.get("choices", [])
+                        if not choices:
+                            # No choices (e.g., usage-only chunk before [DONE])
+                            if data.get("usage"):
+                                chunk = StreamChunk()
+                                chunk.usage = data["usage"]
+                                yield chunk
+                            continue
+                        choice = choices[0]
+                        delta = choice.get("delta", {})
+                        chunk = StreamChunk()
+
+                        # --- Content ---
+                        if delta.get("content"):
+                            chunk.delta = delta["content"]
+
+                        # --- Reasoning content (DeepSeek, o1, etc.) ---
+                        if delta.get("reasoning_content"):
+                            chunk.reasoning_delta = delta["reasoning_content"]
+                        # o1/o3 style reasoning delta
+                        if not chunk.reasoning_delta and delta.get("reasoning"):
+                            chunk.reasoning_delta = delta["reasoning"]
+
+                        # --- Tool calls (incremental) ---
+                        if delta.get("tool_calls") is not None:
+                            for tc in delta["tool_calls"]:
+                                idx = tc.get("index", 0)
+                                if idx not in tool_calls_buf:
+                                    tool_calls_buf[idx] = {
+                                        "id": "",
+                                        "name": "",
+                                        "arguments": "",
+                                    }
+                                buf = tool_calls_buf[idx]
+                                if tc.get("id"):
+                                    buf["id"] = tc["id"]
+                                fn = tc.get("function", {})
+                                if fn.get("name"):
+                                    buf["name"] = fn["name"]
+                                if fn.get("arguments"):
+                                    buf["arguments"] += fn["arguments"]
+
+                        # --- Finish reason ---
+                        finish = choice.get("finish_reason")
+                        if finish == "tool_calls":
+                            for buf in tool_calls_buf.values():
+                                if buf["id"] and buf["name"]:
+                                    try:
+                                        args = json.loads(buf["arguments"]) if buf["arguments"] else {}
+                                    except json.JSONDecodeError:
+                                        args = {}
+                                    chunk.tool_calls.append(
+                                        ToolCall(id=buf["id"], name=buf["name"], arguments=args)
+                                    )
+                            tool_calls_buf = {}
+
+                        # --- Usage (usually in the last chunk) ---
+                        if data.get("usage"):
+                            chunk.usage = data["usage"]
+
+                        if chunk.delta or chunk.reasoning_delta or chunk.tool_calls or chunk.usage:
+                            content_yielded = True
+                            yield chunk
+
+                    # Stream ended normally (no [DONE] received)
+                    yield StreamChunk(done=True)
+                    return
+
+            except (httpx.ConnectError, httpx.ReadTimeout, httpx.WriteTimeout) as exc:
+                last_exc = exc
+                if attempt < self.max_retries - 1:
+                    delay = _BASE_DELAY * (2 ** attempt)
+                    logger.warning(
+                        "Stream %s, retrying in %.1fs (attempt %d/%d)",
+                        type(exc).__name__, delay, attempt + 1, self.max_retries,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                break
+            except (httpx.RemoteProtocolError, UnicodeError) as exc:
+                # RemoteProtocolError: 代理/对端中途掐断连接（间歇性）。
+                # UnicodeError: 偶发的 'ascii' codec 编码失败（疑似本地代理
+                # 波动期间 httpcore 拼请求时报错，原始串见 agent_loop 诊断日志）。
+                # 两者都是瞬态，按连接错误同一路径重试。
+                last_exc = exc
+                if attempt < self.max_retries - 1:
+                    delay = _BASE_DELAY * (2 ** attempt)
+                    logger.warning(
+                        "Stream %s: %s, retrying in %.1fs (attempt %d/%d)",
+                        type(exc).__name__, exc, delay, attempt + 1, self.max_retries,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                break
+            except RuntimeError:
+                raise  # API errors already formatted — don't retry
+
+        # All retries exhausted
+        if last_exc:
+            yield StreamChunk(
+                delta=f"\n[Error after {self.max_retries} retries: {last_exc}]\n",
+                done=True,
+            )

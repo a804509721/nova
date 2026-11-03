@@ -1,0 +1,214 @@
+/* ===== WebSocket 连接 + 消息分发 + 弱网队列 + 审批 ===== */
+import { state, els } from './state.js';
+import { openModal, closeModal } from './modal.js';
+import { addPlan, addAsst, addTool, addToolCall, addErr, hideThinking, endRun, renderMarkdown, setStat, scroll } from './views/chat.js';
+import { renderNotifs } from './views/notif.js';
+import { loadTasks, renderTasks } from './views/tasks.js';
+import { esc, modelName } from './utils.js';
+import { renderGroupAvatars } from './views/conv.js';
+
+/* ===== 重连 ===== */
+function scheduleReconnect(delay){
+  clearTimeout(state.rcTimer);
+  state.rcTimer=setTimeout(connect,delay||800);
+}
+
+/* ===== 弱网待发队列 ===== */
+export function saveQueue(){try{localStorage.setItem('zx_pq',JSON.stringify(state.pendingQueue))}catch{}}
+
+export function enqueue(payload){
+  state.pendingQueue.push(payload);saveQueue();
+  setStat('离线，已加入待发队列','err');els.connbar.classList.add('show');
+  scheduleReconnect(300);
+}
+
+function flushQueue(){
+  if(!state.pendingQueue.length)return;
+  if(!state.ws||state.ws.readyState!==1){scheduleReconnect(300);return;}
+  const q=state.pendingQueue.slice();state.pendingQueue=[];saveQueue();
+  q.forEach(p=>{try{state.ws.send(JSON.stringify(p))}catch{}});
+}
+
+/* ===== 审批 ===== */
+function showApproval(m){
+  state.approvalId=m.id;
+  const label=m.command?'危险命令':'任务内容';
+  openModal('⚠️ 需要审批',
+    '<div class="apprbox"><div class="ab" style="flex:0 0 auto;min-width:150px"><div class="abl">命中规则</div><span class="appr-key">'+esc(m.reason)+'</span></div></div>'+
+    '<div class="mfield"><label>'+label+'</label></div><div class="appr-prompt">'+esc(m.prompt)+'</div>',
+    '<button class="btn-danger" id="apprDeny">拒绝</button><button class="btn-primary" id="apprAllow">允许执行</button>');
+  document.getElementById('apprDeny').onclick=()=>{sendApproval(m.id,false);closeModal()};
+  document.getElementById('apprAllow').onclick=()=>{sendApproval(m.id,true);closeModal()};
+}
+function sendApproval(id,allow){if(state.ws&&state.ws.readyState===1)state.ws.send(JSON.stringify({type:'approval_resp',id,allow}))}
+
+function ensureAssistant(model){
+  if(state.cur)return;
+  state.cur=addAsst('',{model:model||state.currentModel});
+  const cursor=document.createElement('span');cursor.className='cursor';
+  state.cur.querySelector('.at').after(cursor);
+}
+
+/* ===== 更新群成员（微信群化：会话内即时增减，不重建） ===== */
+export function sendGroupMembers(agents){
+  if(!state.currentConv){return;}
+  if(state.ws&&state.ws.readyState===1){
+    state.ws.send(JSON.stringify({type:'update_group',convId:state.currentConv,agents}));
+  }
+}
+
+/* ===== 停止运行中任务 ===== */
+export function sendStop(convId){
+  const cid = convId || state.currentConv;
+  if(state.ws&&state.ws.readyState===1) state.ws.send(JSON.stringify({type:'stop', convId: cid}));
+}
+
+/* ===== 运行中看板（顶栏 ⚡ 角标 + 弹层列表） ===== */
+function updateRunBadge(){
+  const n=state.runningTasks.length||0;
+  if(els.runBadge){els.runBadge.textContent=n>99?'99+':n;els.runBadge.style.display=n?'':'none';}
+  if(els.btnRunning){els.btnRunning.classList.toggle('active',!!n);els.btnRunning.title=n?('运行中 '+n+' 个任务'):'运行中任务';}
+}
+const _typeName={agent:'单个任务',relay:'接力',discuss:'群聊',chat:'对话',task:'后台任务'};
+export function showRunning(){
+  if(!state.runningTasks.length){openModal('⚡ 运行中','当前没有进行中的任务');return;}
+  const rows=state.runningTasks.map(t=>{
+    const mlabel=Array.isArray(t.model)?t.model.map(id=>modelName(state.models,id)).join(' + '):modelName(state.models,t.model);
+    const tname=_typeName[t.type]||t.type||'';
+    return `<div class="runitem">
+      <div class="rifirst"><span class="ri-model">${esc(mlabel)}</span><span class="ri-type">${esc(tname)}</span><span class="ri-ela" data-cid="${t.convId}">${Math.round((Date.now()-(t.startedAt||Date.now()))/1000)}s</span></div>
+      <div class="ri-prompt">${esc(t.prompt||'(无摘要)')}</div>
+      <button class="btn-danger" data-stop="${t.convId}" style="margin-top:8px">⏹ 停止</button>
+    </div>`;
+  }).join('');
+  openModal('⚡ 运行中 ('+state.runningTasks.length+')', rows, '');
+  document.querySelectorAll('[data-stop]').forEach(b=>{ b.onclick=()=>sendStop(b.getAttribute('data-stop')); });
+  if(state._runTicker)clearInterval(state._runTicker);
+  state._runTicker=setInterval(()=>{
+    document.querySelectorAll('.ri-ela').forEach(el=>{
+      const cid=el.getAttribute('data-cid');
+      const t=state.runningTasks.find(x=>x.convId===cid);
+      if(t&&t.startedAt)el.textContent=Math.round((Date.now()-t.startedAt)/1000)+'s';
+    });
+  },1000);
+}
+
+/* ===== 连接 ===== */
+export function connect(){
+  if(state.ws){try{state.ws.onclose=null;state.ws.onerror=null;state.ws.close()}catch{}}
+  state.ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?token='+window.ZHIXING_TOKEN);
+  state.ws.onopen=()=>{setStat('已连接','live');els.connbar.classList.remove('show');flushQueue();
+    try{state.ws.send(JSON.stringify({type:'running'}));}catch{};
+  };
+  state.ws.onclose=()=>{setStat('重连中','err');els.connbar.classList.add('show');if(state.running)endRun(false);scheduleReconnect()};
+  state.ws.onerror=()=>{try{state.ws.close()}catch{}};
+  state.ws.onmessage=e=>{
+    const m=JSON.parse(e.data);
+    if(m.type==='pong'){state.lastPongAt=Date.now();return;}
+    if(m.type==='plan'){addPlan(m.text);return;}
+    if(m.type==='approval'){showApproval(m);return;}
+    if(m.type && m.type.startsWith('term_')){ if(window.__zhxTermHandler) window.__zhxTermHandler(m); return; }
+    if(m.type==='start'){
+      state.running=true;
+      state.multiMode=(m.mode==='discuss'||m.mode==='relay');
+      state.openBubbles={};
+      if(!state.multiMode){
+        state.asstBuf='';state.cur=null;
+      }
+      if(m.convId)state.currentConv=m.convId;
+      if(m.convId&&!state.runningTasks.find(t=>t.convId===m.convId)){
+        state.runningTasks.push({convId:m.convId,model:m.model||m.agents||'codex',type:m.mode,prompt:'',startedAt:Date.now()});
+        updateRunBadge();
+      }
+      els.send.innerHTML='…';setStat(state.multiMode?'群聊进行中':'运行中','busy');
+    }else if(m.type==='delta'){
+      if(m.taskId){
+        // 后台任务实时进度：更新内存并在任务视图即时显示（不碰当前聊天气泡）
+        const t=state.tasks.find(x=>x.id===m.taskId);
+        if(t)t.resultPreview=(t.resultPreview||'')+m.text;
+        if(els.taskList&&els.taskList.offsetParent)renderTasks();
+        return;
+      }
+      hideThinking();
+      if(m.mode==='discuss'||m.mode==='relay'){
+        let bt=m.text||'';
+        // 过滤掉"无需我参与"占位符残留，避免污染真实发言
+        bt=bt.replace(/——?\s*无需我参与\s*——?/g,'');
+        if(!bt)return;
+        let b=state.openBubbles[m.model];
+        if(!b){
+          const el=addAsst('',{model:m.model,mode:m.mode});
+          b={el,at:el.querySelector('.at'),buf:''};state.openBubbles[m.model]=b;
+        }
+        b.buf+=bt;b.at.textContent=b.buf;scroll();
+      }else{
+        ensureAssistant(m.model);
+        state.asstBuf+=m.text;
+        const at=state.cur.querySelector('.at');at.textContent=state.asstBuf;scroll();
+      }
+    }else if(m.type==='assistant_flush'){
+      if(state.cur){
+        state.cur.querySelectorAll('.cursor').forEach(x=>x.remove());
+        const at=state.cur.querySelector('.at');
+        if(at)renderMarkdown(at);
+      }
+      state.cur=null;state.asstBuf='';
+    }else if(m.type==='agent_done'){
+      const b=state.openBubbles[m.model];
+      if(b){
+        try{
+          if(m.silentSkip&&m.skipped){b.el.remove();} // 补充轮的 skip（无补充）不显示占位气泡；有内容则保留
+          else if(m.skipped){b.at.textContent='（该 agent 选择不参与）';b.el.classList.add('skipb');}
+          else if(m.rc!==0&&!b.buf){b.at.textContent='（节点离线，未参与）';b.el.classList.add('skipb');}
+          else{b.at.textContent+=(b.buf?'\n':'')+'─ 完成 ('+m.elapsed+'s,'+(m.rc===0?'成功':'失败')+') ─';}
+        }catch{}
+        delete state.openBubbles[m.model];
+      }
+    }else if(m.type==='tool'){
+      if(m.taskId)return; // 后台任务的工具消息，不污染当前聊天
+      hideThinking();
+      addTool(m.text);
+    }else if(m.type==='tool_call'){
+      if(m.taskId)return;
+      hideThinking();
+      addToolCall(m);
+    }else if(m.type==='error'){
+      hideThinking();
+      addErr(m.text);
+    }else if(m.type==='notify'){
+      state.notifs.unshift(m.notif);renderNotifs();
+    }else if(m.type==='task_queued'){
+      loadTasks();
+    }else if(m.type==='task_done'){
+      loadTasks();
+    }else if(m.type==='running_list'){
+      state.runningTasks=m.list||[];updateRunBadge();
+    }else if(m.type==='group_members'){
+      // 群成员已在本端/他端变更：同步当前会话的头像行
+      if(m.convId===state.currentConv){
+        state.curGroupAgents=m.groupAgents;
+        renderGroupAvatars();
+      }
+    }else if(m.type==='done'){
+      if(m.convId){state.runningTasks=state.runningTasks.filter(t=>t.convId!==m.convId);updateRunBadge();}
+      if(state.approvalId){state.approvalId=null;closeModal();}
+      endRun(true,m);
+    }
+  };
+}
+
+/* ===== 心跳 + 前台恢复 ===== */
+export function initHeartbeat(){
+  setInterval(()=>{
+    if(!state.ws||state.ws.readyState!==1)return;
+    if(Date.now()-state.lastPongAt>20000){try{state.ws.close()}catch{};return;}
+    try{state.ws.send(JSON.stringify({type:'ping'}))}catch{}
+  },8000);
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)return;
+    if(!state.ws||state.ws.readyState!==1){scheduleReconnect(300);return;}
+    const t0=Date.now();
+    try{state.ws.send(JSON.stringify({type:'ping'}))}catch{try{state.ws.close()}catch{};return;}
+    setTimeout(()=>{if(state.lastPongAt>=t0)return;try{state.ws.close()}catch{}},1500);
+  });
+}

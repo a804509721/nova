@@ -1,0 +1,764 @@
+"""AgentRunLoop - the core loop: model thinks → tool executes → repeat.
+
+This is the HEART of DevAgent. Simple, reliable, observable.
+
+Flow:
+1. Build prompt (system + memory + context + tool schemas)
+2. Call model (streaming) with retry on failure
+3. If model returns tool calls → execute tools → loop back to 2
+4. If model returns text → yield to user
+5. Repeat until done, max iterations reached, or max tokens exceeded
+
+Design principles:
+- Simple: every line has a reason to exist
+- Reliable: errors don't crash, they recover
+- Observable: every step emits events for UI to track
+- Testable: each component is isolated
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import time
+from dataclasses import dataclass, field
+from typing import Any, AsyncIterator, Callable, Awaitable, Optional
+
+from devagent.core.interfaces import (
+    Message, Role, ToolCall, ToolResult, StreamChunk, AgentConfig, Provider, AgentMode,
+)
+from devagent.core.tool_registry import ToolRegistry
+from devagent.core.event_bus import EventBus
+from devagent.core.memory import MemoryManager
+from devagent.core.prompt_builder import PromptBuilder
+from devagent.core.context_compressor import ContextCompressor, CompressionStrategy, CompressionStats
+from devagent.core.self_healer import SelfHealer, get_healer
+
+# === Soul modules ===
+from devagent.core.experience_engine import ExperienceEngine
+from devagent.core.task_reflection import TaskReflector
+from devagent.core.meta_agent import MetaAgent
+from devagent.core.rules_manager import RulesManager
+
+logger = logging.getLogger(__name__)
+
+
+# ======================================================================
+# Agent State
+# ======================================================================
+
+class AgentState:
+    """Agent execution states."""
+    IDLE = "idle"
+    THINKING = "thinking"
+    EXECUTING = "executing"
+    ERROR = "error"
+    DONE = "done"
+
+
+# ======================================================================
+# Token Usage Tracking
+# ======================================================================
+
+@dataclass
+class TokenUsage:
+    """Track token consumption across the session."""
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_tokens: int = 0
+
+    @property
+    def total_tokens(self) -> int:
+        return self.input_tokens + self.output_tokens
+
+    def update(self, usage: dict[str, int]) -> None:
+        self.input_tokens += usage.get("prompt_tokens", 0) or usage.get("input_tokens", 0) or 0
+        self.output_tokens += usage.get("completion_tokens", 0) or usage.get("output_tokens", 0) or 0
+        self.cached_tokens += usage.get("cached_tokens", 0) or 0
+
+    def summary(self) -> dict[str, int]:
+        return {
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "cached_tokens": self.cached_tokens,
+            "total_tokens": self.total_tokens,
+        }
+
+
+# ======================================================================
+# Approval callback type
+# ======================================================================
+
+ApprovalCallback = Callable[[ToolCall], Awaitable[bool]]
+
+
+# ======================================================================
+# AgentRunLoop
+# ======================================================================
+
+class AgentRunLoop:
+    """
+    The main agent loop. Simple, reliable, observable.
+
+    Usage:
+        agent = AgentRunLoop(provider, tools, event_bus, memory, config)
+        async for chunk in agent.run("fix the bug"):
+            print(chunk, end="")
+    """
+
+    def __init__(
+        self,
+        provider: Provider,
+        tools: ToolRegistry,
+        event_bus: EventBus,
+        memory: MemoryManager,
+        config: AgentConfig,
+        experience_engine: ExperienceEngine | None = None,
+        task_reflector: TaskReflector | None = None,
+        meta_agent: MetaAgent | None = None,
+        rules_manager: RulesManager | None = None,
+    ):
+        self.provider = provider
+        self.tools = tools
+        self.event_bus = event_bus
+        self.memory = memory
+        self.config = config
+        self.prompt_builder = PromptBuilder(memory, config)
+        self.messages: list[Message] = []
+        self.iteration = 0
+
+        # Soul modules
+        self.experience_engine = experience_engine
+        self.task_reflector = task_reflector
+        self.meta_agent = meta_agent
+        self.rules_manager = rules_manager
+        self._current_task_context: str = ""
+
+        # Token usage tracking
+        self.usage = TokenUsage()
+        self.cost_per_1k_input: float = 0.0
+        self.cost_per_1k_output: float = 0.0
+
+        # Retry settings
+        self.max_retries: int = 3
+        self.retry_base_delay: float = 1.0
+
+        # Max token budget (0 = unlimited)
+        self.max_total_tokens: int = 0
+
+        # Approval callback
+        self._approval_callback: ApprovalCallback | None = None
+
+        # State tracking
+        self._state: str = AgentState.IDLE
+        self._consecutive_errors: int = 0
+        self._max_consecutive_errors: int = 3
+
+        # Context compressor
+        self._context_compressor: ContextCompressor | None = None
+        self._auto_compress_enabled: bool = True
+
+        # Self-healing system
+        self._healer: SelfHealer = get_healer()
+
+        # Event callback for real-time UI updates (tool calls, results, etc.)
+        self._on_event: Optional[Callable[[str, dict], Awaitable[None]]] = None
+        self._compact_threshold: float = 0.80
+        self._context_length: int = 128000
+
+        # Original task for context recovery
+        self._original_task: str = ""
+
+        # 编辑后校验：写文件成功后查语法 + 影响面（code_agent 的入口）
+        self._edit_verifier = None
+        if os.environ.get("NOVA_POST_EDIT", "1") != "0":
+            try:
+                from devagent.core.post_edit import EditVerifier
+
+                self._edit_verifier = EditVerifier(
+                    project_root=getattr(config, "workspace", ".") or ".",
+                    enabled=True,
+                )
+            except Exception as e:  # 校验是增强项，加载失败不能拖垮主链路
+                logger.warning("编辑后校验不可用: %s", e)
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+
+    def set_approval_callback(self, callback: ApprovalCallback) -> None:
+        """Set callback for tool approval (TUI/CLI/Web can override)."""
+        self._approval_callback = callback
+
+    def set_event_callback(
+        self, callback: Optional[Callable[[str, dict], Awaitable[None]]]
+    ) -> None:
+        """Set callback receiving agent-level events ("tool_call" / "tool_result")."""
+        self._on_event = callback
+
+    def set_compact_threshold(self, threshold: float) -> None:
+        """Set the ratio of the context window at which auto-compression kicks in."""
+        self._compact_threshold = max(0.1, min(0.99, float(threshold)))
+
+    def enable_auto_compress(self, enabled: bool = True) -> None:
+        """Toggle automatic context compression."""
+        self._auto_compress_enabled = bool(enabled)
+
+    def set_sub_agent_manager(self, manager: Any) -> None:
+        """Attach the sub-agent manager used by delegation tools."""
+        self._sub_agent_manager = manager
+
+    def set_skill_manager(self, manager: Any) -> None:
+        """Attach the skill manager (skills are injected into the system prompt)."""
+        self._skill_manager = manager
+
+    def set_edit_verifier(self, verifier: Any) -> None:
+        """替换默认的编辑后校验器（None 表示关闭）。"""
+        self._edit_verifier = verifier
+
+    async def _verify_edit(self, tool_name: str, raw_args: Any, result: Any) -> str:
+        """写文件成功后做一次校验，返回要塞进工具结果的补充文本。"""
+        if self._edit_verifier is None or getattr(result, "is_error", False):
+            return ""
+        try:
+            from devagent.core.post_edit import parse_edited_paths
+
+            args = raw_args
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except Exception:
+                    return ""
+            if not isinstance(args, dict):
+                return ""
+            paths = parse_edited_paths(tool_name, args)
+            if not paths:
+                return ""
+            report = await self._edit_verifier.verify(paths)
+            if report is None:
+                return ""
+            text = report.to_tool_text()
+            logger.info("编辑后校验 [%s]: ok=%s 影响 %d 文件",
+                        tool_name, report.ok, len(report.affected_files))
+            return text
+        except Exception as e:
+            logger.warning("编辑后校验执行失败: %s", e)
+            return ""
+
+    async def compact_context(self, focus: str | None = None):
+        """Force a context compression pass and return its stats."""
+        if self._context_compressor is None:
+            self._context_compressor = ContextCompressor(
+                provider=self.provider,
+                strategy=CompressionStrategy.SLIDING_WINDOW,
+            )
+        try:
+            return await self._context_compressor.compress(
+                self.messages,
+                target_ratio=0.5,
+                preserve_recent=10,
+            )
+        except Exception as e:
+            logger.warning("Manual context compaction failed: %s", e)
+            return None
+
+    def set_messages(self, messages: list[Message]) -> None:
+        """Set conversation messages (e.g., when resuming a session)."""
+        self.messages = messages
+
+    def get_messages(self) -> list[Message]:
+        """Get current conversation messages."""
+        return self.messages
+
+    def get_usage_summary(self) -> dict[str, Any]:
+        """Get token usage summary."""
+        summary = self.usage.summary()
+        summary["estimated_cost"] = self.estimate_cost()
+        return summary
+
+    def get_state(self) -> dict[str, Any]:
+        """Get current agent state for monitoring."""
+        return {
+            "state": self._state,
+            "iteration": self.iteration,
+            "consecutive_errors": self._consecutive_errors,
+            "messages": len(self.messages),
+            "total_tokens": self.usage.total_tokens,
+        }
+
+    def reset(self) -> None:
+        """Reset agent state for a new conversation."""
+        self.messages = []
+        self.iteration = 0
+        self.usage = TokenUsage()
+        self._state = AgentState.IDLE
+        self._consecutive_errors = 0
+        self._original_task = ""
+
+    def reset_state(self) -> None:
+        """Reset error state for recovery."""
+        self._state = AgentState.IDLE
+        self._consecutive_errors = 0
+
+    def estimate_cost(self) -> float:
+        """Estimate cost in USD based on token usage."""
+        if not self.cost_per_1k_input and not self.cost_per_1k_output:
+            return 0.0
+        input_cost = (self.usage.input_tokens / 1000) * self.cost_per_1k_input
+        output_cost = (self.usage.output_tokens / 1000) * self.cost_per_1k_output
+        return round(input_cost + output_cost, 6)
+
+    # ------------------------------------------------------------------
+    # Main Loop
+    # ------------------------------------------------------------------
+
+    async def run(self, user_input: str) -> AsyncIterator[str]:
+        """Run the agent loop, yielding output chunks.
+
+        Args:
+            user_input: The user's message.
+
+        Yields:
+            Text chunks as they stream from the model.
+        """
+        self.iteration = 0
+        self._state = AgentState.IDLE
+
+        # Capture original task
+        if not self._original_task:
+            self._original_task = user_input
+
+        # === SOUL: Retrieve relevant experience ===
+        experience_context = ""
+        if self.experience_engine:
+            try:
+                similar = self.experience_engine.retrieve_similar(user_input, limit=3)
+                if similar:
+                    parts = ["## Relevant Past Experiences"]
+                    for exp in similar:
+                        if exp.similarity < 0.1:
+                            continue
+                        status = "✓" if exp.outcome == "success" else "✗"
+                        parts.append(f"- {status} {exp.task_summary} (similarity: {exp.similarity:.0%})")
+                        if exp.approach:
+                            parts.append(f"  Approach: {exp.approach[:200]}")
+                        if exp.fix_applied:
+                            parts.append(f"  Fix: {exp.fix_applied[:200]}")
+                    experience_context = "\n".join(parts)
+                    logger.info("Injected %d similar experiences", len(similar))
+            except Exception as e:
+                logger.warning("Experience retrieval failed: %s", e)
+
+        # === SOUL: Get active rules for this task ===
+        rules_context = ""
+        if self.rules_manager:
+            try:
+                rules = await self.rules_manager.select_rules_for_task(user_input, max_rules=3)
+                if rules:
+                    rules_context = "\n".join(f"- {r.name}: {r.content[:200]}" for r in rules)
+                    logger.info("Injected %d rules", len(rules))
+            except Exception as e:
+                logger.warning("Rules retrieval failed: %s", e)
+
+        # Store context for prompt builder
+        self._current_task_context = "\n\n".join(filter(None, [experience_context, rules_context]))
+
+        # Inject soul context into prompt builder
+        if self._current_task_context:
+            self.prompt_builder.set_soul_context(self._current_task_context)
+
+        # Add user message
+        self.messages.append(Message(role=Role.USER, content=user_input))
+
+        # Context compression if needed
+        await self._maybe_compress()
+
+        # Build full message list with system prompt
+        full_messages = self.prompt_builder.build(self.messages, self.tools.list_tools())
+
+        await self.event_bus.emit_async(EventBus.AGENT_START, {"input": user_input})
+
+        while self.iteration < self.config.max_iterations:
+            # Check token budget
+            if self.max_total_tokens > 0 and self.usage.total_tokens >= self.max_total_tokens:
+                yield f"\n[Max token limit reached ({self.max_total_tokens} tokens). Stopping.]\n"
+                break
+
+            self.iteration += 1
+
+            # Get tool schemas
+            tool_schemas = self.tools.to_openai_schema()
+
+            # Stream from model
+            response_text = ""
+            reasoning_text = ""
+            tool_calls: list[ToolCall] = []
+            chunk_usage: dict[str, Any] = {}
+
+            self._state = AgentState.THINKING
+            try:
+                async for chunk in self._stream_with_retry(full_messages, tool_schemas):
+                    if chunk.delta:
+                        response_text += chunk.delta
+                        await self.event_bus.emit_async(EventBus.MODEL_CHUNK, {"text": chunk.delta})
+                        yield chunk.delta
+                    if chunk.reasoning_delta:
+                        reasoning_text += chunk.reasoning_delta
+                        # For reasoning models (mimo, DeepSeek, o1): yield reasoning
+                        # content when no regular content is available, so the user
+                        # sees actual output instead of a blank response.
+                        if not chunk.delta:
+                            await self.event_bus.emit_async(EventBus.MODEL_CHUNK, {"text": chunk.reasoning_delta})
+                            yield chunk.reasoning_delta
+                    if chunk.tool_calls:
+                        tool_calls.extend(chunk.tool_calls)
+                    if chunk.usage:
+                        chunk_usage = chunk.usage
+            except Exception as e:
+                self._consecutive_errors += 1
+                self._state = AgentState.ERROR
+                error_msg = f"\n[Error: {e}]\n"
+                yield error_msg
+                await self.event_bus.emit_async(EventBus.AGENT_ERROR, {"error": str(e)})
+
+                if self._consecutive_errors >= self._max_consecutive_errors:
+                    yield f"\n[Stopped after {self._consecutive_errors} consecutive errors.]\n"
+                    break
+
+                # Wait and retry
+                delay = 2.0 * self._consecutive_errors
+                yield f"\n[Retrying in {delay:.0f}s... ({self._consecutive_errors}/{self._max_consecutive_errors})]\n"
+                await asyncio.sleep(delay)
+                full_messages = self.prompt_builder.build(self.messages, self.tools.list_tools())
+                continue
+
+            # Success — reset error counter
+            self._consecutive_errors = 0
+
+            # Update token usage
+            if chunk_usage:
+                self.usage.update(chunk_usage)
+
+            # Add assistant message
+            # For reasoning models: if content is empty but reasoning exists,
+            # use reasoning as the content. This prevents sending empty messages
+            # back to the API which causes model degradation.
+            final_content = response_text or reasoning_text or ""
+            assistant_msg = Message(
+                role=Role.ASSISTANT,
+                content=final_content,
+                tool_calls=tool_calls,
+                reasoning=reasoning_text if reasoning_text else None,
+            )
+            self.messages.append(assistant_msg)
+            full_messages.append(assistant_msg)
+
+            await self.event_bus.emit_async(EventBus.MODEL_DONE, {
+                "text": response_text,
+                "tool_calls": len(tool_calls),
+                "usage": self.usage.summary(),
+            })
+
+            # If no tool calls, we're done
+            if not tool_calls:
+                # Check if agent has gone too long without tool calls
+                no_tool_warning = self._healer.check_no_tool_calls()
+                if no_tool_warning and self.iteration < self.config.max_iterations - 1:
+                    # Inject warning and let agent try again
+                    logger.warning("No tool calls for %d turns, injecting warning", self._healer._no_tool_call_count)
+                    yield f"\n{no_tool_warning}\n"
+                    self.messages.append(Message(role=Role.USER, content=no_tool_warning))
+                    full_messages = self.prompt_builder.build(self.messages, self.tools.list_tools())
+                    continue  # Don't break, let agent try with the warning
+                break
+
+            # Execute tools
+            self._state = AgentState.EXECUTING
+            for tc in tool_calls:
+                tool = self.tools.get(tc.name)
+
+                # Reset no-tool-call counter (we have a tool call)
+                self._healer.reset_no_tool_call_count()
+
+                # Emit tool_call event
+                if self._on_event:
+                    await self._on_event("tool_call", {
+                        "id": tc.id,
+                        "name": tc.name,
+                        "arguments": tc.arguments,
+                    })
+
+                # Check approval
+                if tool and tool.needs_approval() and not self.config.auto_approve:
+                    approved = await self._request_approval(tc)
+                    if not approved:
+                        self.messages.append(Message(
+                            role=Role.TOOL,
+                            content="User denied this action.",
+                            tool_call_id=tc.id,
+                            name=tc.name,
+                        ))
+                        if self._on_event:
+                            await self._on_event("tool_result", {
+                                "id": tc.id,
+                                "name": tc.name,
+                                "content": "User denied this action.",
+                                "is_error": True,
+                            })
+                        continue
+
+                # Execute with self-healing (retry + auto-repair)
+                try:
+                    # Get tool schema for argument repair
+                    tool_schema = None
+                    if tool:
+                        try:
+                            schema = tool.to_openai_schema()
+                            tool_schema = schema.get("function", {}).get("parameters", {})
+                        except Exception:
+                            pass
+
+                    result, was_recovered = await self._healer.execute_with_healing(
+                        name=tc.name,
+                        args=tc.arguments,
+                        execute_fn=self.tools.execute,
+                        schema=tool_schema,
+                    )
+
+                    # If execute_with_healing returned a string (error message), wrap it
+                    if isinstance(result, str):
+                        result = ToolResult(content=result, is_error=True)
+                    elif not hasattr(result, 'content'):
+                        result = ToolResult(content=str(result), is_error=False)
+
+                    if was_recovered:
+                        self._healer.record_recovery(f"auto-retry {tc.name}")
+                        logger.info("Tool %s recovered after healing", tc.name)
+
+                except Exception as e:
+                    logger.error("Tool failed [%s]: %s", tc.name, e, exc_info=True)
+                    result = ToolResult(
+                        content=f"Tool error: {type(e).__name__}: {e}",
+                        is_error=True,
+                    )
+                    self._healer._record_error(tc.name, str(e), "fatal")
+
+                # 编辑后校验：写文件成功后立刻查语法与影响面，结果并进工具结果
+                verify_note = await self._verify_edit(tc.name, tc.arguments, result)
+                content = result.content
+                if verify_note:
+                    content = f"{content}\n\n{verify_note}"
+
+                self.messages.append(Message(
+                    role=Role.TOOL,
+                    content=content,
+                    tool_call_id=tc.id,
+                    name=tc.name,
+                ))
+
+                # Emit tool_result event
+                if self._on_event:
+                    await self._on_event("tool_result", {
+                        "id": tc.id,
+                        "name": tc.name,
+                        "content": content[:2000],  # Truncate for UI
+                        "is_error": getattr(result, 'is_error', False),
+                    })
+
+            # Rebuild messages for next iteration
+            full_messages = self.prompt_builder.build(self.messages, self.tools.list_tools())
+
+            # Context compression if needed
+            await self._maybe_compress()
+            full_messages = self.prompt_builder.build(self.messages, self.tools.list_tools())
+
+        # Done
+        self._state = AgentState.DONE
+        await self.event_bus.emit_async(EventBus.AGENT_END, {
+            "iterations": self.iteration,
+            "messages": len(self.messages),
+            "usage": self.usage.summary(),
+            "estimated_cost": self.estimate_cost(),
+        })
+
+        # === SOUL: Task reflection and experience sedimentation ===
+        reflection = None
+        if self.task_reflector and len(self.messages) >= 4:  # Lowered from 6 to 4
+            try:
+                task_summary = user_input[:200]
+                reflection = await self.task_reflector.reflect(
+                    messages=self.messages,
+                    task_summary=task_summary,
+                )
+                if reflection.has_insights:
+                    logger.info(
+                        "Task reflection: %d patterns, %d pitfalls, %d knowledge",
+                        len(reflection.patterns), len(reflection.pitfalls), len(reflection.knowledge),
+                    )
+                    
+                    # Evolve rules from reflection (the real learning loop)
+                    if self.rules_manager:
+                        try:
+                            await self.rules_manager.evolve_from_reflection(
+                                patterns=reflection.patterns,
+                                pitfalls=reflection.pitfalls,
+                                knowledge=reflection.knowledge,
+                                tags=reflection.tags,
+                            )
+                            logger.info("Rules evolved from reflection")
+                        except Exception as e:
+                            logger.warning("Rule evolution failed: %s", e)
+            except Exception as e:
+                logger.warning("Task reflection failed: %s", e)
+
+        # === SOUL: Record experience ===
+        if self.experience_engine:
+            try:
+                outcome = "success" if self._consecutive_errors == 0 else "failure"
+                
+                # Check if we have a similar experience to reinforce
+                similar = self.experience_engine.retrieve_similar(user_input, limit=1)
+                if similar and similar[0].similarity > 0.2:
+                    # Reinforce existing experience (true learning loop)
+                    exp_id = similar[0].id
+                    self.experience_engine.update_weight(exp_id, outcome)
+                    logger.info("Reinforced experience %s (sim=%.2f), new weight=%.2f",
+                               exp_id, similar[0].similarity, similar[0].weight)
+                else:
+                    # Create new experience
+                    exp_id = self.experience_engine.record(
+                        task_summary=user_input[:200],
+                        outcome=outcome,
+                        approach=final_content[:500] if final_content else "",
+                        tools_used=[tc.name for tc in self.messages if hasattr(tc, 'name')],
+                        duration_ms=0,
+                        model_used=self.config.model,
+                        tokens_used=self.usage.total_tokens,
+                    )
+                    logger.info("Created new experience %s", exp_id)
+                
+                # If we had reflection, update experience with insights
+                if reflection and hasattr(reflection, 'has_insights') and reflection.has_insights:
+                    # Store reflection insights as tags
+                    insight_tags = []
+                    if reflection.patterns:
+                        insight_tags.extend([f"pattern:{p[:50]}" for p in reflection.patterns[:3]])
+                    if reflection.pitfalls:
+                        insight_tags.extend([f"pitfall:{p[:50]}" for p in reflection.pitfalls[:3]])
+                    
+                    logger.info("Experience %s recorded with %d insights, weight updated to %.2f",
+                               exp_id, len(insight_tags), 
+                               self.experience_engine.get_stats().get('total_experiences', 0))
+                
+            except Exception as e:
+                logger.warning("Experience recording failed: %s", e)
+
+    # ------------------------------------------------------------------
+    # Context Compression
+    # ------------------------------------------------------------------
+
+    async def _maybe_compress(self) -> None:
+        """Compress context if approaching threshold."""
+        if not self._auto_compress_enabled:
+            return
+
+        # Estimate current token usage
+        total_chars = sum(len(m.content) if isinstance(m.content, str) else 0 for m in self.messages)
+        estimated_tokens = total_chars // 4  # rough estimate
+
+        if estimated_tokens < self._context_length * self._compact_threshold:
+            return
+
+        # Need compression
+        if self._context_compressor is None:
+            self._context_compressor = ContextCompressor(
+                provider=self.provider,
+                strategy=CompressionStrategy.SLIDING_WINDOW,
+            )
+
+        try:
+            stats = await self._context_compressor.compress(
+                self.messages,
+                target_ratio=0.5,
+                preserve_recent=10,
+            )
+            if stats:
+                logger.info("Compressed context: %.1f%% reduction", stats.reduction_percent)
+        except Exception as e:
+            logger.warning("Context compression failed: %s", e)
+
+    # ------------------------------------------------------------------
+    # Approval
+    # ------------------------------------------------------------------
+
+    async def _request_approval(self, tool_call: ToolCall) -> bool:
+        """Request user approval for a tool call."""
+        if self._approval_callback:
+            try:
+                return await self._approval_callback(tool_call)
+            except Exception as e:
+                logger.error("Approval callback failed: %s", e)
+                return False
+        # Default: auto-approve
+        return True
+
+    # ------------------------------------------------------------------
+    # Retry Logic
+    # ------------------------------------------------------------------
+
+    async def _stream_with_retry(
+        self,
+        messages: list[Message],
+        tool_schemas: list[dict],
+    ) -> AsyncIterator[StreamChunk]:
+        """Stream from the provider with automatic retry on failure.
+
+        Retries up to self.max_retries times with exponential backoff.
+        """
+        last_error: Exception | None = None
+
+        for attempt in range(self.max_retries):
+            try:
+                async for chunk in self.provider.stream(messages, tool_schemas, self.config):
+                    yield chunk
+                return  # Success
+
+            except Exception as e:
+                last_error = e
+                error_str = str(e).lower()
+
+                # Non-transient errors — don't retry
+                non_transient = [
+                    "authentication", "api_key", "invalid_request",
+                    "permission", "quota_exceeded", "model_not_found",
+                    "error 400", "param incorrect",
+                ]
+                if any(kw in error_str for kw in non_transient):
+                    raise
+
+                # Transient errors — retry with backoff
+                if attempt < self.max_retries - 1:
+                    delay = self.retry_base_delay * (2 ** attempt)
+                    logger.warning(
+                        "API failed (attempt %d/%d): %s. Retrying in %.1fs...",
+                        attempt + 1, self.max_retries, e, delay,
+                    )
+                    yield StreamChunk(
+                        delta=f"\n[Retry {attempt + 1}/{self.max_retries}: {e}]\n"
+                    )
+                    await asyncio.sleep(delay)
+                else:
+                    logger.error("API failed after %d attempts: %s", self.max_retries, e)
+                    logger.debug("API failure traceback", exc_info=e)
+                    if isinstance(e, UnicodeError):
+                        obj = getattr(e, "object", b"")
+                        logger.error(
+                            "UnicodeError detail: encoding=%r start=%r end=%r object=%r",
+                            getattr(e, "encoding", None), getattr(e, "start", None),
+                            getattr(e, "end", None), obj[:120] if isinstance(obj, (str, bytes)) else obj,
+                        )
+
+        # All retries exhausted
+        if last_error:
+            raise last_error

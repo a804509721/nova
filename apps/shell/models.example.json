@@ -1,0 +1,159 @@
+{
+  "models": [
+    {
+      "id": "nova-kernel",
+      "name": "Nova 内核 (DeepSeek)",
+      "type": "devagent",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "apiKey": "",
+      "model": "deepseek-chat",
+      "group": "本地",
+      "canChat": false,
+      "canAgent": true,
+      "desc": "仓库自带 Python 内核，ACP stdio，支持编辑后自动校验"
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "type": "openai",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "apiKey": "",
+      "envKey": "DEEPSEEK_API_KEY",
+      "envBaseUrl": "DEEPSEEK_BASE_URL",
+      "model": "deepseek-chat",
+      "group": "云端",
+      "canChat": true,
+      "canAgent": false,
+      "channels": [
+        {
+          "baseUrl": "https://api.deepseek.com/v1",
+          "apiKey": "",
+          "model": "deepseek-chat",
+          "costPerM": 0,
+          "costPerMOut": 0
+        }
+      ],
+      "costPerM": 0,
+      "costPerMOut": 0
+    },
+    {
+      "id": "huoshan",
+      "name": "火山 (双Key容灾)",
+      "type": "openai",
+      "canChat": true,
+      "canAgent": false,
+      "channels": [
+        {
+          "baseUrl": "https://ark.cn-beijing.volces.com/api/coding/v3",
+          "apiKey": "",
+          "model": "ark-code-latest",
+          "costPerM": 0,
+          "costPerMOut": 0
+        },
+        {
+          "baseUrl": "https://ark.cn-beijing.volces.com/api/coding/v3",
+          "apiKey": "",
+          "model": "ark-code-latest",
+          "costPerM": 0,
+          "costPerMOut": 0
+        }
+      ],
+      "apiKey": ""
+    },
+    {
+      "id": "minimax",
+      "name": "MiniMax",
+      "type": "openai",
+      "baseUrl": "http://127.0.0.1:8765/v1",
+      "apiKey": "",
+      "model": "MiniMax-Text-01",
+      "group": "云端",
+      "canChat": true,
+      "canAgent": false,
+      "canImage": true,
+      "channels": [
+        {
+          "baseUrl": "http://127.0.0.1:8765/v1",
+          "apiKey": "",
+          "model": "MiniMax-Text-01",
+          "costPerM": 0,
+          "costPerMOut": 0
+        }
+      ],
+      "costPerM": 0,
+      "costPerMOut": 0
+    },
+    {
+      "id": "codex",
+      "name": "Codex Agent",
+      "type": "codex",
+      "model": "MiniMax-M3",
+      "group": "Agent",
+      "canChat": true,
+      "canAgent": true,
+      "apiKey": "",
+      "baseUrl": "",
+      "costPerM": 0,
+      "costPerMOut": 0
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama (本地)",
+      "type": "openai",
+      "baseUrl": "http://127.0.0.1:11434/v1",
+      "apiKey": "",
+      "model": "qwen2.5",
+      "group": "本地",
+      "canChat": true,
+      "canAgent": false,
+      "channels": [
+        {
+          "baseUrl": "http://127.0.0.1:11434/v1",
+          "apiKey": "",
+          "model": "qwen2.5",
+          "costPerM": 0,
+          "costPerMOut": 0
+        }
+      ],
+      "costPerM": 0,
+      "costPerMOut": 0
+    },
+    {
+      "id": "hermes",
+      "name": "Hermes",
+      "type": "hermes",
+      "model": "hermes",
+      "group": "Agent",
+      "canChat": true,
+      "canAgent": true,
+      "apiKey": "",
+      "baseUrl": "",
+      "costPerM": 0,
+      "costPerMOut": 0
+    },
+    {
+      "id": "openclawnode",
+      "name": "OpenClaw 节点",
+      "type": "node",
+      "nodeId": "node-2",
+      "model": "node-2",
+      "group": "节点",
+      "canChat": false,
+      "canAgent": true,
+      "apiKey": ""
+    },
+    {
+      "id": "dsh",
+      "name": "DeepSeek Harness",
+      "type": "dsh",
+      "model": "dsh",
+      "group": "Agent",
+      "canChat": true,
+      "canAgent": true,
+      "apiKey": "",
+      "baseUrl": "",
+      "costPerM": 0,
+      "costPerMOut": 0
+    }
+  ]
+}

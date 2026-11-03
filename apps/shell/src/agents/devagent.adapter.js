@@ -1,0 +1,300 @@
+// ============================================================
+// Nova — 内核执行器适配器
+//
+// 把内核（kernel/，Python）当作一个执行器：spawn `devagent-acp`
+// 子进程，走 JSON-RPC 2.0 over stdio。协议见仓库根 protocol/。
+//
+//   外壳 agent-service ──spawn──► devagent-acp（常驻，按 工作区+模型 复用）
+//        ▲                              │
+//        └────── chat/streamChunk ──────┘
+//                chat/toolCall
+//                chat/toolResult
+//                chat/streamDone
+//
+// 为什么走进程边界而不是把 Python 代码翻成 JS：
+//   1. 内核的 agent_loop、工具层、code_agent 验证闭环是几万行 Python，
+//      翻译等于重写，且永远追不上上游改动。
+//   2. 进程边界让执行器可以跑在远程节点上（配 agent-node 即可），不用改内核。
+//   3. 崩了只死一个执行器，不会拖垮外壳主进程。
+//
+// 安全：chat/stream 带 autoApprove=false + denyPatterns，危险命令由
+// 内核侧审批回调直接拒绝（模型会收到 "User denied this action."），
+// 不会真的执行。
+// ============================================================
+const { spawn } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+// ---- JSON-RPC over stdio 的极简客户端 ----
+class AcpClient {
+  constructor({ bin, cwd, env }) {
+    this.bin = bin;
+    this.cwd = cwd;
+    this.alive = true;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.listeners = new Set();
+    this.buffer = '';
+    this.stderrTail = '';
+    this.inited = null;
+    this.seq = 0;
+
+    this.proc = spawn(bin, [], {
+      cwd,
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+
+    this.proc.stdout.setEncoding('utf8');
+    this.proc.stdout.on('data', (chunk) => this._onData(chunk));
+
+    this.proc.stderr.setEncoding('utf8');
+    this.proc.stderr.on('data', (chunk) => {
+      this.stderrTail = (this.stderrTail + chunk).slice(-4000);
+    });
+
+    this.proc.on('error', (err) => {
+      this.alive = false;
+      this._failAll('devagent-acp 启动失败: ' + err.message);
+    });
+
+    this.proc.on('exit', (code, signal) => {
+      this.alive = false;
+      const reason = this.stderrTail.trim().split('\n').slice(-3).join(' | ') || `exit ${code}${signal ? ' ' + signal : ''}`;
+      this._failAll('devagent-acp 已退出: ' + reason);
+    });
+  }
+
+  _failAll(reason) {
+    for (const { reject, timer } of this.pending.values()) {
+      clearTimeout(timer);
+      try { reject(new Error(reason)); } catch {}
+    }
+    this.pending.clear();
+  }
+
+  _onData(chunk) {
+    this.buffer += chunk;
+    let idx;
+    while ((idx = this.buffer.indexOf('\n')) >= 0) {
+      const line = this.buffer.slice(0, idx).trim();
+      this.buffer = this.buffer.slice(idx + 1);
+      if (!line) continue;
+      let msg;
+      try { msg = JSON.parse(line); } catch { continue; }
+      if (msg.id != null && this.pending.has(msg.id)) {
+        const entry = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        clearTimeout(entry.timer);
+        entry.resolve(msg);
+      } else if (msg.method) {
+        for (const fn of this.listeners) {
+          try { fn(msg); } catch {}
+        }
+      }
+    }
+  }
+
+  request(method, params, timeoutMs = 30000) {
+    if (!this.alive) return Promise.reject(new Error('devagent-acp 未运行'));
+    const id = this.nextId++;
+    const payload = JSON.stringify({ jsonrpc: '2.0', id, method, params: params || {} }) + '\n';
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`devagent ${method} 超时（${timeoutMs}ms）`));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
+      try {
+        this.proc.stdin.write(payload);
+      } catch (e) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(e);
+      }
+    });
+  }
+
+  onNotification(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  kill() {
+    this.alive = false;
+    try { this.proc.kill(); } catch {}
+  }
+}
+
+module.exports = function createDevAgentAdapter({ config, utils }) {
+  const dangerKeywords = (config.dangerousKeywords || []).filter(Boolean);
+  const clients = new Map();       // workspace::model -> AcpClient
+  const sessions = new Map();      // convId -> devagent sessionId
+  const cancels = new Map();       // convId -> () => void
+
+  function binPath() {
+    if (process.env.DEVAGENT_ACP_BIN) return process.env.DEVAGENT_ACP_BIN;
+    if (config.devagentBin) return config.devagentBin;
+    return process.platform === 'win32' ? 'devagent-acp.exe' : 'devagent-acp';
+  }
+
+  function buildEnv(mc) {
+    const env = { ...process.env };
+    if (mc && mc.apiKey) env.OPENAI_API_KEY = mc.apiKey;
+    if (mc && mc.baseUrl) env.OPENAI_BASE_URL = mc.baseUrl;
+    if (mc && mc.model) env.OPENAI_MODEL = mc.model;
+    // Windows 下 Python 子进程默认按 GBK 编码，中文输出会乱码
+    env.PYTHONIOENCODING = 'utf-8';
+    env.PYTHONUTF8 = '1';
+    return env;
+  }
+
+  function getClient(workspace, mc) {
+    const key = `${workspace}::${(mc && mc.model) || 'auto'}::${(mc && mc.baseUrl) || ''}`;
+    let client = clients.get(key);
+    if (client && client.alive) return client;
+    if (client) clients.delete(key);
+    // 内核以工作区为 cwd 启动，目录不存在会直接 ENOENT
+    try { fs.mkdirSync(workspace, { recursive: true }); } catch {}
+    client = new AcpClient({ bin: binPath(), cwd: workspace, env: buildEnv(mc) });
+    client.onExit = () => { if (clients.get(key) === client) clients.delete(key); };
+    clients.set(key, client);
+    return client;
+  }
+
+  async function ensureInit(client) {
+    if (!client.inited) {
+      client.inited = client.request('initialize', {}, 60000);
+      client.inited.catch(() => { client.inited = null; });
+    }
+    const res = await client.inited;
+    if (res && res.error) {
+      client.inited = null;
+      throw new Error('devagent initialize 失败: ' + (res.error.message || JSON.stringify(res.error)));
+    }
+    return res;
+  }
+
+  function preview(value, max = 240) {
+    let text;
+    if (typeof value === 'string') text = value;
+    else {
+      try { text = JSON.stringify(value); } catch { text = String(value); }
+    }
+    text = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    return text.length > max ? text.slice(0, max) + '…' : text;
+  }
+
+  // 知行 dispatchRun 的统一签名：
+  // run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace)
+  function run(mc, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace) {
+    const started = Date.now();
+    const elapsed = () => ((Date.now() - started) / 1000).toFixed(1);
+    const cwd = workspace || process.cwd();
+    let finished = false;
+    let off = () => {};
+
+    const finish = (code, note) => {
+      if (finished) return;
+      finished = true;
+      try { off(); } catch {}
+      cancels.delete(convId);
+      if (note) { try { onTool(note); } catch {} }
+      try { onDone(code, elapsed()); } catch {}
+    };
+
+    const handle = {
+      cancel: () => {
+        if (finished) return;
+        finished = true;
+        try { off(); } catch {}
+        cancels.delete(convId);
+        finish(-1, '⏹ 已停止');
+      },
+      kill: () => handle.cancel(),
+    };
+    cancels.set(convId, handle.cancel);
+
+    (async () => {
+      let client;
+      try {
+        client = getClient(cwd, mc);
+        await ensureInit(client);
+      } catch (e) {
+        finish(-1, '✗ ' + (e.message || e));
+        return;
+      }
+      if (finished) return;
+
+      off = client.onNotification((msg) => {
+        if (finished) return;
+        const p = msg.params || {};
+        // 只处理本会话的流（同一进程可能有并发 stream）
+        if (p.streamId && handle.streamId && p.streamId !== handle.streamId) return;
+        switch (msg.method) {
+          case 'chat/streamChunk':
+            if (p.delta) { try { onDelta(p.delta); } catch {} }
+            break;
+          case 'chat/toolCall': {
+            const brief = preview(p.arguments);
+            try { onTool(`▸ ${p.name}${brief ? ' ' + brief : ''}`); } catch {}
+            if (onToolCall) { try { onToolCall({ tool: p.name, args: brief }); } catch {} }
+            break;
+          }
+          case 'chat/toolResult': {
+            const text = preview(p.content, 300);
+            try { onTool(`  ↳ ${p.is_error ? '✗ ' : ''}${text}`); } catch {}
+            // 写文件成功后内核会带回校验结论，单独挑出来给前端看得清楚
+            const checks = String(p.content || '').split('\n')
+              .filter(l => l.startsWith('[校验]') || l.startsWith('[影响面]'));
+            for (const line of checks.slice(0, 3)) {
+              try { onTool(`  ${line}`); } catch {}
+            }
+            break;
+          }
+          case 'chat/streamDone':
+            if (p.sessionId && convId) sessions.set(convId, p.sessionId);
+            finish(0);
+            break;
+          case 'chat/streamError':
+            finish(-1, '✗ ' + (p.error || 'devagent 执行失败'));
+            break;
+          default:
+            break;
+        }
+      });
+
+      try {
+        const res = await client.request('chat/stream', {
+          message: prompt,
+          model: (mc && mc.model) || 'auto',
+          autoApprove: false,
+          denyPatterns: dangerKeywords,
+          ...(convId && sessions.get(convId) ? { sessionId: sessions.get(convId) } : {}),
+        }, 30000);
+        if (res && res.error) {
+          finish(-1, '✗ ' + (res.error.message || 'chat/stream 调用失败'));
+          return;
+        }
+        if (res && res.result && res.result.streamId) handle.streamId = res.result.streamId;
+      } catch (e) {
+        finish(-1, '✗ ' + (e.message || e));
+      }
+    })();
+
+    return handle;
+  }
+
+  function stop(convId) {
+    const cancel = cancels.get(convId);
+    if (cancel) { try { cancel(); } catch {} }
+  }
+
+  function shutdown() {
+    for (const client of clients.values()) client.kill();
+    clients.clear();
+  }
+
+  return { run, stop, shutdown, binPath };
+};

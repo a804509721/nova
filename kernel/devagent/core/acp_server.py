@@ -1,0 +1,623 @@
+"""ACP (Agent Client Protocol) Server — JSON-RPC over stdio.
+
+Implements a subset of the Agent Client Protocol so that VSCode, Zed,
+JetBrains, and other ACP-compatible editors can use DevAgent as a
+coding assistant backend.
+
+Protocol transport:  JSON-RPC 2.0 over stdin/stdout (newline-delimited)
+
+Supported methods:
+    initialize          — handshake, return server capabilities
+    shutdown            — graceful shutdown
+    tools/list          — list available tools
+    tools/call          — execute a tool
+    chat/send           — send a user message, stream response chunks
+    chat/stream         — SSE-style streaming (notifications)
+
+Usage:
+    # Direct (called by editor):
+    devagent-acp
+
+    # Programmatic:
+    from devagent.core.acp_server import ACPServer
+    server = ACPServer()
+    await server.run_stdio()
+
+Architecture:
+    ┌──────────────┐   JSON-RPC/stdio   ┌──────────────┐
+    │  VSCode /    │ ◄──────────────► │  ACP Server  │
+    │  Zed /       │   stdin/stdout     │  (this file) │
+    │  JetBrains   │                    │      │       │
+    └──────────────┘                    │      ▼       │
+                                        │ AgentRunLoop │
+                                        │ ToolRegistry │
+                                        └──────────────┘
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import sys
+import uuid
+from dataclasses import dataclass, field
+from typing import Any, AsyncIterator
+
+from devagent.core.agent_loop import AgentRunLoop
+from devagent.core.event_bus import EventBus
+from devagent.core.interfaces import AgentConfig, Message, Role, ToolCall
+from devagent.core.memory import MemoryManager
+from devagent.core.session import SessionManager, SQLiteSessionStore
+from devagent.core.tool_registry import ToolRegistry
+from devagent.config.settings import Settings
+
+logger = logging.getLogger(__name__)
+
+# ═══════════════════════════════════════════════════════════════════════
+# JSON-RPC types
+# ═══════════════════════════════════════════════════════════════════════
+
+
+@dataclass
+class JSONRPCRequest:
+    """Incoming JSON-RPC 2.0 request."""
+
+    jsonrpc: str = "2.0"
+    method: str = ""
+    params: dict[str, Any] = field(default_factory=dict)
+    id: str | int | None = None
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> JSONRPCRequest:
+        return cls(
+            jsonrpc=d.get("jsonrpc", "2.0"),
+            method=d.get("method", ""),
+            params=d.get("params", {}),
+            id=d.get("id"),
+        )
+
+
+@dataclass
+class JSONRPCResponse:
+    """Outgoing JSON-RPC 2.0 response."""
+
+    jsonrpc: str = "2.0"
+    id: str | int | None = None
+    result: Any = None
+    error: dict[str, Any] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        d: dict[str, Any] = {"jsonrpc": self.jsonrpc, "id": self.id}
+        if self.error is not None:
+            d["error"] = self.error
+        else:
+            d["result"] = self.result
+        return d
+
+
+@dataclass
+class JSONRPCNotification:
+    """Outgoing JSON-RPC 2.0 notification (no id, no response expected)."""
+
+    jsonrpc: str = "2.0"
+    method: str = ""
+    params: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"jsonrpc": self.jsonrpc, "method": self.method, "params": self.params}
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Tool adapter — wraps DevAgent tools for ACP
+# ═══════════════════════════════════════════════════════════════════════
+
+
+def _build_tool_registry() -> ToolRegistry:
+    """Create a ToolRegistry with all built-in tools."""
+    from devagent.tools import (
+        ReadFileTool,
+        WriteFileTool,
+        PatchFileTool,
+        SearchFileTool,
+        ListDirectoryTool,
+        ShellTool,
+        ProcessManagementTool,
+        GitTool,
+    )
+
+    bus = EventBus()
+    registry = ToolRegistry(bus)
+    for tool_cls in [
+        ReadFileTool,
+        WriteFileTool,
+        PatchFileTool,
+        SearchFileTool,
+        ListDirectoryTool,
+        ShellTool,
+        ProcessManagementTool,
+        GitTool,
+    ]:
+        registry.register(tool_cls())
+    return registry
+
+
+def _tool_to_acp_schema(entry: Any) -> dict[str, Any]:
+    """Convert a DevAgent ToolEntry to an ACP-compatible tool descriptor."""
+    tool = entry.tool
+    return {
+        "name": tool.name(),
+        "description": tool.description(),
+        "inputSchema": tool.parameters_schema(),
+    }
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# ACP Server
+# ═══════════════════════════════════════════════════════════════════════
+
+
+def _make_deny_guard(patterns: list[str]):
+    """Build an approval callback that refuses tool calls matching any pattern."""
+    compiled: list[re.Pattern[str]] = []
+    for pattern in patterns:
+        if not pattern:
+            continue
+        try:
+            compiled.append(re.compile(pattern, re.IGNORECASE))
+        except re.error:
+            logger.warning("Ignoring invalid deny pattern: %s", pattern)
+
+    async def _guard(tool_call: Any) -> bool:
+        try:
+            blob = json.dumps(getattr(tool_call, "arguments", {}), ensure_ascii=False)
+        except Exception:
+            blob = str(getattr(tool_call, "arguments", ""))
+        for regex in compiled:
+            if regex.search(blob):
+                logger.warning(
+                    "Denied tool %s — matched pattern %s",
+                    getattr(tool_call, "name", "?"),
+                    regex.pattern,
+                )
+                return False
+        return True
+
+    return _guard
+
+
+class ACPServer:
+    """Agent Client Protocol server — JSON-RPC over stdio.
+
+    Accepts requests on stdin, writes responses and notifications to stdout.
+    Each message is a single JSON object terminated by a newline.
+    """
+
+    PROTOCOL_VERSION = "2024-11-05"
+    SERVER_NAME = "devagent"
+    SERVER_VERSION = "0.2.0"
+
+    def __init__(self, workspace: str = ".") -> None:
+        self.workspace = workspace
+        self._settings: Settings | None = None
+        self._tools: ToolRegistry | None = None
+        self._agent: AgentRunLoop | None = None
+        self._session_store: SQLiteSessionStore | None = None
+        self._session_manager: SessionManager | None = None
+        self._initialized = False
+        self._running = False
+        self._active_session_id: str | None = None
+
+        # Pending streaming tasks (chat_id → task)
+        self._stream_tasks: dict[str, asyncio.Task[None]] = {}
+
+    # ── Lifecycle ─────────────────────────────────────────────────────
+
+    async def start(self) -> None:
+        """Initialize providers and tools."""
+        self._settings = Settings.load()
+        self._tools = _build_tool_registry()
+        self._session_store = SQLiteSessionStore()
+        self._session_manager = SessionManager(self._session_store)
+        logger.info(
+            "ACP server started — provider=%s model=%s",
+            self._settings.provider.name,
+            self._settings.provider.model,
+        )
+
+    async def shutdown(self) -> None:
+        """Clean up resources."""
+        # Cancel any running streams
+        for task in self._stream_tasks.values():
+            task.cancel()
+        self._stream_tasks.clear()
+
+        if self._session_store:
+            await self._session_store.close()
+        if self._agent and hasattr(self._agent, "close"):
+            await self._agent.close()
+        logger.info("ACP server shut down")
+
+    # ── Agent builder ─────────────────────────────────────────────────
+
+    def _build_agent(
+        self,
+        model: str = "auto",
+        auto_approve: bool = False,
+        event_sink: Any = None,
+        deny_patterns: list[str] | None = None,
+    ) -> AgentRunLoop:
+        """Build an AgentRunLoop from current settings."""
+        assert self._settings is not None
+        assert self._tools is not None
+
+        from devagent.providers.openai_provider import OpenAIProvider
+
+        provider = OpenAIProvider(
+            api_key=self._settings.provider.api_key,
+            base_url=self._settings.provider.base_url,
+            name=self._settings.provider.name,
+        )
+        event_bus = EventBus()
+        memory = MemoryManager(self.workspace)
+
+        actual_model = model if model != "auto" else self._settings.provider.model
+        config = AgentConfig(
+            model=actual_model,
+            max_iterations=self._settings.max_iterations,
+            max_tokens=self._settings.max_tokens,
+            temperature=self._settings.temperature,
+            auto_approve=auto_approve,
+            workspace=self.workspace,
+        )
+        agent = AgentRunLoop(provider, self._tools, event_bus, memory, config)
+        if event_sink is not None:
+            agent.set_event_callback(event_sink)
+        if deny_patterns:
+            agent.set_approval_callback(_make_deny_guard(deny_patterns))
+        return agent
+
+    # ── Request dispatch ──────────────────────────────────────────────
+
+    async def handle_request(self, req: JSONRPCRequest) -> JSONRPCResponse | None:
+        """Route a request to the appropriate handler.
+
+        Returns None for notifications (no response expected).
+        """
+        is_notification = req.id is None
+
+        handler = getattr(self, f"_handle_{req.method.replace('/', '_')}", None)
+        if handler is None:
+            if is_notification:
+                return None
+            return JSONRPCResponse(
+                id=req.id,
+                error={"code": -32601, "message": f"Method not found: {req.method}"},
+            )
+
+        try:
+            result = await handler(req.params)
+        except Exception as exc:
+            logger.exception("Error handling %s", req.method)
+            if is_notification:
+                return None
+            return JSONRPCResponse(
+                id=req.id,
+                error={"code": -32603, "message": str(exc)},
+            )
+
+        if is_notification:
+            return None
+        return JSONRPCResponse(id=req.id, result=result)
+
+    # ── Method handlers ───────────────────────────────────────────────
+
+    async def _handle_initialize(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Handshake — return server info and capabilities."""
+        await self.start()
+        self._initialized = True
+        return {
+            "protocolVersion": self.PROTOCOL_VERSION,
+            "serverInfo": {
+                "name": self.SERVER_NAME,
+                "version": self.SERVER_VERSION,
+            },
+            "capabilities": {
+                "tools": {"listChanged": True},
+                "chat": {"streaming": True},
+            },
+        }
+
+    async def _handle_shutdown(self, params: dict[str, Any]) -> None:
+        """Graceful shutdown."""
+        self._running = False
+        await self.shutdown()
+        return None
+
+    async def _handle_tools_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        """List all available tools."""
+        if self._tools is None:
+            await self.start()
+        assert self._tools is not None
+
+        tools = []
+        for entry in self._tools.list_entries():
+            tools.append(_tool_to_acp_schema(entry))
+        return {"tools": tools}
+
+    async def _handle_tools_call(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Execute a single tool call.
+
+        params:
+            name: str — tool name
+            arguments: dict — tool arguments
+        """
+        tool_name = params.get("name", "")
+        arguments = params.get("arguments", {})
+
+        if self._tools is None:
+            await self.start()
+        assert self._tools is not None
+
+        entry = self._tools.get_entry(tool_name)
+        if entry is None:
+            return {
+                "content": [{"type": "text", "text": f"Unknown tool: {tool_name}"}],
+                "isError": True,
+            }
+
+        try:
+            result = await entry.tool.execute(arguments, {"workspace": self.workspace})
+            return {
+                "content": [{"type": "text", "text": result.content}],
+                "isError": result.is_error,
+            }
+        except Exception as exc:
+            return {
+                "content": [{"type": "text", "text": f"Tool error: {exc}"}],
+                "isError": True,
+            }
+
+    async def _handle_chat_send(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Send a user message and get the full response (non-streaming).
+
+        params:
+            message: str — user message
+            model: str (optional) — model override
+            autoApprove: bool (optional) — skip approval dialogs
+            sessionId: str (optional) — resume a session
+        """
+        message = params.get("message", "")
+        model = params.get("model", "auto")
+        auto_approve = params.get("autoApprove", False)
+        session_id = params.get("sessionId")
+
+        if not self._initialized:
+            await self.start()
+
+        self._agent = self._build_agent(model=model, auto_approve=auto_approve)
+
+        # Resume session if provided
+        if session_id and self._session_store:
+            loaded = await self._session_store.load(session_id)
+            if loaded:
+                self._agent.set_messages(loaded[0])
+                self._active_session_id = session_id
+
+        # Collect full response
+        response_text = ""
+        tool_calls_info: list[dict[str, Any]] = []
+
+        async for chunk in self._agent.run(message):
+            response_text += chunk
+
+        # Save session
+        if self._session_manager:
+            if not self._active_session_id:
+                self._active_session_id = await self._session_manager.create(
+                    {"model": model, "workspace": self.workspace}
+                )
+            await self._session_store.save(
+                self._active_session_id,
+                self._agent.get_messages(),
+                {"model": model, "workspace": self.workspace},
+            )
+
+        usage = self._agent.get_usage_summary() if hasattr(self._agent, "get_usage_summary") else {}
+
+        return {
+            "content": [{"type": "text", "text": response_text}],
+            "sessionId": self._active_session_id,
+            "usage": usage,
+        }
+
+    async def _handle_chat_stream(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Start a streaming chat. Returns a stream ID; chunks arrive as notifications.
+
+        params:
+            message: str — user message
+            model: str (optional)
+            autoApprove: bool (optional)
+            sessionId: str (optional)
+
+        Returns immediately with a streamId. The client should listen for
+        "chat/streamChunk" and "chat/streamDone" notifications.
+        """
+        message = params.get("message", "")
+        model = params.get("model", "auto")
+        auto_approve = params.get("autoApprove", False)
+        session_id = params.get("sessionId")
+        deny_patterns = params.get("denyPatterns") or None
+
+        stream_id = str(uuid.uuid4())
+
+        async def _stream_worker() -> None:
+            try:
+                if not self._initialized:
+                    await self.start()
+
+                async def _sink(kind: str, data: dict[str, Any]) -> None:
+                    method = "chat/toolCall" if kind == "tool_call" else "chat/toolResult"
+                    await self._send_notification(method, {"streamId": stream_id, **data})
+
+                agent = self._build_agent(
+                    model=model,
+                    auto_approve=auto_approve,
+                    event_sink=_sink,
+                    deny_patterns=deny_patterns,
+                )
+
+                # Resume session
+                active_sid = session_id
+                if active_sid and self._session_store:
+                    loaded = await self._session_store.load(active_sid)
+                    if loaded:
+                        agent.set_messages(loaded[0])
+
+                # Stream chunks as notifications
+                full_text = ""
+                async for chunk in agent.run(message):
+                    full_text += chunk
+                    await self._send_notification(
+                        "chat/streamChunk",
+                        {"streamId": stream_id, "delta": chunk},
+                    )
+
+                # Save session
+                if self._session_manager:
+                    if not active_sid:
+                        active_sid = await self._session_manager.create(
+                            {"model": model, "workspace": self.workspace}
+                        )
+                    await self._session_store.save(
+                        active_sid,
+                        agent.get_messages(),
+                        {"model": model, "workspace": self.workspace},
+                    )
+
+                usage = agent.get_usage_summary() if hasattr(agent, "get_usage_summary") else {}
+                await self._send_notification(
+                    "chat/streamDone",
+                    {
+                        "streamId": stream_id,
+                        "fullText": full_text,
+                        "sessionId": active_sid,
+                        "usage": usage,
+                    },
+                )
+
+            except Exception as exc:
+                logger.exception("Stream error for %s", stream_id)
+                await self._send_notification(
+                    "chat/streamError",
+                    {"streamId": stream_id, "error": str(exc)},
+                )
+            finally:
+                self._stream_tasks.pop(stream_id, None)
+
+        task = asyncio.create_task(_stream_worker())
+        self._stream_tasks[stream_id] = task
+
+        return {"streamId": stream_id}
+
+    async def _handle_chat_cancel(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Cancel a running stream.
+
+        params:
+            streamId: str
+        """
+        stream_id = params.get("streamId", "")
+        task = self._stream_tasks.get(stream_id)
+        if task and not task.done():
+            task.cancel()
+            return {"cancelled": True}
+        return {"cancelled": False, "reason": "Stream not found or already finished"}
+
+    # ── Notification sender ───────────────────────────────────────────
+
+    async def _send_notification(self, method: str, params: dict[str, Any]) -> None:
+        """Write a JSON-RPC notification to stdout."""
+        notif = JSONRPCNotification(method=method, params=params)
+        await self._write_message(notif.to_dict())
+
+    # ── Transport: stdio ──────────────────────────────────────────────
+
+    async def _read_message(self) -> JSONRPCRequest | None:
+        """Read a single JSON-RPC message from stdin.
+
+        Each message is one JSON object per line (newline-delimited).
+        Returns None on EOF.
+        """
+        loop = asyncio.get_event_loop()
+        line = await loop.run_in_executor(None, sys.stdin.readline)
+        if not line:
+            return None  # EOF
+
+        line = line.strip()
+        if not line:
+            return None
+
+        try:
+            data = json.loads(line)
+            return JSONRPCRequest.from_dict(data)
+        except json.JSONDecodeError as exc:
+            logger.warning("Invalid JSON on stdin: %s", exc)
+            return None
+
+    async def _write_message(self, msg: dict[str, Any]) -> None:
+        """Write a JSON-RPC message to stdout."""
+        line = json.dumps(msg, ensure_ascii=False) + "\n"
+        loop = asyncio.get_event_loop()
+        await loop.run_in_executor(None, sys.stdout.write, line)
+        await loop.run_in_executor(None, sys.stdout.flush)
+
+    async def run_stdio(self) -> None:
+        """Main loop — read requests from stdin, write responses to stdout."""
+        self._running = True
+        logger.info("ACP server listening on stdio")
+
+        while self._running:
+            req = await self._read_message()
+            if req is None:
+                if not self._running:
+                    break
+                continue
+
+            resp = await self.handle_request(req)
+            if resp is not None:
+                await self._write_message(resp.to_dict())
+
+        await self.shutdown()
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Entry point
+# ═══════════════════════════════════════════════════════════════════════
+
+
+def main() -> None:
+    """CLI entry point for `devagent-acp`."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description="DevAgent ACP Server (JSON-RPC over stdio)")
+    parser.add_argument("--workspace", "-w", default=".", help="Working directory")
+    parser.add_argument(
+        "--log-level",
+        default="WARNING",
+        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+        help="Log level",
+    )
+    args = parser.parse_args()
+
+    logging.basicConfig(
+        level=getattr(logging, args.log_level),
+        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
+        stream=open("/tmp/devagent-acp.log", "a"),  # noqa: SIM115 — log to file, not stdout
+    )
+
+    server = ACPServer(workspace=args.workspace)
+    asyncio.run(server.run_stdio())
+
+
+if __name__ == "__main__":
+    main()

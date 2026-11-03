@@ -1,0 +1,12 @@
+{
+  "name": "zhixing-agent-node",
+  "version": "0.1.0",
+  "description": "知行远程 Agent 节点 — 让知行指挥分布在不同机器的 agent",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
