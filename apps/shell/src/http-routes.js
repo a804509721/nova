@@ -7,7 +7,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
-module.exports = function createHttpRoutes({ config, store, models, skills, tasks, cron, utils, indexHtml, tts, nodes, llm, longrun }) {
+module.exports = function createHttpRoutes({ config, store, models, skills, utils, indexHtml, tts, nodes, llm, plugins }) {
   const { readBody, qp, json, readJson, writeJson } = utils;
   // 上游反代透传前清理响应头：过滤 null/undefined 值，防止 writeHead 抛 ERR_HTTP_INVALID_HEADER_VALUE 把主进程带崩(整个知行掉线)
   function cleanHeaders(headers) {
@@ -162,87 +162,8 @@ module.exports = function createHttpRoutes({ config, store, models, skills, task
       return;
     }
 
-    // ===== 后台任务 API =====
-    if (urlPath === '/api/tasks' && method === 'GET') { json(res, 200, tasks.listTasks()); return; }
-    if (urlPath === '/api/tasks' && method === 'POST') {
-      const b = await readBody(req);
-      const mc = models.findModel(b.model) || models.findModel('codex');
-      if (!mc) { json(res, 400, { error: '模型不存在' }); return; }
-      const prompt = String(b.prompt || '').trim();
-      if (!prompt) { json(res, 400, { error: 'prompt 不能为空' }); return; }
-      const convId = (b.convId && store.getConversation(b.convId)) ? b.convId : store.createConversation().id;
-      store.appendMessage(convId, { role: 'user', content: prompt, at: Date.now(), model: mc.id, mode: 'task' });
-      const task = tasks.enqueue({ model: mc.id, prompt, convId });
-      json(res, 200, task);
-      return;
-    }
-    if (urlPath.startsWith('/api/tasks/')) {
-      const seg = urlPath.split('/').slice(3).filter(Boolean); // [id, action?]
-      const id = seg[0];
-      const action = seg[1];
-      if (method === 'GET' && !action) {
-        const t = tasks.getTask(id);
-        if (!t) { json(res, 404, { error: 'not found' }); return; }
-        json(res, 200, t);
-        return;
-      }
-      if (method === 'DELETE' && !action) { tasks.remove(id); json(res, 200, { ok: true }); return; }
-      if (method === 'POST' && action === 'cancel') { tasks.cancel(id); json(res, 200, { ok: true }); return; }
-      if (method === 'POST' && action === 'retry') {
-        const t = tasks.retry(id);
-        if (!t) { json(res, 404, { error: 'not found' }); return; }
-        json(res, 200, t);
-        return;
-      }
-    }
-
-    // ===== 定时任务 API =====
-    if (urlPath === '/api/schedule' && method === 'GET') { json(res, 200, cron.list()); return; }
-    if (urlPath === '/api/schedule' && method === 'POST') {
-      const b = await readBody(req);
-      try { json(res, 200, cron.create(b)); }
-      catch (e) { json(res, 400, { error: e.message }); }
-      return;
-    }
-    if (urlPath.startsWith('/api/schedule/')) {
-      const id = urlPath.split('/')[3];
-      if (method === 'PUT') {
-        const b = await readBody(req);
-        const s = cron.update(id, b);
-        if (!s) { json(res, 404, { error: 'not found' }); return; }
-        json(res, 200, s);
-        return;
-      }
-      if (method === 'DELETE') { cron.remove(id); json(res, 200, { ok: true }); return; }
-    }
-
-    // ===== 长跑模式 API（目标驱动多轮自主运转）=====
-    if (urlPath === '/api/longrun/start' && method === 'POST') {
-      const b = await readBody(req);
-      if (!longrun || !longrun.start) { json(res, 500, { error: 'longrun 服务未就绪' }); return; }
-      const mc = models.findModel(b.model || 'nova-kernel');
-      if (!mc) { json(res, 400, { error: '找不到模型 ' + (b.model || 'nova-kernel') }); return; }
-      const r = longrun.start({
-        convId: b.convId, goal: b.goal, mc,
-        maxRounds: b.maxRounds, maxMinutes: b.maxMinutes, push: !!b.push,
-      });
-      json(res, r.ok ? 200 : 400, r);
-      return;
-    }
-    if (urlPath === '/api/longrun/stop' && method === 'POST') {
-      const b = await readBody(req);
-      json(res, 200, longrun ? longrun.stop(b.convId, b.reason) : { ok: false });
-      return;
-    }
-    if (urlPath === '/api/longrun/answer' && method === 'POST') {
-      const b = await readBody(req);
-      json(res, 200, longrun ? longrun.answer(b.convId, b.answer) : { ok: false });
-      return;
-    }
-    if (urlPath === '/api/longrun/list' && method === 'GET') {
-      json(res, 200, longrun ? longrun.list() : []);
-      return;
-    }
+    // ===== 后台任务 / 定时任务 / 长跑模式：已插件化，见 plugins/tasks、plugins/cron、plugins/longrun =====
+    // 插件路由在本函数尾部（dsh 兜底转发之前）统一分发。
 
     // ===== 任务模板 / 配方库 API =====
     if (urlPath === '/api/templates' && method === 'GET') { json(res, 200, store.listTemplates()); return; }
@@ -619,6 +540,12 @@ module.exports = function createHttpRoutes({ config, store, models, skills, task
         res.end(data);
       });
       return;
+    }
+
+    // ===== 插件路由分发（在 dsh 兜底之前，让插件 API 先命中）=====
+    if (plugins) {
+      const handled = await plugins.handleHttp(req, res, { urlPath, method, json, readBody, qp });
+      if (handled) return;
     }
 
     // ===== dsh 后端 API 兜底转发：/api/ 开头但未被知行精确匹配的路由（如 dsh 的 /api/respond、/api/schema、/api/config 等），转发到宿主 dsh。

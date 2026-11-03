@@ -1,7 +1,10 @@
 // ============================================================
 // Nova — 应用入口
-// 装配所有模块（依赖注入），读取 index.html 并注入鉴权令牌，
-// 启动 HTTP + WebSocket 服务
+//
+// 核心壳只装配骨架：HTTP/WS、store、模型池、agent 调度。
+// 其余功能（长跑/后台任务/定时任务/终端/TTS/网关…）全部是插件，
+// 放在 apps/shell/plugins/<name>/，由 plugin-loader 统一加载。
+// 开关配置：data/plugins.json（不存在 = 全部启用）
 // ============================================================
 const fs = require('fs');
 const config = require('./config');
@@ -9,18 +12,14 @@ const createUtils = require('./utils');
 const createModelsService = require('./models-service');
 const createSkillService = require('./skill-service');
 const createLlm = require('./llm');
-const createPlanner = require('./planner');
-const createOrchestrator = require('./orchestrator');
 const createAgentService = require('./agent-service');
 const createNodeService = require('./node-service');
-const createTaskService = require('./task-service');
-const createCronService = require('./cron-service');
-const createLongrunService = require('./longrun-service');
 const createHttpRoutes = require('./http-routes');
 const createWsHandler = require('./ws-handler');
 const ttsService = require('./tts-service');
-const createTerminalService = require('./terminal-service');
+const terminalService = require('./terminal-service');
 const store = require('../store');
+const { createPluginLoader } = require('./plugin-loader');
 
 // 读取前端单页，注入运行时鉴权令牌（占位符 __ZHIXING_TOKEN__）
 // 每次启动生成一个版本号，注入到 CSS/JS 引用（?v=...）强制刷新 WebView 缓存
@@ -31,45 +30,35 @@ indexHtml = indexHtml.replace('__ZHIXING_TOKEN__', config.authToken);
 indexHtml = indexHtml.replace(/__ZHIXING_VER__/g, buildVer);
 console.log('[nova] 前端构建版本:', buildVer);
 
-// ===== 依赖注入装配 =====
+// ===== 核心骨架装配 =====
 const utils = createUtils(config);
 const models = createModelsService(config);
 const skills = createSkillService({ config, utils });
 const llm = createLlm(config);
-const planner = createPlanner({ models, llm });
 const nodes = createNodeService({ config, store, models, utils });
 const agents = createAgentService({ config, store, models, skills, utils, nodeService: nodes });
-// 编排内核：依赖 agents(可执行) + llm(可用大脑拆解/汇总) + utils.safeSend(流式汇报)
-const orchestrator = createOrchestrator({ models, llm, agents, store, utils, safeSend: utils.safeSend });
-const terminal = createTerminalService(config);
+const terminal = terminalService(config);
 
-// 后台任务服务：tasks 依赖 wsHandler.broadcast（循环依赖），先建 wsHandler 再填 tasks
-let tasksSvc = null;
-const tasksProxy = {
-  enqueue: (...a) => tasksSvc.enqueue(...a),
-  cancel: (...a) => tasksSvc.cancel(...a),
-  remove: (...a) => tasksSvc.remove(...a),
-  retry: (...a) => tasksSvc.retry(...a),
-  listTasks: (...a) => tasksSvc.listTasks(...a),
-  getTask: (...a) => tasksSvc.getTask(...a),
-};
-// 定时任务服务：同样由 wsHandler 装配后惰性填充
-let cronRef = null;
-const cronProxy = {
-  list: (...a) => cronRef.list(...a),
-  create: (...a) => cronRef.create(...a),
-  update: (...a) => cronRef.update(...a),
-  remove: (...a) => cronRef.remove(...a),
-};
-const longrunProxy = {}; // 长跑服务：wsHandler 之后再实例化，先占位给 http-routes
-const httpServer = createHttpRoutes({ config, store, models, skills, tasks: tasksProxy, cron: cronProxy, utils, indexHtml, tts: ttsService, nodes, llm, longrun: longrunProxy });
-const wsHandler = createWsHandler({ config, store, models, skills, planner, agents, tasks: tasksProxy, llm, utils, terminal, orchestrator });
-tasksSvc = createTaskService({ config, store, models, agents, llm, broadcast: wsHandler.broadcast });
-wsHandler.setTasks && wsHandler.setTasks(tasksSvc);
-cronRef = createCronService({ store, tasks: tasksSvc });
-// 长跑模式：目标驱动多轮自主运转（自主 commit + 报备），HTTP API 在 /api/longrun/*
-const longrunBroadcastWs = { readyState: 1, send: str => { try { wsHandler.broadcast(JSON.parse(str)); } catch {} } };
-Object.assign(longrunProxy, createLongrunService({ config, store, agents, models, utils, broadcastWs: longrunBroadcastWs }));
+// wsHandler 需要 agents；tasks 插件需要 broadcast（wsHandler 提供）→ 先建 wsHandler，
+// 但 wsHandler 又要 planner/orchestrator（由插件化的核心服务提供）…
+// 保持简单：planner/orchestrator 目前仍是核心装配的一部分，后续批次再插件化。
+const createPlanner = require('./planner');
+const createOrchestrator = require('./orchestrator');
+const planner = createPlanner({ models, llm });
+const orchestrator = createOrchestrator({ models, llm, agents, store, utils, safeSend: utils.safeSend });
+
+const wsHandler = createWsHandler({ config, store, models, skills, planner, agents, tasks: null, llm, utils, terminal, orchestrator });
+
+// ===== 插件加载 =====
+const pluginsHub = createPluginLoader({
+  config, store, models, agents, skills, llm, utils, terminal,
+  broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} },
+});
+pluginsHub.loadAll();
+
+// http-routes 需要 indexHtml + tts + nodes + pluginsHub
+const httpServer = createHttpRoutes({ config, store, models, skills, utils, indexHtml, tts: ttsService, nodes, llm, plugins: pluginsHub });
+wsHandler.setPlugins && wsHandler.setPlugins(pluginsHub);
 
 wsHandler.attachWss(httpServer);
 nodes.attach(httpServer);

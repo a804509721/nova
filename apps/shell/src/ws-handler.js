@@ -32,9 +32,10 @@ function pipeUpgradeToDsh(req, socket, head) {
   } catch (e) { try { socket.destroy(); } catch {} }
 }
 
-module.exports = function createWsHandler({ config, store, models, skills, planner, agents, tasks, llm, utils, terminal, orchestrator }) {
+module.exports = function createWsHandler({ config, store, models, skills, planner, agents, llm, utils, terminal, orchestrator }) {
   const { safeSend, findDanger, readJson } = utils;
   const findModel = models.findModel;
+  let pluginsHub = null; // 插件加载器（index.js 里 setPlugins 注入），WS 消息先给插件试
   // 默认编排大脑：优先找可对话的便宜模型作拆解/汇总大脑
   function findDefaultBrain() {
     for (const id of ['deepseek', 'minimax', 'huoshan', 'codex']) {
@@ -73,6 +74,9 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
       try { msg = JSON.parse(raw.toString()); } catch { return; }
 
       if (msg.type === 'ping') { safeSend(ws, { type: 'pong' }); return; }
+
+      // 插件优先：插件接管的消息类型（如 tasks 的 'task'）由插件处理
+      if (pluginsHub && pluginsHub.handleWs(msg, ws)) return;
 
       if (msg.type === 'chat') {
         // 直接调用模型对话（非 agent）
@@ -229,17 +233,6 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
           safeSend(p.ws, { type: 'done', mode: 'agent', rc: -2, elapsed: '0' });
         }
         return;
-      } else if (msg.type === 'task') {
-        // 提交后台任务：入队即返回，后台常驻执行器执行，断网/切后台不丢
-        const modelCfg = findModel(msg.model) || findModel('codex');
-        if (!modelCfg) { safeSend(ws, { type: 'error', text: '模型不存在' }); return; }
-        const prompt = (msg.prompt || '').trim();
-        if (!prompt) return;
-        const convId = (msg.convId && store.getConversation(msg.convId)) ? msg.convId : store.createConversation().id;
-        store.appendMessage(convId, { role: 'user', content: prompt, at: Date.now(), model: modelCfg.id, mode: 'task' });
-        const task = tasks.enqueue({ model: modelCfg.id, prompt, convId });
-        safeSend(ws, { type: 'task_queued', task });
-        return;
       } else if (msg.type === 'stop') {
         if (msg.convId) agents.stopTask(msg.convId); else killProc();
         safeSend(ws, { type: 'error', text: '已停止' });
@@ -270,5 +263,8 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
     });
   }, 15000);
 
-  return { attachWss, wss, broadcast };
+  // 插件加载器注入（index.js 在插件加载完成后调用）
+  function setPlugins(hub) { pluginsHub = hub; }
+
+  return { attachWss, wss, broadcast, setPlugins };
 };
