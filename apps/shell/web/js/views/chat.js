@@ -622,6 +622,20 @@ export function initChat(){
     state.curOrchestrate=!state.curOrchestrate;
     orchBtn.classList.toggle('on',state.curOrchestrate);
   };
+  // 长跑模式：给一个目标，agent 多轮自主推进，每轮自动 commit 并报备到当前会话
+  const longrunBtn=document.getElementById('longrunBtn');
+  if(longrunBtn)longrunBtn.onclick=async()=>{
+    if(!state.currentConv){ alert('先打开一个会话再启动长跑'); return; }
+    const goal=prompt('长跑目标（agent 会多轮自主推进、每轮自动 commit、在此实时报备）：');
+    if(!goal||!goal.trim())return;
+    try{
+      const r=await fetch('/api/longrun/start',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({convId:state.currentConv,goal:goal.trim(),
+          model:state.currentModel==='auto'?'nova-kernel':state.currentModel})});
+      const j=await r.json();
+      if(!j.ok)alert('长跑启动失败：'+(j.error||'未知错误'));
+    }catch(e){ alert('长跑启动失败：'+e.message); }
+  };
   const expandBtn=document.getElementById('expandBtn');
   if(expandBtn)expandBtn.onclick=expandInput;
   els.input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();submit()}});

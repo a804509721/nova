@@ -7,7 +7,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
-module.exports = function createHttpRoutes({ config, store, models, skills, tasks, cron, utils, indexHtml, tts, nodes, llm }) {
+module.exports = function createHttpRoutes({ config, store, models, skills, tasks, cron, utils, indexHtml, tts, nodes, llm, longrun }) {
   const { readBody, qp, json, readJson, writeJson } = utils;
   // 上游反代透传前清理响应头：过滤 null/undefined 值，防止 writeHead 抛 ERR_HTTP_INVALID_HEADER_VALUE 把主进程带崩(整个知行掉线)
   function cleanHeaders(headers) {
@@ -214,6 +214,34 @@ module.exports = function createHttpRoutes({ config, store, models, skills, task
         return;
       }
       if (method === 'DELETE') { cron.remove(id); json(res, 200, { ok: true }); return; }
+    }
+
+    // ===== 长跑模式 API（目标驱动多轮自主运转）=====
+    if (urlPath === '/api/longrun/start' && method === 'POST') {
+      const b = await readBody(req);
+      if (!longrun || !longrun.start) { json(res, 500, { error: 'longrun 服务未就绪' }); return; }
+      const mc = models.findModel(b.model || 'nova-kernel');
+      if (!mc) { json(res, 400, { error: '找不到模型 ' + (b.model || 'nova-kernel') }); return; }
+      const r = longrun.start({
+        convId: b.convId, goal: b.goal, mc,
+        maxRounds: b.maxRounds, maxMinutes: b.maxMinutes, push: !!b.push,
+      });
+      json(res, r.ok ? 200 : 400, r);
+      return;
+    }
+    if (urlPath === '/api/longrun/stop' && method === 'POST') {
+      const b = await readBody(req);
+      json(res, 200, longrun ? longrun.stop(b.convId, b.reason) : { ok: false });
+      return;
+    }
+    if (urlPath === '/api/longrun/answer' && method === 'POST') {
+      const b = await readBody(req);
+      json(res, 200, longrun ? longrun.answer(b.convId, b.answer) : { ok: false });
+      return;
+    }
+    if (urlPath === '/api/longrun/list' && method === 'GET') {
+      json(res, 200, longrun ? longrun.list() : []);
+      return;
     }
 
     // ===== 任务模板 / 配方库 API =====

@@ -444,7 +444,7 @@ function startRun(ws, modelCfg, prompt, convId) {
     if (convId && runningConvs.has(convId)) {
       console.log('[agent] convId=' + convId + ' 正在运行，忽略并发消息');
       safeSend(ws, { type: 'error', text: '上一条任务还没跑完，请等它结束再发。', convId });
-      return { cancel() {} }; // 空的占位 proc，避免上游 trackTask 崩溃
+      return { rejected: true, cancel() {} }; // 显式标记被拒，调度方（如 longrun）可识别重试
     }
     runningConvs.add(convId);
     // codex 走"真会话记忆"(runCodex 内部用 codex session resume 续聊)，不用静态 buildContext 拼历史

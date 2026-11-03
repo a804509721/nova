@@ -1,0 +1,279 @@
+// ============================================================
+// Nova — 长跑模式（longrun）调度器
+//
+// 让 agent 领一个目标后连续多轮自主运转：
+//   每轮：带进度上下文调内核 → agent 干活 → 结束时调 task_report 工具
+//   轮间：读取上报 → 自主 git commit → 报备写进会话 → 决定继续/暂停/收工
+//
+// 停止条件（防失控）：
+//   - agent 自己报 done / blocked
+//   - 达到 maxRounds 轮数上限（默认 20）
+//   - 超过 maxMinutes 时限（默认 60）
+//   - 连续 3 轮没有任何文件改动且简报雷同（鬼打墙熔断）
+//   - 连续 2 轮任务失败
+//   - 用户手动 stop
+//
+// blocked 不杀进程：agent 列出的问题写进会话等你回答，
+// POST /api/longrun/answer 带着答案继续下一轮。
+//
+// 复用说明：每轮走现有 startRun 链路（delta/tool 事件照常流式推进会话），
+// 报备作为 assistant 消息落库，前端零改动就能看进度。
+// ============================================================
+const { spawnSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+module.exports = function createLongrunService({ config, store, agents, utils, broadcastWs }) {
+  const runs = new Map(); // convId -> run state
+  const { safeSend } = utils;
+
+  function workspaceDir() {
+    const { current, projects } = store.listProjects();
+    const cur = projects.find(p => p.id === current);
+    if (!cur) return config.defaultProject;
+    return path.join(config.defaultProject, cur.dir || cur.id);
+  }
+
+  function reportPath(ws) { return path.join(ws, '.nova', 'longrun', 'report.json'); }
+
+  function readReport(ws) {
+    try { return JSON.parse(fs.readFileSync(reportPath(ws), 'utf8')); }
+    catch { return null; }
+  }
+
+  // ---- git：自主提交（每轮一次，只在工作区内操作）----
+  function gitRun(ws, args) {
+    const r = spawnSync('git', args, { cwd: ws, encoding: 'utf8', timeout: 30000, input: '' });
+    return { code: r.status, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
+  }
+
+  function autoCommit(ws, run, roundNo, summary) {
+    const inside = gitRun(ws, ['rev-parse', '--is-inside-work-tree']);
+    if (inside.code !== 0 || inside.out !== 'true') return { committed: false, reason: '非 git 仓库' };
+    gitRun(ws, ['add', '-A']);
+    const st = gitRun(ws, ['status', '--porcelain']);
+    if (!st.out) return { committed: false, reason: '本轮无文件改动' };
+    const msg = `[longrun R${roundNo}] ` + String(summary || '').replace(/\n/g, ' ').slice(0, 72);
+    const c = gitRun(ws, ['commit', '-m', msg]);
+    if (c.code !== 0) return { committed: false, reason: 'commit 失败: ' + (c.err || c.out).slice(0, 120) };
+    let pushed = false;
+    if (run.push) {
+      const p = gitRun(ws, ['push']);
+      pushed = p.code === 0;
+    }
+    const hash = gitRun(ws, ['rev-parse', '--short', 'HEAD']).out;
+    return { committed: true, hash, pushed, msg };
+  }
+
+  // ---- 代理 ws：拦截本轮 done 事件来判定轮次结束，其余全透传 ----
+  function makeProxyWs(realWs, run, onDone) {
+    return {
+      get readyState() { return realWs.readyState; },
+      send(str) {
+        let m = null;
+        try { m = JSON.parse(str); } catch {}
+        if (m && m.type === 'done' && m.convId === run.convId) {
+          if (onDone) { onDone(m); onDone = null; }
+        }
+        if (realWs.readyState === 1) { try { realWs.send(str); } catch {} }
+      },
+    };
+  }
+
+  function postReport(run, text) {
+    store.appendMessage(run.convId, {
+      role: 'assistant', content: text, at: Date.now(),
+      model: 'longrun', mode: 'longrun', rc: 0,
+    });
+    if (run.ws && run.ws.readyState === 1) safeSend(run.ws, { type: 'assistant_flush', convId: run.convId });
+  }
+
+  function buildRoundPrompt(run) {
+    const lines = [];
+    lines.push(`【长跑模式 · 第 ${run.round} 轮】总目标：${run.goal}`);
+    if (run.summaries.length) {
+      lines.push('此前轮次进度：');
+      run.summaries.slice(-6).forEach((s, i) => lines.push(`  R${s.round}: ${s.summary}`));
+    }
+    if (run.pendingQuestions.length && run.answers.length) {
+      lines.push('你之前提出的问题已有人回答：');
+      run.answers.forEach((a, i) => lines.push(`  Q: ${a.q}\n  A: ${a.a}`));
+      run.answers = [];
+    } else if (run.pendingQuestions.length) {
+      lines.push(`你此前提出 ${run.pendingQuestions.length} 个问题还没有回答——先推进不依赖它们的部分，别空等。`);
+    }
+    lines.push(
+      '本轮要求：',
+      '1) 朝目标继续推进，不重复已完成的工作；',
+      '2) 本轮结束时必须调用 task_report 工具，上报 status（running/blocked/done）、summary（本轮做了什么）、next（下轮计划）、questions（需要人拍板的问题，没有就空数组）；',
+      '3) 改动保持在当前工作区内。'
+    );
+    return lines.join('\n');
+  }
+
+  function waitRound(run, prompt) {
+    return new Promise(resolve => {
+      let doneInfo = null;
+      const proxy = makeProxyWs(run.ws, run, m => { doneInfo = m; });
+      const handle = agents.startRun(proxy, run.mc, prompt, run.convId);
+      // 并发锁拒绝：显式信号，轮次回退重试（不计失败）
+      if (handle && handle.rejected) { resolve({ rc: -2, rejected: true }); return; }
+      run.currentHandle = handle;
+      // 单轮兜底超时：内核正常一轮 20~90s，超上限视为卡死，cancel 后计失败
+      const remaining = run.deadline - Date.now();
+      const guardMs = Math.max(Math.min(remaining - 1000, 15 * 60000), 60000);
+      const guard = setTimeout(() => {
+        if (!doneInfo) {
+          try { handle.cancel && handle.cancel(); } catch {}
+          resolve({ rc: -1, elapsed: 'round-timeout' });
+        }
+      }, guardMs);
+      const poll = setInterval(() => {
+        if (doneInfo) { clearTimeout(guard); clearInterval(poll); resolve({ rc: doneInfo.rc, elapsed: doneInfo.elapsed }); }
+      }, 300);
+      run.roundWaiters = { guard, poll };
+    });
+  }
+
+  async function loop(run) {
+    const ws = workspaceDir();
+    try { fs.mkdirSync(path.join(ws, '.nova', 'longrun'), { recursive: true }); } catch {}
+    run.state = 'running';
+    postReport(run, `🚚 长跑启动：${run.goal}\n上限 ${run.maxRounds} 轮 / ${run.maxMinutes} 分钟，每轮自动 commit，进度实时报备在这里。`);
+
+    while (!run.stopped) {
+      // ---- 预算检查 ----
+      if (run.round >= run.maxRounds) { finish(run, `已达轮数上限（${run.maxRounds} 轮），长跑收工。`); break; }
+      if (Date.now() > run.deadline) { finish(run, `已达时限（${run.maxMinutes} 分钟），长跑收工。`); break; }
+
+      run.round++;
+      const t0 = Date.now();
+      const { rc, elapsed, rejected } = await waitRound(run, buildRoundPrompt(run));
+      if (run.stopped) break;
+
+      // 被并发锁拒绝（上一条任务还在收尾）：不计失败，回退重试本轮
+      if (rejected) {
+        run.round--;
+        run.rejectedStreak = (run.rejectedStreak || 0) + 1;
+        if (run.rejectedStreak >= 5) { finish(run, '连续 5 次被会话并发锁拒绝，疑似有别的任务占着会话，长跑停机。'); break; }
+        postReport(run, `⏳ 会话上一条任务还没结束，30 秒后重试本轮（第 ${run.rejectedStreak} 次）。`);
+        await new Promise(r => setTimeout(r, 30000));
+        continue;
+      }
+      run.rejectedStreak = 0;
+
+      // ---- 读取上报 ----
+      const rep = readReport(ws);
+      const summary = rep ? rep.summary : '（本轮没有调用 task_report，未上报）';
+      const status = rep ? rep.status : 'running';
+      const dur = Math.round((Date.now() - t0) / 1000);
+
+      // ---- 自主提交 ----
+      const cm = autoCommit(ws, run, run.round, summary);
+
+      // ---- 鬼打墙检测 ----
+      const noChange = !cm.committed;
+      const sameAsPrev = run.lastSummary === summary;
+      run.idleStreak = noChange && sameAsPrev ? (run.idleStreak || 0) + 1 : 0;
+      run.lastSummary = summary;
+      run.failStreak = rc !== 0 ? (run.failStreak || 0) + 1 : 0;
+
+      // ---- 报备 ----
+      const lines = [`📋 **第 ${run.round} 轮报备**（${dur}s，rc=${rc}）`, `${summary}`];
+      if (rc !== 0) lines.push(`⚠️ 本轮 rc=${rc}${elapsed === 'round-timeout' ? '（单轮超时，已强制取消）' : ''}`);
+      if (rep && rep.next) lines.push(`下一步：${rep.next}`);
+      if (cm.committed) lines.push(`✅ 已提交 \`${cm.hash}\`${cm.pushed ? ' 并推送' : ''}`);
+      else lines.push(`⚪ 未提交（${cm.reason}）`);
+      if (rep && rep.questions && rep.questions.length) {
+        lines.push(`❓ 待人拍板：\n${rep.questions.map(q => '- ' + q).join('\n')}`);
+        rep.questions.forEach(q => run.pendingQuestions.push(q));
+      }
+      postReport(run, lines.join('\n'));
+      run.summaries.push({ round: run.round, summary });
+      store.addNotification('longrun', `长跑 R${run.round}`, summary.slice(0, 30), run.convId);
+
+      // ---- 终止判定 ----
+      if (status === 'done') { finish(run, '🎯 agent 判定目标已达成，长跑收工。'); break; }
+      if (status === 'blocked') {
+        run.state = 'waiting';
+        postReport(run, `⏸ 暂停等输入。用 /api/longrun/answer 提交答案后继续；也可以直接 stop 结束。`);
+        // 等答案：轮询 answers 队列
+        const answered = await new Promise(resolve => {
+          const iv = setInterval(() => {
+            if (run.stopped) { clearInterval(iv); resolve(null); }
+            if (run.answers.length) { clearInterval(iv); resolve(run.answers[0]); }
+            if (Date.now() > run.deadline) { clearInterval(iv); resolve(null); }
+          }, 500);
+        });
+        if (run.stopped || !answered) { if (!run.stopped) finish(run, '等答案超时，长跑收工。'); break; }
+        continue;
+      }
+      if (run.failStreak >= 2) { finish(run, '连续 2 轮任务失败，熔断停机，请查看会话排查。'); break; }
+      if (run.idleStreak >= 3) { finish(run, '连续 3 轮无改动且简报雷同（疑似鬼打墙），熔断停机。'); break; }
+      await new Promise(r => setTimeout(r, 800)); // 轮间喘口气
+    }
+  }
+
+  function finish(run, reason) {
+    run.state = 'finished';
+    run.finishedAt = Date.now();
+    postReport(run, `🏁 ${reason}`);
+    const n = store.addNotification('longrun', '长跑结束', reason.slice(0, 30), run.convId);
+    if (run.ws && run.ws.readyState === 1) safeSend(run.ws, { type: 'notify', notif: n });
+    cleanupTimers(run);
+    runs.delete(run.convId);
+  }
+
+  function cleanupTimers(run) {
+    if (run.roundWaiters) { clearTimeout(run.roundWaiters.guard); clearInterval(run.roundWaiters.poll); }
+  }
+
+  // ---- 对外接口 ----
+  function start({ convId, goal, mc, ws, maxRounds, maxMinutes, push }) {
+    if (runs.has(convId)) return { ok: false, error: '该会话已有长跑在运行' };
+    if (!goal || !String(goal).trim()) return { ok: false, error: '缺少 goal' };
+    const run = {
+      convId, goal: String(goal).trim(), mc, ws: ws || broadcastWs,
+      round: 0, maxRounds: Math.min(+maxRounds || 20, 100),
+      maxMinutes: Math.min(+maxMinutes || 60, 480),
+      deadline: Date.now() + Math.min(+maxMinutes || 60, 480) * 60000,
+      push: !!push, summaries: [], pendingQuestions: [], answers: [],
+      stopped: false, state: 'starting', startedAt: Date.now(),
+    };
+    runs.set(convId, run);
+    loop(run).catch(e => {
+      console.log('[longrun] loop ERROR:', e.message);
+      finish(run, '长跑异常退出：' + e.message);
+    });
+    return { ok: true };
+  }
+
+  function stop(convId, reason) {
+    const run = runs.get(convId);
+    if (!run) return { ok: false, error: '没有在运行的长跑' };
+    run.stopped = true;
+    run.answers.push({ q: '__stop__', a: reason || '用户手动停止' }); // 唤醒 blocked 等待
+    try { agents.stopTask ? agents.stopTask(convId) : (run.currentHandle && run.currentHandle.cancel && run.currentHandle.cancel()); } catch {}
+    finish(run, reason || '用户手动停止。');
+    return { ok: true };
+  }
+
+  function answer(convId, text) {
+    const run = runs.get(convId);
+    if (!run) return { ok: false, error: '没有在运行的长跑' };
+    if (!run.pendingQuestions.length) return { ok: false, error: '当前没有待回答的问题' };
+    run.answers.push({ q: run.pendingQuestions.join(' / '), a: String(text) });
+    run.pendingQuestions = [];
+    if (run.state === 'waiting') run.state = 'running'; // 唤醒
+    return { ok: true };
+  }
+
+  function list() {
+    return [...runs.values()].map(r => ({
+      convId: r.convId, goal: r.goal, round: r.round, maxRounds: r.maxRounds,
+      state: r.state, startedAt: r.startedAt, pendingQuestions: r.pendingQuestions.length,
+    }));
+  }
+
+  return { start, stop, answer, list };
+};

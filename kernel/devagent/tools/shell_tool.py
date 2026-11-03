@@ -390,45 +390,48 @@ class ShellTool(Tool):
         self, command: str, workdir: str, timeout: int,
         extra_env: dict, use_pty: bool
     ) -> ToolResult:
-        """Run a command in the foreground with timeout."""
+        """Run a command in the foreground with timeout.
+
+        用 to_thread 包同步 subprocess.run：
+        - asyncio.create_subprocess_shell 在 ACP stdio 管道环境下（Windows Proactor）
+          子进程初始化可能永久挂死，且发生在 wait_for 保护之前；
+        - 同步 run + stdin=DEVNULL 与校验器同款模式，已验证可靠。
+        """
         env = os.environ.copy()
         env.update(extra_env)
 
-        try:
-            if use_pty:
-                # PTY mode for foreground interactive commands
-                proc = await asyncio.create_subprocess_shell(
-                    command,
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT,
-                    cwd=workdir,
-                    env=env,
-                )
-            else:
-                proc = await asyncio.create_subprocess_shell(
-                    command,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT,
-                    cwd=workdir,
-                    env=env,
-                )
+        def _sync_run() -> "subprocess.CompletedProcess":
+            return subprocess.run(
+                command,
+                shell=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                cwd=workdir,
+                env=env,
+                timeout=timeout,
+            )
 
+        try:
             try:
-                stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-                output = stdout.decode(errors="replace") if stdout else ""
+                proc = await asyncio.wait_for(asyncio.to_thread(_sync_run), timeout=timeout + 15)
             except asyncio.TimeoutError:
-                # Kill the process group
-                try:
-                    proc.kill()
-                    await proc.wait()
-                except Exception:
-                    pass
                 return ToolResult(
-                    content=f"Command timed out after {timeout}s:\n{output if 'output' in dir() else ''}",
+                    content=f"Command timed out after {timeout}s:",
+                    is_error=True,
+                )
+            except subprocess.TimeoutExpired:
+                return ToolResult(
+                    content=f"Command timed out after {timeout}s:",
                     is_error=True,
                 )
 
+            raw = proc.stdout or b""
+            # Windows GBK/UTF-8 混合输出：先试 utf-8，失败回退 gbk
+            try:
+                output = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                output = raw.decode("gbk", errors="replace")
             if not output:
                 output = "(no output)"
 

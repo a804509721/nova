@@ -24,6 +24,7 @@ from devagent.tools.approval import (
     SafetyLevel,
 )
 from devagent.tools.sub_agent_tool import DelegateTaskTool, DelegateBatchTool
+from devagent.tools.task_report import TaskReportTool
 
 __all__ = [
     # File tools
@@ -37,6 +38,8 @@ __all__ = [
     "ProcessManagementTool",
     # Git
     "GitTool",
+    # Longrun
+    "TaskReportTool",
     # Web
     "WebSearchTool",
     "WebFetchTool",

@@ -15,6 +15,7 @@ const createAgentService = require('./agent-service');
 const createNodeService = require('./node-service');
 const createTaskService = require('./task-service');
 const createCronService = require('./cron-service');
+const createLongrunService = require('./longrun-service');
 const createHttpRoutes = require('./http-routes');
 const createWsHandler = require('./ws-handler');
 const ttsService = require('./tts-service');
@@ -60,11 +61,15 @@ const cronProxy = {
   update: (...a) => cronRef.update(...a),
   remove: (...a) => cronRef.remove(...a),
 };
-const httpServer = createHttpRoutes({ config, store, models, skills, tasks: tasksProxy, cron: cronProxy, utils, indexHtml, tts: ttsService, nodes, llm });
+const longrunProxy = {}; // 长跑服务：wsHandler 之后再实例化，先占位给 http-routes
+const httpServer = createHttpRoutes({ config, store, models, skills, tasks: tasksProxy, cron: cronProxy, utils, indexHtml, tts: ttsService, nodes, llm, longrun: longrunProxy });
 const wsHandler = createWsHandler({ config, store, models, skills, planner, agents, tasks: tasksProxy, llm, utils, terminal, orchestrator });
 tasksSvc = createTaskService({ config, store, models, agents, llm, broadcast: wsHandler.broadcast });
 wsHandler.setTasks && wsHandler.setTasks(tasksSvc);
 cronRef = createCronService({ store, tasks: tasksSvc });
+// 长跑模式：目标驱动多轮自主运转（自主 commit + 报备），HTTP API 在 /api/longrun/*
+const longrunBroadcastWs = { readyState: 1, send: str => { try { wsHandler.broadcast(JSON.parse(str)); } catch {} } };
+Object.assign(longrunProxy, createLongrunService({ config, store, agents, models, utils, broadcastWs: longrunBroadcastWs }));
 
 wsHandler.attachWss(httpServer);
 nodes.attach(httpServer);
