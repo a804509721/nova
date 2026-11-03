@@ -2,35 +2,9 @@
 // 知行 — WebSocket 协议层
 // 处理客户端的 chat / run(含auto智能路由) / relay / discuss / approval_resp / stop
 // 依赖注入：factory({ config, store, models, skills, planner, agents, utils }) → { attachWss }
+// 外挂服务 WS 升级转发已插件化（plugins/proxies 的 handleUpgrade，经 setPlugins 注入）
 // ============================================================
 const { WebSocketServer } = require('ws');
-const http = require('http');
-
-// dsh 前端 WebSocket 转发：把 dsh 的 /api/events.* 等升级请求转给宿主 dsh（172.18.0.1:33081），使 iframe 内嵌 dsh 能建立实时连接
-function pipeUpgradeToDsh(req, socket, head) {
-  try {
-    const p = http.request({
-      host: '172.18.0.1', port: 33081, path: req.url, method: 'GET',
-      headers: { ...req.headers, host: '172.18.0.1:33081', connection: 'Upgrade', upgrade: 'websocket' }
-    });
-    p.on('upgrade', (res, upstream) => {
-      const statusLine = 'HTTP/1.1 101 Switching Protocols\r\n';
-      let hdr = '';
-      if (Array.isArray(res.rawHeaders)) {
-        for (let i = 0; i < res.rawHeaders.length; i += 2) hdr += res.rawHeaders[i] + ': ' + res.rawHeaders[i + 1] + '\r\n';
-      }
-      socket.write(statusLine + hdr + '\r\n');
-      if (head && head.length) upstream.write(head);
-      // 双向裸 socket 转发
-      socket.on('data', d => { try { upstream.write(d); } catch {} });
-      upstream.on('data', d => { try { socket.write(d); } catch {} });
-      socket.on('close', () => { try { upstream.destroy(); } catch {} });
-      upstream.on('close', () => { try { socket.destroy(); } catch {} });
-    });
-    p.on('error', () => { try { socket.destroy(); } catch {} });
-    p.end();
-  } catch (e) { try { socket.destroy(); } catch {} }
-}
 
 module.exports = function createWsHandler({ config, store, models, skills, planner, agents, llm, utils, terminal, orchestrator }) {
   const { safeSend, findDanger, readJson } = utils;
@@ -54,8 +28,8 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
   function attachWss(server) {
     server.on('upgrade', (req, socket, head) => {
       const url = new URL(req.url, 'http://x');
-      // dsh 前端 WS（/api/events.* 等绝对路径）→ 透明转发宿主 dsh，让 iframe 内嵌 dsh 能建立实时连接
-      if (url.pathname.startsWith('/api/events.')) { pipeUpgradeToDsh(req, socket, head); return; }
+      // 插件优先：外挂反代的 WS 升级（如 dsh 的 /api/events.*）由 proxies 插件转发
+      if (pluginsHub && pluginsHub.handleUpgrade(req, socket, head, url.pathname)) return;
       if (url.pathname !== '/ws') return; // 非前端 WS（如 /node-ws 节点连接），交给其它处理器
       const token = url.searchParams.get('token');
       if (token !== config.authToken) { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return; }

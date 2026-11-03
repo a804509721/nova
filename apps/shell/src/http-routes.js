@@ -9,13 +9,6 @@ const path = require('path');
 
 module.exports = function createHttpRoutes({ config, store, models, skills, utils, indexHtml, tts, nodes, llm, plugins }) {
   const { readBody, qp, json, readJson, writeJson } = utils;
-  // 上游反代透传前清理响应头：过滤 null/undefined 值，防止 writeHead 抛 ERR_HTTP_INVALID_HEADER_VALUE 把主进程带崩(整个知行掉线)
-  function cleanHeaders(headers) {
-    const out = {};
-    if (!headers || typeof headers !== 'object') return out;
-    for (const k of Object.keys(headers)) { const v = headers[k]; if (v !== undefined && v !== null) out[k] = v; }
-    return out;
-  }
   // 对外 LLM 网关（octopus 协议端点 /v1/chat/completions + /v1/messages）
   const createGatewayEndpoints = require('./gateway-endpoints');
   let gw = null;
@@ -46,70 +39,19 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
     const urlPath = req.url.split('?')[0];
     const method = req.method;
 
+    // ===== 插件早期分发（raw 反代类：先于核心 API 命中，如 novel 的 /api/files/*）=====
+    if (plugins) {
+      const early = await plugins.handleHttpEarly(req, res, { urlPath, method });
+      if (early) return;
+    }
+
     // ===== 对外 LLM 网关端点（协议转换）=====
     if (gw && (urlPath === '/v1/chat/completions' || urlPath === '/v1/messages') && method === 'POST') {
       const body = await readBody(req);
       if (gw.route(req, res, urlPath, body)) return;
     }
 
-    // ===== 小说工作台反代：/novel/* → 172.17.0.1:8888 (webnovel dashboard) =====
-    const NOVEL_API = ['project/info','story-runtime/health','chapters','entities','relationships','relationship-events','stats/chapter-trend','commits','contracts/summary','env-status','env-status/probe','state-changes','aliases','overrides','debts','debt-events','invalid-facts','rag-queries','scenes','reading-power','files/tree','files/read'];
-    const isNovelApi = urlPath.startsWith('/api/') && NOVEL_API.some(p => urlPath === '/api/' + p || urlPath.startsWith('/api/' + p + '/'));
-    if (isNovelApi || urlPath === '/novel' || urlPath.startsWith('/novel/')) {
-      const upstreamPort = 8888;
-      const targetPath = (isNovelApi ? urlPath : (urlPath === '/novel' ? '/' : urlPath.slice('/novel'.length)));
-      const target = { host: '172.17.0.1', port: upstreamPort, path: targetPath + (req.url.split('?')[1] ? '?' + req.url.split('?')[1] : ''), method: req.method, headers: { ...req.headers, host: '172.17.0.1:' + upstreamPort, connection: 'close' } };
-      const proxy = http.request(target, (pres) => {
-        res.writeHead(pres.statusCode, cleanHeaders(pres.headers));
-        pres.pipe(res);
-      });
-      proxy.on('error', () => { res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('小说工作台服务未启动（8888 端口）'); });
-      req.pipe(proxy);
-      return;
-    }
-
-    // ===== DeepSeek Harness (dsh) 反代：/dsh/* → 172.17.0.1:3080 (宿主 dsh web) =====
-    if (urlPath === '/dsh' || urlPath.startsWith('/dsh/')) {
-      const targetPath = (urlPath === '/dsh' ? '/' : urlPath.slice('/dsh'.length));
-      const qs = req.url.split('?')[1];
-      const target = { host: '172.18.0.1', port: 33081, path: targetPath + (qs ? '?' + qs : ''), method: method, headers: { ...req.headers, host: '172.18.0.1:33081', connection: 'close' } };
-      const proxy = http.request(target, (pres) => {
-        const ct = String(pres.headers['content-type'] || '');
-        // dsh SPA 资源(<script src="/assets/...">、boot 里 "/plugins/...")全是绝对根路径, iframe 嵌入会请求知行根路径→404白屏。
-        // 对 HTML 文档响应做 rewrite:前缀 /dsh + 加 /dsh 前缀, 使子资源走回知行 /dsh/ 反代。
-        if (ct.includes('text/html')) {
-          let buf = '';
-          pres.on('data', c => buf += c);
-          pres.on('end', () => {
-            // rewrite HTML 中的绝对资源路径 /assets /plugins 等 → /dsh 前缀
-            const newBody = buf.replace(/(["'`=\s])(\/(?:assets|plugins|manifest\.webmanifest|favicon\.svg)\b)/g, '$1/dsh$2');
-            const headers = { ...pres.headers };
-            headers['content-length'] = Buffer.byteLength(newBody); // 显式重算, 不能 delete(会报 ERR_HTTP_INVALID_HEADER_VALUE)
-            delete headers['transfer-encoding']; // 改为定长响应
-            delete headers['content-encoding']; // body 已是解压缩原文
-            res.writeHead(pres.statusCode, cleanHeaders(headers));
-            res.end(newBody);
-          });
-          return;
-        }
-        res.writeHead(pres.statusCode, cleanHeaders(pres.headers));
-        pres.pipe(res);
-      });
-      proxy.on('error', () => { res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('dsh 服务未启动（宿主机 3080 端口）'); });
-      req.pipe(proxy);
-      return;
-    }
-
-    // ===== 小说书架反代：/api/library/* → 172.17.0.1:53890 (宿主机书架服务) =====
-    if (urlPath.startsWith('/api/library/')) {
-      const targetPath = '/library' + urlPath.slice('/api/library'.length);
-      const qs = req.url.split('?')[1];
-      const target = { host: '172.17.0.1', port: 53890, path: targetPath + (qs ? '?' + qs : ''), method: method, headers: { ...req.headers, host: '172.17.0.1:53890', connection: 'close' } };
-      const proxy = http.request(target, (pres) => { res.writeHead(pres.statusCode, cleanHeaders(pres.headers)); pres.pipe(res); });
-      proxy.on('error', () => { res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('书架服务未启动（53890）'); });
-      req.pipe(proxy);
-      return;
-    }
+    // ===== 小说工作台 / dsh / 书架反代：已插件化，见 plugins/proxies（配置驱动，早期分发）=====
 
     // ===== 会话 API =====
     if (urlPath === '/api/conversations' && method === 'GET') { json(res, 200, store.listConversations()); return; }
@@ -548,16 +490,7 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
       if (handled) return;
     }
 
-    // ===== dsh 后端 API 兜底转发：/api/ 开头但未被知行精确匹配的路由（如 dsh 的 /api/respond、/api/schema、/api/config 等），转发到宿主 dsh。
-    // 知行的 /api/* 已在上方全部精确 return，至此未 return 说明是 dsh 的 API。（WebSocket /api/events.* 在 ws-handler 单独处理）
-    if (urlPath === '/api' || urlPath.startsWith('/api/')) {
-      const qs = req.url.split('?')[1];
-      const target = { host: '172.18.0.1', port: 33081, path: urlPath + (qs ? '?' + qs : ''), method: method, headers: { ...req.headers, host: '172.18.0.1:33081', connection: 'close' } };
-      const proxy = http.request(target, (pres) => { res.writeHead(pres.statusCode, cleanHeaders(pres.headers)); pres.pipe(res); });
-      proxy.on('error', () => { res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('dsh API 不可用'); });
-      req.pipe(proxy);
-      return;
-    }
+    // ===== dsh 后端 API 兜底转发：已插件化（plugins/proxies 的 apiFallback 路由，priority 999）=====
 
     // ===== 静态文件 =====
     if (urlPath === '/' || urlPath === '/index.html') {

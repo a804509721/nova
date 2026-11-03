@@ -6,8 +6,12 @@
 //     name, version, desc,
 //     depends: ['tasks'],              // 依赖的插件名（先于本插件 init）
 //     init(ctx) → api                  // ctx 见下；返回的服务实例存入 registry
-//     routes: [{ method, path, prefix?, handler }]   // HTTP 路由（path 支持 :param）
+//     routes: [{ method, path, prefix?, priority?, handler }]  // HTTP 路由（path 支持 :param；
+//                                      //   method 可为 '*'；priority 小者先命中，默认 100）
 //     wsTypes: { <msgType>: (msg, ws) => {} }        // 接管的 WS 消息类型
+//     handleRaw(req, res, {urlPath, method}) → bool  // 早期 raw 分发（反代类插件用，
+//                                      //   先于核心 API 命中，直接操作 req/res 流）
+//     handleUpgrade(req, socket, head, pathname) → bool // WS 升级转发（如 dsh 实时连接）
 //   }
 //
 // init(ctx) 的 ctx：
@@ -28,6 +32,8 @@ function createPluginLoader(core) {
   const plugins = [];       // { name, manifest, api }
   const routeTable = [];    // 聚合后的 HTTP 路由
   const wsTable = {};       // msgType -> handler
+  const rawHandlers = [];   // 早期 raw 分发（反代类，先于核心 API）
+  const upgradeHandlers = []; // WS 升级转发
 
   function configPath() { return path.join(core.config.dataDir, 'plugins.json'); }
 
@@ -98,6 +104,8 @@ function createPluginLoader(core) {
 
         for (const r of m.routes || []) routeTable.push({ ...r, plugin: m.name });
         for (const [type, fn] of Object.entries(m.wsTypes || {})) wsTable[type] = fn;
+        if (typeof m.handleRaw === 'function') rawHandlers.push({ plugin: m.name, fn: m.handleRaw });
+        if (typeof m.handleUpgrade === 'function') upgradeHandlers.push({ plugin: m.name, fn: m.handleUpgrade });
 
         console.log(`[plugins] ✓ ${m.name}${m.version ? ' v' + m.version : ''} — ${m.desc || ''}`);
       } catch (e) {
@@ -105,7 +113,36 @@ function createPluginLoader(core) {
       }
     }
     console.log(`[plugins] 共 ${plugins.length} 个插件，${routeTable.length} 条路由`);
+    // 路由优先级：priority 小者先命中（默认 100；兜底类路由配大值如 999）
+    routeTable.sort((a, b) => (a.priority || 100) - (b.priority || 100));
     wsCtx = { ...core, broadcast: core.broadcast, plugins: registry };
+  }
+
+  // 早期 raw 分发：先于核心 API 调用（反代类插件需要在核心路由前拦截，如 novel 的 /api/files/*）
+  async function handleHttpEarly(req, res, kit) {
+    for (const h of rawHandlers) {
+      try {
+        const handled = await h.fn(req, res, kit);
+        if (handled) return true;
+      } catch (e) {
+        console.log(`[plugins] ${h.plugin} handleRaw 错误: ${e.message}`);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // WS 升级转发：命中返回 true
+  function handleUpgrade(req, socket, head, pathname) {
+    for (const h of upgradeHandlers) {
+      try {
+        if (h.fn(req, socket, head, pathname)) return true;
+      } catch (e) {
+        console.log(`[plugins] ${h.plugin} upgrade 错误: ${e.message}`);
+        return true;
+      }
+    }
+    return false;
   }
 
   // HTTP 分发：核心路由未命中时调用。命中返回 true。
@@ -120,7 +157,7 @@ function createPluginLoader(core) {
       plugins: registry,
     };
     for (const r of routeTable) {
-      if (r.method !== method) continue;
+      if (r.method !== '*' && r.method !== method) continue;
       if (r.prefix) {
         if (!urlPath.startsWith(r.prefix)) continue;
       } else if (r.path) {
@@ -166,7 +203,7 @@ function createPluginLoader(core) {
 
   function get(name) { return registry[name] || null; }
 
-  return { loadAll, handleHttp, handleWs, list, get, isEnabled, setEnabled };
+  return { loadAll, handleHttp, handleHttpEarly, handleUpgrade, handleWs, list, get, isEnabled, setEnabled };
 }
 
 module.exports = { createPluginLoader };
