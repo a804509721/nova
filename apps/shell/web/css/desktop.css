@@ -115,7 +115,13 @@ body.panel-hidden .convpanel{display:none}
   box-shadow:0 -8px 40px rgba(0,0,0,.45);z-index:60;background:var(--bg2)}
 
 /* ---- 技能 / MCP 视图列表 ---- */
-.skillviewlist,.mcpviewlist{flex:1;overflow-y:auto;padding:8px 22px 24px;min-height:0}
+.view-search{padding:14px 22px 4px;flex-shrink:0}
+.view-search input{width:100%;box-sizing:border-box;padding:9px 12px;border-radius:10px;
+  background:var(--bg2);border:1px solid var(--border);color:var(--text);font-size:13px;outline:none;transition:.15s}
+.view-search input:focus{border-color:var(--accent);background:var(--panel)}
+.skillviewlist,.mcpviewlist{flex:1;overflow-y:auto;padding:8px 22px 24px;min-height:0;
+  width:100%;max-width:840px;margin:0 auto;box-sizing:border-box}
+.mcpviewlist .empty{margin-top:16vh}
 .svc-row{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:12px;cursor:pointer;
   border:1px solid transparent;transition:.15s;margin-bottom:2px}
 .svc-row:hover{background:var(--panel);border-color:var(--border)}
@@ -157,8 +163,6 @@ body.panel-hidden .convpanel{display:none}
 .apprmode .apm-dot{width:14px;height:14px;border-radius:50%;border:2px solid var(--muted2);flex-shrink:0}
 .apprmode.on .apm-dot{border-color:var(--accent);background:var(--accent);
   box-shadow:inset 0 0 0 2.5px var(--bg2)}
-.mcprow .mcp-top{display:flex;align-items:center;gap:10px;margin-bottom:6px}
-.mcprow .mcp-name{font-size:13.5px;font-weight:700}
 
 /* ---- 应用中心 ---- */
 #viewApps{overflow:hidden}
