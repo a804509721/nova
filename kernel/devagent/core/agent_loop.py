@@ -324,6 +324,12 @@ class AgentRunLoop:
         """
         self.iteration = 0
         self._state = AgentState.IDLE
+        # 本次 run 的工具使用跟踪：纯问答（一次工具都没调）不该被"无工具调用"
+        # 看门狗轰炸——那会逼着模型在闲聊场景里硬凑工具调用，并把警告原文
+        # 泄漏进对话流。只有"干着干着活突然只动嘴"才值得提醒。
+        self._used_tools_this_run = False
+        self._no_tool_warned_once = False
+        self._healer.reset_no_tool_call_count()
 
         # Capture original task
         if not self._original_task:
@@ -457,15 +463,21 @@ class AgentRunLoop:
 
             # If no tool calls, we're done
             if not tool_calls:
-                # Check if agent has gone too long without tool calls
+                # 纯问答：本次 run 从未调用过任何工具，说明任务是解释/闲聊类，
+                # 直接结束，绝不注入"请使用工具"警告（否则模型会被逼着硬调
+                # task_report 等工具来"自证"，浪费轮次还污染对话）。
+                if not self._used_tools_this_run:
+                    break
+                # 任务进行中突然只动嘴：内部提醒一次（不进用户流），若模型
+                # 仍然不调工具就放行结束，避免无限循环烧 token。
                 no_tool_warning = self._healer.check_no_tool_calls()
-                if no_tool_warning and self.iteration < self.config.max_iterations - 1:
-                    # Inject warning and let agent try again
+                if no_tool_warning and not self._no_tool_warned_once and self.iteration < self.config.max_iterations - 1:
+                    self._no_tool_warned_once = True
                     logger.warning("No tool calls for %d turns, injecting warning", self._healer._no_tool_call_count)
-                    yield f"\n{no_tool_warning}\n"
+                    # 注意：警告只作为内部 user 消息注入上下文，不再 yield 给用户
                     self.messages.append(Message(role=Role.USER, content=no_tool_warning))
                     full_messages = self.prompt_builder.build(self.messages, self.tools.list_tools())
-                    continue  # Don't break, let agent try with the warning
+                    continue  # Let agent try with the warning (one chance only)
                 break
 
             # Execute tools
@@ -475,6 +487,7 @@ class AgentRunLoop:
 
                 # Reset no-tool-call counter (we have a tool call)
                 self._healer.reset_no_tool_call_count()
+                self._used_tools_this_run = True
 
                 # Emit tool_call event
                 if self._on_event:

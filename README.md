@@ -1,0 +1,166 @@
+# Nova — 自托管编码 Agent 工作台
+
+Nova 是部署在自己电脑/服务器上的 AI 工作台：手机或浏览器里连任意大模型，指挥编码 Agent 真正干活——跑代码、改文件、执行命令、提交 Git。
+
+核心设计是 **Node 外壳 + 自研 Python 内核** 双进程架构：外壳负责界面、会话、模型路由和审批交互；内核负责 Agent 循环、工具执行、自愈与记忆。两者之间只有一份 stdio JSON-RPC 2.0 契约。
+
+```
+浏览器 / 手机
+   │  WebSocket + HTTP (默认端口 53888)
+┌──┴───────────────────────────────────────────┐
+│  Node 外壳 (apps/shell)                       │
+│  · Web UI（对话/设置/技能/MCP/终端/任务）      │
+│  · 模型路由：聊天模型 / Agent 模型分组         │
+│  · 多渠道容灾（双 key 自动切换）               │
+│  · 审批流、看门狗、会话存储、插件系统          │
+│                                              │
+│  ┌── adapters ─────────────────────────┐     │
+│  │ devagent.adapter → 下方 Python 内核 │     │
+│  │ codex / hermes / dsh / node …       │     │
+│  └──────────┬──────────────────────────┘     │
+└─────────────┼────────────────────────────────┘
+              │ stdin/stdout 一行一条 JSON
+              │ (JSON-RPC 2.0，见 protocol/)
+┌─────────────┴────────────────────────────────┐
+│  Python 内核 (kernel/devagent)                │
+│  · agent_loop：模型↔工具迭代循环              │
+│  · 工具：文件/Shell/Git/Web/子Agent/代码分析  │
+│  · SOUL：语义记忆 + 经验检索 + 规则注入       │
+│  · 自愈（self_healer）+ 上下文压缩 + 成本统计 │
+│  · 审批回调 + 危险命令拦截                    │
+└──────────────────────────────────────────────┘
+```
+
+## 目录结构
+
+```
+nova/
+├── start.js                 # 一键启动：环境自检 → 内核依赖 → 起壳
+├── start-nova.bat           # Windows 标准启动（含 NO_PROXY 等环境变量）
+├── protocol/                # 外壳↔内核唯一契约（JSON-RPC 方法 + 通知定义）
+│   ├── README.md
+│   └── events.json
+├── apps/shell/              # Node 外壳
+│   ├── src/
+│   │   ├── index.js         # 服务入口：HTTP + WebSocket + 内核生命周期
+│   │   ├── agent-service.js # agent 任务调度、审批、看门狗、改动摘要
+│   │   ├── models-service.js# 模型配置加载 + fs.watch 热加载
+│   │   ├── llm.js           # OpenAI 兼容聊天通道（多渠道容灾/重试）
+│   │   ├── http-routes.js   # REST API（含 /api/shell/restart 自重启）
+│   │   ├── ws-handler.js    # WebSocket 消息分发
+│   │   ├── agents/          # agent 适配器（devagent / codex / hermes / dsh / node）
+│   │   ├── plugin-loader.js # 插件加载器
+│   │   └── terminal-service.js / tts-service.js / skill-service.js / node-service.js
+│   ├── plugins/             # 内置插件：cron（定时）/ longrun（长跑）/ tasks / proxies
+│   ├── agent-node/          # 远程节点代理（把别的机器挂成 agent 节点）
+│   ├── web/                 # 前端（原生 JS + WS，无框架）
+│   ├── store.js             # 会话/通知/任务落盘（data/）
+│   ├── server.js            # 独立部署入口（Docker）
+│   ├── models.json          # 本地模型配置（不入库，见下）
+│   └── DEPLOY.md            # Linux/Docker 部署文档
+├── kernel/                  # Python 内核
+│   └── devagent/
+│       ├── core/            # agent_loop / acp_server(协议) / prompt_builder /
+│       │                    # self_healer / context_compressor / cost_tracker /
+│       │                    # memory_manager / semantic_memory / experience_engine /
+│       │                    # rules_manager / meta_agent / sub_agent / task_reflection
+│       ├── providers/       # openai_provider（OpenAI 兼容流式，含思维链分离）
+│       ├── tools/           # file_tools / shell_tool / git_tool / web_tools /
+│       │                    # code_agent_tool / code_analyzer_tool / sub_agent_tool /
+│       │                    # task_report / approval
+│       └── skills/          # 内置技能包
+├── workspace/               # Agent 默认工作区（不入库）
+└── data/                    # 运行时数据：会话/通知/任务/记忆（不入库）
+```
+
+## 快速开始
+
+要求：Node ≥ 18，Python 3（内核首次启动自动建 `kernel/.venv`）。
+
+```bash
+# Windows：双击 start-nova.bat（推荐，环境变量已配好）
+# 或命令行：
+node start.js              # 正常启动，自动开浏览器
+node start.js --no-open    # 不开浏览器
+node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内核装依赖
+```
+
+启动后访问 `http://127.0.0.1:53888`。
+
+### 配置模型（apps/shell/models.json）
+
+首次启动会从 `models.example.json` 生成。每条模型可配置：
+
+| 字段 | 说明 |
+|---|---|
+| `type` | `openai`（OpenAI 兼容聊天）/ `devagent`（本仓库 Python 内核）/ `codex` / `hermes` / `dsh` / `node` |
+| `canChat` / `canAgent` | 分别决定出现在聊天下拉还是 Agent 下拉 |
+| `channels` | 多渠道数组，主渠道失败（限流/订阅失效/5xx/401/403）自动切下一个 |
+| `costPerM` / `costPerMOut` | 每百万 token 成本，用于用量统计 |
+| `group` | 界面分组（本地/云端/Agent/节点） |
+
+支持任意 OpenAI 兼容端点：DeepSeek、火山方舟（coding 端点）、MiniMax、Ollama 本地模型等。
+
+**模型配置支持热加载**：`models.json` 被 fs.watch 监听（300ms 防抖），改完保存即生效，不用重启。
+
+### 模型侧约定
+
+- 火山方舟 coding 端点（`/api/coding`、`ark-code-*`）强制 `temperature=1`，其他端点走默认参数——内核 provider 已按 baseUrl 自动适配。
+- 网络代理环境下，`api.deepseek.com`、`ark.cn-beijing.volces.com`、`.volces.com` 必须进 `NO_PROXY`（`start-nova.bat` 已内置），否则 LLM/npm/pip 请求会被代理拖死。
+
+## 内核能力（kernel/devagent）
+
+- **Agent 循环**：模型输出 → 工具调用 → 结果回填 → 继续生成，支持最大迭代数与总 token 预算双限制。
+- **工具集**：读/写/补丁文件、Shell（Windows 兼容后台模式）、Git、Web 抓取、代码分析与影响面评估、子 Agent 派生、任务报告（longrun 用）。
+- **编辑后校验**：写文件成功后自动做语法校验，产出 `[校验]`/`[影响面]` 段回传外壳展示；语法错误模型会自己修。
+- **SOUL 记忆体系**：语义记忆（semantic_memory）、相似经验检索（experience_engine，历史成功/失败任务带相似度注入提示词）、规则按任务匹配注入（rules_manager）。
+- **自愈（self_healer）**：健康状态自诊断；无工具调用看门狗只对"任务中途只动嘴"提醒一次，纯问答不干扰；警告走内部上下文不进对话流。
+- **思维链分离**：`reasoning_delta` 只累积回传 API 计费/统计，绝不混入用户可见正文。
+- **审批**：工具可声明 `needs_approval`，配合外壳的 `denyPatterns`（正则）与危险关键词（如 `taskkill`）双层拦截，拒绝时命令不执行。
+- **上下文压缩**：超过阈值自动压缩历史，保住长会话。
+
+## 外壳能力（apps/shell）
+
+- **多 Agent 接入**：本仓库 Python 内核（devagent）之外，还能挂 codex（会话 resume 真记忆）、hermes、DeepSeek Harness、远程节点（agent-node）。
+- **审批模式**：每条危险命令弹卡片确认，或全局 `approve_all`；`config.js` 的 `dangerousKeywords` 控制必审词表。
+- **看门狗**：交互式任务 15 分钟无任何输出自动收尾并落系统消息；longrun/task 型任务有自己的轮次心跳，不受此管。
+- **启动自愈**：服务重启后自动把遗留的 `running` 会话清扫为 `failed`，界面不再永远转圈。
+- **交接式自重启**：`POST /api/shell/restart` → 落"⟳ 重启中"消息 → 生成 respawn.bat detached 拉新壳 → 新壳消费 `restart-pending.json` 后向原会话推"✅ 重启完成"。模型改配置后可让 Agent 自己触发（内核提示词已教，且禁止 taskkill 自杀式重启）。
+- **插件**：
+  - `cron` — 定时任务（对话内配置 cron 表达式）
+  - `longrun` — 长跑模式：多轮任务带轮间心跳与 `task_report` 状态汇报
+  - `tasks` — 任务队列
+  - `proxies` — 代理节点管理
+- **其他**：终端（Web SSH 风格）、TTS、技能/MCP 管理、任务改动 git diff 摘要（自动过滤 `.nova/` 内部状态文件）、通知中心。
+
+## 外壳 ↔ 内核协议
+
+两边改动必须先改 `protocol/README.md` + `events.json`，顺序：
+
+1. 改 `protocol/events.json`
+2. 改内核 `kernel/devagent/core/acp_server.py`
+3. 改外壳 `apps/shell/src/agents/devagent.adapter.js`
+4. `node start.js --no-open` 真跑一次改文件任务，确认通知都到了
+
+方法与通知的完整定义见 [protocol/README.md](protocol/README.md)。
+
+## 常用运维
+
+| 事项 | 说明 |
+|---|---|
+| 端口 | 默认 `53888`（`apps/shell/src/config.js` 的 `listenPort`） |
+| 日志 | 仓库根 `.run.log` |
+| 运行时数据 | `data/`（会话、通知、任务、记忆），随启动自动创建 |
+| 内核依赖 | `npm run kernel:install` 强制重装 `kernel/.venv` |
+| 语法自检 | `npm run check`（node --check 入口文件） |
+| 自重启 | `curl -X POST http://127.0.0.1:53888/api/shell/restart` |
+| 会话修复 | 删掉 `data/conversations.json` 里卡死条目，或重启服务（启动自愈会清 running 状态） |
+
+## 安全说明
+
+- `apps/shell/models.json`、`.env`、`data/`、`workspace/` 均**不入库**（见 `.gitignore`）。
+- ⚠️ 历史遗留：早期版本曾把含真实 key 的 `models.json.bak` 提交进仓库（现已移出跟踪）。由于 Git 历史无法简单抹除，若仓库曾共享给他人，请在服务商处**吊销并更换对应 API key**。
+
+## License
+
+MIT

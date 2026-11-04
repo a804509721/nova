@@ -449,12 +449,21 @@ ${prompt}`;
   }
 
   // ===== 项目改动摘要（git diff），任务结束后把改了什么发给用户 =====
+  // 过滤内核内部状态文件（.nova/：longrun 报告、会话记忆等）——agent 每跑
+  // 一轮都会写这些，不该当成"项目改动"反复报给用户。
+  const INTERNAL_FILE_RE = /^["']?\.{1,2}\/?\.nova\//;
   function projectDiff(projDir) {
     try {
       const por = execSync('git status --porcelain', { cwd: projDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
       if (!por) return null;
-      const stat = execSync('git diff HEAD --stat', { cwd: projDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
-      const files = por.split('\n').filter(Boolean).length;
+      // porcelain 格式：XY <path>，路径在第三列开始；untracked 目录显示为 "?? .nova/"
+      const realFiles = por.split('\n').filter(Boolean)
+        .filter(line => !INTERNAL_FILE_RE.test(line.slice(3).trim().replace(/^"|"$/g, '')))
+        .map(line => line.slice(3).trim().replace(/^"|"$/g, ''));
+      if (!realFiles.length) return null;
+      const stat = execSync('git diff HEAD --stat -- ' + realFiles.map(f => '"' + f.replace(/"/g, '\\"') + '"').join(' '),
+        { cwd: projDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+      const files = realFiles.length;
       const text = '📝 **本次改动（未提交）**\n\n' + (stat || ('共 ' + files + ' 个文件有变动')) + '\n\n' + '`' + files + '` 个文件有变动，建议 review 后提交';
       return { text, files };
     } catch (e) { return null; }
