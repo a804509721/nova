@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#070b14">
+<meta name="theme-color" content="#0b0e13">
 <title>Nova · 自托管编码 Agent 工作台</title>
 <link rel="stylesheet" href="css/app.css?v=__ZHIXING_VER__">
 <link rel="stylesheet" href="css/desktop.css?v=__ZHIXING_VER__">
@@ -15,10 +15,11 @@
 <script src="vendor/xterm/xterm.min.js?v=__ZHIXING_VER__"></script>
 <script>window.ZHIXING_TOKEN='__ZHIXING_TOKEN__';</script>
 <script>window.ZHIXING_VER='__ZHIXING_VER__';</script>
+<script defer src="js/shell-enhance.js?v=__ZHIXING_VER__"></script>
 </head>
 <body>
 
-<!-- 环境光层：纯装饰，不拦截交互 -->
+<!-- 环境光层：新工作台设计已停用，保留 DOM 避免旧脚本依赖 -->
 <div class="ambient" aria-hidden="true">
   <span class="amb-glow amb-glow-a"></span>
   <span class="amb-glow amb-glow-b"></span>
@@ -27,6 +28,31 @@
 </div>
 
 <div class="connbanner" id="connbar">已断开，重连中…</div>
+
+<!-- ===== 全局顶栏：品牌 / 面包屑 / 命令入口 / 状态 ===== -->
+<header class="nx-topbar">
+  <div class="nx-tb-left">
+    <div class="nx-mark" title="Nova">N</div>
+    <nav class="nx-crumbs" aria-label="当前位置">
+      <span class="nx-crumb-root">nova</span>
+      <span class="nx-sep">/</span>
+      <span class="nx-crumb-view" id="nxCrumbView">会话</span>
+      <span class="nx-sep" id="nxCrumbSep">/</span>
+      <span class="nx-crumb-leaf" id="nxCrumbLeaf">未命名会话</span>
+    </nav>
+  </div>
+  <button class="nx-search" id="nxSearchBtn" type="button" title="打开命令面板">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+    <span>搜索视图、动作、会话…</span>
+    <kbd>Ctrl K</kbd>
+  </button>
+  <div class="nx-tb-right">
+    <span class="nx-badge" id="nxAgentBadge"><i></i>本地执行</span>
+    <button class="nx-tb-icon" id="nxThemeBtn" type="button" title="切换明暗主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg></button>
+    <button class="nx-tb-icon on" id="nxInspectorBtn" type="button" title="显示/隐藏上下文面板"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M7 9h4M7 13h4"/></svg></button>
+    <button class="nx-tb-icon" id="nxSettingsBtn" type="button" title="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1-2.8 2.8-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21h-4v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1-2.8-2.8.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3v-4h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1 2.8-2.8.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3h4v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1 2.8 2.8-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21v4h-.2a1.6 1.6 0 0 0-1.4 1z"/></svg></button>
+  </div>
+</header>
 
 <div class="app">
   <!-- ===== 左侧主导航 ===== -->
@@ -46,7 +72,7 @@
 
     <div class="rail-spacer"></div>
     <button class="railitem" id="btnRunning" title="运行中任务"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 3 14h6l-2 8L21 9h-6l2-7z"/></svg><span class="badge runbadge" id="runBadge" style="display:none"></span></button>
-    <button class="railitem" id="btnNotif" title="通知"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="notifBadge" style="display:none"></span></button>
+    <button class="railitem" id="btnNotif" title="通知"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-9-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="notifBadge" style="display:none"></span></button>
     <button class="tabitem" data-v="Settings" id="tabSettings" title="功能"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4v5M12 13h.01M16 13h.01M12 17h.01M16 17h.01"/></svg><span>功能</span></button>
   </nav>
 
@@ -66,10 +92,20 @@
       <button class="iconbtn" id="btnNew" title="新建会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
     </div>
     <div class="cp-title">会话</div>
+    <div class="nx-side-search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+      <input id="nxConvSearch" type="text" placeholder="筛选会话…" autocomplete="off">
+      <kbd>/</kbd>
+    </div>
     <div class="sidelist" id="convList">
       <div class="empty">暂无会话</div>
     </div>
     <button class="newconv" id="newConv">＋ 新建会话</button>
+    <div class="nx-side-foot">
+      <span class="nx-ws-dot"></span>
+      <span class="nx-ws-name" id="nxWsName">workspace</span>
+      <span class="nx-ws-path" id="nxWsPath" title="当前工作区">—</span>
+    </div>
   </aside>
 
   <!-- ===== 主工作区 ===== -->
@@ -81,7 +117,14 @@
         <span class="ch-sub">自托管 · 本地执行</span>
         <button class="iconbtn ch-side" id="btnSide" title="收起/展开会话面板"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
         <button class="iconbtn ch-side" id="btnTermToggle" title="终端（显示/隐藏）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3M13 15h5"/></svg></button>
+        <div class="nx-ch-title" id="nxChTitle">未命名会话</div>
+        <span class="nx-ch-id" id="nxChId">—</span>
         <div class="flexsp"></div>
+        <div class="nx-ctx" title="当前会话上下文占用（按文本量估算）">
+          <span class="nx-ctx-label">CONTEXT</span>
+          <span class="nx-ctx-bar"><i id="nxCtxBar"></i></span>
+          <b id="nxCtxVal">0%</b>
+        </div>
         <div class="status"><span class="dot" id="dot"></span><span id="stat">连接中</span></div>
       </div>
       <div class="groupbar" id="groupBar" style="display:none">
@@ -117,6 +160,17 @@
             <button id="expandBtn" class="iconbtn expandbtn" type="button" title="放大输入框"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
           </div>
           <button id="send" title="发送"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg></button>
+        </div>
+        <div class="nx-composer-foot">
+          <button class="nx-pill" id="nxPillModel" type="button" title="切换模型"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="2" y="2" width="20" height="20" rx="4"/><path d="M9 12h6"/></svg><span id="nxPillModelName">选择模型</span><i class="nx-pill-caret"></i></button>
+          <button class="nx-pill" id="nxPillExec" type="button" title="查看执行器 / Agent 设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="12" rx="3"/><path d="M7 7V5a2 2 0 0 1 4 0v2m2 0V5a2 2 0 0 1 4 0v2M9 13h6"/></svg>执行器</button>
+          <button class="nx-pill" id="nxPillTerm" type="button" title="打开终端"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3M13 15h5"/></svg>终端</button>
+          <span class="nx-foot-sp"></span>
+          <div class="nx-ring" id="nxRing" title="上下文用量（按文本量估算）">
+            <svg viewBox="0 0 36 36"><circle class="nx-ring-bg" cx="18" cy="18" r="15"/><circle class="nx-ring-fg" id="nxRingFg" cx="18" cy="18" r="15"/></svg>
+            <span id="nxRingVal">0</span>
+          </div>
+          <span class="nx-foot-hint">Enter 发送 · Shift + Enter 换行</span>
         </div>
         <div class="input-hint">Enter 发送 · Shift + Enter 换行 · / 快捷指令</div>
       </div>
@@ -250,6 +304,58 @@
       </div>
       <div class="termwrap" id="termWrap"><div id="termHost"></div></div>
     </div>
+
+    <!-- ===== 右侧上下文检查器 ===== -->
+    <aside class="nx-inspector" id="nxInspector">
+      <div class="nx-ins-head">
+        <span>会话上下文</span>
+        <button class="nx-ins-close" id="nxInsClose" type="button" title="收起面板"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      </div>
+      <div class="nx-ins-scroll">
+        <section class="nx-ins-sec">
+          <div class="nx-ins-label">当前会话</div>
+          <div class="nx-ins-title" id="nxInsTitle">未命名会话</div>
+          <div class="nx-kv"><span>消息数</span><b id="nxInsMsgs">0</b></div>
+          <div class="nx-kv"><span>模型</span><b id="nxInsModel">—</b></div>
+          <div class="nx-kv"><span>连接</span><b id="nxInsStatus">空闲</b></div>
+        </section>
+        <section class="nx-ins-sec">
+          <div class="nx-ins-label">上下文窗口</div>
+          <div class="nx-ring-big">
+            <svg viewBox="0 0 80 80"><circle class="nx-ring-bg" cx="40" cy="40" r="33"/><circle class="nx-ring-fg" id="nxRingBigFg" cx="40" cy="40" r="33"/></svg>
+            <div class="nx-ring-big-val"><b id="nxRingBigVal">0%</b><span>已用</span></div>
+          </div>
+          <div class="nx-ins-note" id="nxInsTokens">约 0 / 128K tokens</div>
+          <div class="nx-ins-note">按当前会话文本量估算，非计费口径</div>
+        </section>
+        <section class="nx-ins-sec nx-ins-activity">
+          <div class="nx-ins-label">最近活动 <span class="nx-count" id="nxActCount">0</span></div>
+          <div class="nx-act-list" id="nxActList"><div class="nx-ins-empty">暂无工具调用</div></div>
+        </section>
+        <section class="nx-ins-sec">
+          <div class="nx-ins-label">工作区</div>
+          <div class="nx-ws-card"><span class="nx-ws-dot"></span><span id="nxInsWs">—</span></div>
+          <div class="nx-ins-quick">
+            <button type="button" data-jump="Files">文件</button>
+            <button type="button" data-jump="Tasks">任务</button>
+            <button type="button" data-jump="Term">终端</button>
+          </div>
+        </section>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<!-- 命令面板 -->
+<div class="nx-palette" id="nxPalette" aria-hidden="true">
+  <div class="nx-pal-panel">
+    <div class="nx-pal-input">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+      <input id="nxPalInput" type="text" placeholder="跳转到视图或执行动作…" autocomplete="off">
+      <kbd>ESC</kbd>
+    </div>
+    <div class="nx-pal-list" id="nxPalList"></div>
+    <div class="nx-pal-foot"><span>↑↓ 选择 · Enter 执行 · Esc 关闭</span><span>Nova</span></div>
   </div>
 </div>
 

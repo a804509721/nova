@@ -1,0 +1,380 @@
+/* ============================================================
+   Nova 工作台增强层（纯前端，零侵入）
+   - 全局命令面板（Ctrl/Cmd + K）
+   - 顶栏面包屑 / 状态 / 主题 / 上下文检查器
+   - 会话筛选、composer pill、上下文用量环、最近活动
+   不修改任何既有模块，不覆盖已有事件，不请求敏感数据。
+   ============================================================ */
+(function () {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const TOKEN = window.ZHIXING_TOKEN || '';
+  const VIEW_NAMES = {
+    Chat: '会话', Tasks: '任务中心', Files: '文件', Skills: '技能', Mcp: 'MCP 服务',
+    Apps: '应用', Settings: '设置', Memory: '记忆 / 检索', Library: '书架', Term: '终端'
+  };
+
+  function init() {
+    bindTopbar();
+    bindInspector();
+    bindConvFilter();
+    bindPills();
+    bindPalette();
+    observeAll();
+    loadWorkspace();
+    refresh();
+  }
+
+  /* ---------- 顶栏 ---------- */
+  function bindTopbar() {
+    const themeBtn = $('nxThemeBtn');
+    if (themeBtn) {
+      const saved = localStorage.getItem('nova-theme');
+      if (saved === 'light' || saved === 'dark-blue') {
+        document.documentElement.setAttribute('data-theme', saved);
+      }
+      themeBtn.onclick = () => {
+        const cur = document.documentElement.getAttribute('data-theme');
+        const next = cur === 'light' ? 'dark-blue' : 'light';
+        document.documentElement.setAttribute('data-theme', next);
+        localStorage.setItem('nova-theme', next);
+      };
+    }
+
+    const insBtn = $('nxInspectorBtn');
+    if (insBtn) insBtn.onclick = () => {
+      const hidden = document.body.classList.toggle('nx-no-inspector');
+      insBtn.classList.toggle('on', !hidden);
+    };
+    const insClose = $('nxInsClose');
+    if (insClose) insClose.onclick = () => {
+      document.body.classList.add('nx-no-inspector');
+      if (insBtn) insBtn.classList.remove('on');
+    };
+
+    const setBtn = $('nxSettingsBtn');
+    if (setBtn) setBtn.onclick = () => clickTab('Settings');
+
+    const searchBtn = $('nxSearchBtn');
+    if (searchBtn) searchBtn.onclick = openPalette;
+  }
+
+  function clickTab(v) {
+    const tab = $('tab' + v);
+    if (tab) tab.click();
+  }
+
+  /* ---------- 右侧检查器快捷跳转 ---------- */
+  function bindInspector() {
+    document.querySelectorAll('.nx-ins-quick [data-jump]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const v = btn.getAttribute('data-jump');
+        if (v === 'Term') {
+          const t = $('btnTermToggle') || $('tabTerm');
+          if (t) t.click();
+        } else {
+          clickTab(v);
+        }
+      });
+    });
+  }
+
+  /* ---------- 会话筛选 ---------- */
+  function bindConvFilter() {
+    const input = $('nxConvSearch');
+    if (!input) return;
+    input.addEventListener('input', () => {
+      const kw = input.value.trim().toLowerCase();
+      document.querySelectorAll('#convList .convitem').forEach((item) => {
+        item.style.display = !kw || (item.textContent || '').toLowerCase().includes(kw) ? '' : 'none';
+      });
+    });
+  }
+
+  /* ---------- composer pill ---------- */
+  function bindPills() {
+    const model = $('nxPillModel');
+    if (model) model.onclick = () => { const s = $('modelSel'); if (s) s.click(); };
+    const exec = $('nxPillExec');
+    if (exec) exec.onclick = () => {
+      clickTab('Settings');
+      setTimeout(() => {
+        const item = document.querySelector('#settingsMenu [data-page="agents"]');
+        if (item) item.click();
+      }, 60);
+    };
+    const term = $('nxPillTerm');
+    if (term) term.onclick = () => { const t = $('btnTermToggle'); if (t) t.click(); };
+  }
+
+  /* ---------- 命令面板 ---------- */
+  const COMMANDS = [
+    { name: '会话', desc: '回到对话主视图', kind: '视图', kw: 'chat 会话 对话', run: () => clickTab('Chat') },
+    { name: '任务中心', desc: '后台任务与长跑任务', kind: '视图', kw: 'tasks 任务', run: () => clickTab('Tasks') },
+    { name: '文件', desc: '浏览工作区文件', kind: '视图', kw: 'files 文件', run: () => clickTab('Files') },
+    { name: '技能', desc: '快捷指令与技能列表', kind: '视图', kw: 'skills 技能 指令', run: () => clickTab('Skills') },
+    { name: 'MCP 服务', desc: '查看已接入的 MCP 服务', kind: '视图', kw: 'mcp 服务', run: () => clickTab('Mcp') },
+    { name: '应用', desc: '外挂应用中心', kind: '视图', kw: 'apps 应用', run: () => clickTab('Apps') },
+    { name: '设置', desc: '模型 / Agent / 审批 / 定时任务', kind: '视图', kw: 'settings 设置 配置', run: () => clickTab('Settings') },
+    { name: '新建会话', desc: '开一个干净的上下文', kind: '动作', kw: 'new 新建 会话', run: () => { const b = $('newConv') || $('btnNew'); if (b) b.click(); } },
+    { name: '打开终端', desc: '在页面内执行命令', kind: '动作', kw: 'terminal 终端 shell', run: () => { const t = $('btnTermToggle'); if (t) t.click(); } },
+    { name: '通知', desc: '查看系统与任务通知', kind: '动作', kw: 'notif 通知 消息', run: () => { const b = $('btnNotif'); if (b) b.click(); } },
+    { name: '运行中任务', desc: '查看正在执行的任务', kind: '动作', kw: 'running 运行 进行中', run: () => { const b = $('btnRunning'); if (b) b.click(); } }
+  ];
+  let palItems = [];
+  let palSel = 0;
+
+  function allCommands() {
+    const extra = [];
+    document.querySelectorAll('#convList .convitem').forEach((el, i) => {
+      const title = (el.textContent || '').trim().split('\n')[0].trim().slice(0, 42);
+      if (!title || i > 40) return;
+      extra.push({
+        name: title, desc: '切换到该会话', kind: '会话', kw: title,
+        run: () => el.click()
+      });
+    });
+    return COMMANDS.concat(extra);
+  }
+
+  function renderPalette(kw) {
+    const list = $('nxPalList');
+    if (!list) return;
+    const q = (kw || '').trim().toLowerCase();
+    palItems = allCommands().filter((c) => !q || (c.name + ' ' + c.desc + ' ' + c.kw).toLowerCase().includes(q));
+    palSel = 0;
+    list.innerHTML = '';
+    if (!palItems.length) {
+      list.innerHTML = '<div class="nx-ins-empty">没有匹配的视图或动作</div>';
+      return;
+    }
+    palItems.slice(0, 30).forEach((c, i) => {
+      const row = document.createElement('div');
+      row.className = 'nx-pal-item' + (i === 0 ? ' sel' : '');
+      const icon = document.createElement('span');
+      icon.className = 'nx-pal-ico';
+      icon.textContent = c.kind === '视图' ? '▦' : c.kind === '会话' ? '≡' : '↗';
+      const txt = document.createElement('span');
+      txt.className = 'nx-pal-txt';
+      const b = document.createElement('b');
+      b.textContent = c.name;
+      const s = document.createElement('span');
+      s.textContent = c.desc;
+      txt.appendChild(b); txt.appendChild(s);
+      const kind = document.createElement('span');
+      kind.className = 'nx-pal-kind';
+      kind.textContent = c.kind;
+      row.appendChild(icon); row.appendChild(txt); row.appendChild(kind);
+      row.addEventListener('mouseenter', () => setPalSel(i));
+      row.addEventListener('click', () => runPalette(i));
+      list.appendChild(row);
+    });
+  }
+
+  function setPalSel(i) {
+    const rows = document.querySelectorAll('#nxPalList .nx-pal-item');
+    if (!rows.length) return;
+    palSel = (i + rows.length) % rows.length;
+    rows.forEach((r, n) => r.classList.toggle('sel', n === palSel));
+    rows[palSel].scrollIntoView({ block: 'nearest' });
+  }
+
+  function runPalette(i) {
+    const c = palItems[i];
+    closePalette();
+    if (c) setTimeout(() => { try { c.run(); } catch (_) {} }, 0);
+  }
+
+  function openPalette() {
+    const p = $('nxPalette');
+    const input = $('nxPalInput');
+    if (!p || !input) return;
+    p.classList.add('open');
+    p.setAttribute('aria-hidden', 'false');
+    input.value = '';
+    renderPalette('');
+    setTimeout(() => input.focus(), 0);
+  }
+
+  function closePalette() {
+    const p = $('nxPalette');
+    if (!p) return;
+    p.classList.remove('open');
+    p.setAttribute('aria-hidden', 'true');
+  }
+
+  function bindPalette() {
+    const p = $('nxPalette');
+    const input = $('nxPalInput');
+    if (!p || !input) return;
+    input.addEventListener('input', () => renderPalette(input.value));
+    p.addEventListener('click', (e) => { if (e.target === p) closePalette(); });
+    document.addEventListener('keydown', (e) => {
+      const open = p.classList.contains('open');
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        open ? closePalette() : openPalette();
+        return;
+      }
+      if (!open) return;
+      if (e.key === 'Escape') { e.preventDefault(); closePalette(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); setPalSel(palSel + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); setPalSel(palSel - 1); }
+      else if (e.key === 'Enter') { e.preventDefault(); runPalette(palSel); }
+    });
+  }
+
+  /* ---------- 数据刷新 ---------- */
+  function convTitle() {
+    const active = document.querySelector('#convList .convitem.active');
+    const raw = active ? (active.textContent || '').trim().split('\n')[0].trim() : '';
+    return raw || '未命名会话';
+  }
+
+  function modelName() {
+    const el = $('selName');
+    const t = el ? (el.textContent || '').trim() : '';
+    return (t && t !== '选择模型') ? t : '—';
+  }
+
+  function setText(id, val) {
+    const el = $(id);
+    if (el && el.textContent !== String(val)) el.textContent = String(val);
+  }
+
+  function currentViewName() {
+    const v = document.querySelector('.main > .view.active');
+    if (!v) return '会话';
+    const key = (v.id || '').replace(/^view/, '');
+    return VIEW_NAMES[key] || key || '会话';
+  }
+
+  function refresh() {
+    const title = convTitle();
+    const model = modelName();
+    setText('nxCrumbView', currentViewName());
+    setText('nxCrumbLeaf', title);
+    setText('nxChTitle', title);
+    setText('nxInsTitle', title);
+    setText('nxInsModel', model);
+    setText('nxPillModelName', model === '—' ? '选择模型' : model);
+
+    const msgs = document.querySelectorAll('#msgs .msg');
+    setText('nxInsMsgs', msgs.length);
+
+    const stat = $('stat');
+    const status = stat ? (stat.textContent || '').trim() : '空闲';
+    setText('nxInsStatus', status || '空闲');
+    const badge = $('nxAgentBadge');
+    if (badge) {
+      badge.classList.toggle('busy', /执行|运行|思考|生成/.test(status));
+      badge.classList.toggle('err', /断开|失败|错误/.test(status));
+    }
+    const dot = $('dot');
+    setText('nxChId', dot && dot.classList.contains('live') ? 'LIVE' : '—');
+
+    // 上下文占用：按当前会话文本量粗估（中文约 1.5 字/token，英文约 4 字/token → 取 2.6）
+    let chars = 0;
+    msgs.forEach((m) => { chars += (m.textContent || '').length; });
+    const tokens = Math.round(chars / 2.6);
+    const pct = Math.min(100, Math.round(tokens / 131072 * 1000) / 10);
+    setText('nxCtxVal', pct + '%');
+    setText('nxRingVal', pct);
+    setText('nxRingBigVal', pct + '%');
+    setText('nxInsTokens', '约 ' + tokens.toLocaleString() + ' / 128K tokens');
+    const bar = $('nxCtxBar');
+    if (bar) bar.style.width = pct + '%';
+    const circ = 94.2478;
+    const fg = $('nxRingFg');
+    if (fg) fg.style.strokeDashoffset = String(circ * (1 - pct / 100));
+    const big = $('nxRingBigFg');
+    if (big) big.style.strokeDashoffset = String(207.345 * (1 - pct / 100));
+
+    refreshActivity();
+  }
+
+  function refreshActivity() {
+    const list = $('nxActList');
+    if (!list) return;
+    const cards = Array.from(document.querySelectorAll('#msgs .msg.toolcard .tc-name'))
+      .map((e) => (e.textContent || '').trim()).filter(Boolean).slice(-8).reverse();
+    setText('nxActCount', cards.length);
+    if (!cards.length) {
+      if (!list.querySelector('.nx-ins-empty')) list.innerHTML = '<div class="nx-ins-empty">暂无工具调用</div>';
+      return;
+    }
+    list.innerHTML = '';
+    cards.forEach((name) => {
+      const row = document.createElement('div');
+      row.className = 'nx-act-item';
+      const i = document.createElement('i');
+      const s = document.createElement('span');
+      s.textContent = name.slice(0, 60);
+      s.title = name;
+      row.appendChild(i); row.appendChild(s);
+      list.appendChild(row);
+    });
+  }
+
+  /* ---------- 工作区路径 ---------- */
+  async function loadWorkspace() {
+    if (!TOKEN) return;
+    try {
+      const res = await fetch('/api/projects', { headers: { 'x-nova-token': TOKEN } });
+      if (!res.ok) return;
+      const data = await res.json();
+      let path = '';
+      let name = '';
+      if (data && typeof data === 'object') {
+        const cur = data.current || data.project || null;
+        if (cur && typeof cur === 'object') {
+          path = cur.path || cur.dir || cur.root || '';
+          name = cur.name || cur.title || '';
+        } else if (typeof cur === 'string') {
+          path = cur;
+        } else if (Array.isArray(data.projects) && data.projects.length) {
+          const p = data.projects[0];
+          path = p.path || p.dir || '';
+          name = p.name || '';
+        }
+      }
+      if (path) {
+        setText('nxWsPath', path);
+        setText('nxInsWs', path);
+        const el = $('nxWsPath'); if (el) el.title = path;
+        if (name) setText('nxWsName', name);
+      }
+    } catch (_) { /* 工作区信息是装饰，取不到就保持占位 */ }
+  }
+
+  /* ---------- 变更观察 ---------- */
+  let timer = null;
+  function schedule() {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(refresh, 180);
+  }
+
+  function observeAll() {
+    const mo = new MutationObserver(schedule);
+    const msgs = $('msgs');
+    if (msgs) mo.observe(msgs, { childList: true, subtree: true, characterData: true });
+    const conv = $('convList');
+    if (conv) mo.observe(conv, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    const stat = $('stat');
+    if (stat) mo.observe(stat, { childList: true, characterData: true, subtree: true });
+    const sel = $('selName');
+    if (sel) mo.observe(sel, { childList: true, characterData: true, subtree: true });
+    document.querySelectorAll('.main > .view').forEach((v) => {
+      mo.observe(v, { attributes: true, attributeFilter: ['class'] });
+    });
+    // 会话筛选框输入是本地行为，不需要刷新全局数据
+    window.addEventListener('resize', schedule);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
