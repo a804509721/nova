@@ -12,6 +12,7 @@ import { initTasks } from './views/tasks.js';
 import { initMemory, loadMemory } from './views/memory.js';
 import { bindTerm } from './views/terminal.js';
 import { renderShelf } from './views/library.js';
+import { initApps } from './views/apps.js';
 
 /* Android 手机返回键：逐级返回 */
 function handleBack(){
@@ -67,6 +68,7 @@ function init(){
   document.getElementById('btnRunning').onclick=()=>showRunning();
   document.getElementById('btnMemory').onclick=()=>switchView('Memory');
   bindTerm();
+  initApps();
   // 设置视图关闭 → 回聊天
   window.closeFuncDrawer=()=>switchView('Chat');
   initTasks();

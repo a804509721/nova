@@ -14,8 +14,8 @@ import { connect, enqueue, sendStop } from '../ws.js';
 
 /* ===== 视图切换 ===== */
 export function switchView(name){
-  ['Chat','Settings','Files','Library','Tasks','Memory','Term'].forEach(v=>document.getElementById('view'+v).classList.toggle('active',v===name));
-  const _tm={Chat:'Chat',Tasks:'Tasks',Files:'Files',Library:'Library',Settings:'Settings',Memory:'Memory',Term:'Term'};
+  ['Chat','Settings','Files','Library','Apps','Tasks','Memory','Term'].forEach(v=>document.getElementById('view'+v).classList.toggle('active',v===name));
+  const _tm={Chat:'Chat',Tasks:'Tasks',Files:'Files',Library:'Library',Apps:'Apps',Settings:'Settings',Memory:'Memory',Term:'Term'};
   document.querySelectorAll('.tabitem').forEach(t=>t.classList.toggle('on', _tm[name]===t.dataset.v));
   if(name==='Files')loadFiles(els.fileHead.dataset.cwd||'');
   if(name==='Settings')showSettingsMenu();

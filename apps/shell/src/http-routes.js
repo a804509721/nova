@@ -104,6 +104,19 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
       return;
     }
 
+    // ===== 插件管理 API（列表 + 启停）=====
+    if (urlPath === '/api/plugins' && method === 'GET') { json(res, 200, plugins ? plugins.list() : []); return; }
+    if (urlPath.startsWith('/api/plugins/') && method === 'POST') {
+      const name = urlPath.split('/')[3];
+      const b = await readBody(req);
+      if (!plugins) { json(res, 500, { error: '插件系统未就绪' }); return; }
+      const known = plugins.list().some(p => p.name === name);
+      if (!known) { json(res, 404, { error: '插件不存在' }); return; }
+      plugins.setEnabled(name, !!b.enabled);
+      json(res, 200, { ok: true, name, enabled: !!b.enabled, note: '重启服务后生效' });
+      return;
+    }
+
     // ===== 后台任务 / 定时任务 / 长跑模式：已插件化，见 plugins/tasks、plugins/cron、plugins/longrun =====
     // 插件路由在本函数尾部（dsh 兜底转发之前）统一分发。
 
@@ -126,7 +139,9 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
       if (!mc) { json(res, 400, { error: '模型不存在' }); return; }
       const convId = (b.convId && store.getConversation(b.convId)) ? b.convId : store.createConversation().id;
       store.appendMessage(convId, { role: 'user', content: prompt, at: Date.now(), model: mc.id, mode: 'task' });
-      const task = tasks.enqueue({ model: mc.id, prompt, convId });
+      const tasksPlugin = plugins && plugins.get ? plugins.get('tasks') : null;
+      if (!tasksPlugin) { json(res, 500, { error: 'tasks 插件未启用，无法运行模板' }); return; }
+      const task = tasksPlugin.enqueue({ model: mc.id, prompt, convId });
       json(res, 200, { task, template: rendered.template, prompt });
       return;
     }

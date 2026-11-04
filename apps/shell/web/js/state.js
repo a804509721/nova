@@ -55,5 +55,6 @@ export function bindEls(){
     memInput:document.getElementById('memInput'), memAdd:document.getElementById('memAdd'), memList:document.getElementById('memList'),
     gSearch:document.getElementById('gSearch'), gSearchBtn:document.getElementById('gSearchBtn'), searchList:document.getElementById('searchList'),    settingsMenuView:document.getElementById('settingsMenuView'), settingsMenu:document.getElementById('settingsMenu'), settingsPage:document.getElementById('settingsPage'),
     modal:document.getElementById('modal'), modalTitle:document.getElementById('modalTitle'), modalBody:document.getElementById('modalBody'), modalFoot:document.getElementById('modalFoot'), modalClose:document.getElementById('modalClose'),
+    appsGrid:document.getElementById('appsGrid'), appFrame:document.getElementById('appFrame'), appFrameBack:document.getElementById('appFrameBack'), appFrameTitle:document.getElementById('appFrameTitle'), appFrameOpen:document.getElementById('appFrameOpen'), appFrameHost:document.getElementById('appFrameHost'),
   };
 }
