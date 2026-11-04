@@ -308,7 +308,7 @@ ${prompt}`;
   // 所有 run 统一签名 (modelCfg, prompt, onDelta, onTool, onDone)。
   const AGENTS = new Map();
   function registerAgent(type, run) { AGENTS.set(type, run); }
-  const DEFAULT_AGENT = 'codex';
+  const DEFAULT_AGENT = 'devagent';
   // 内置 agent（包装掉旧的 (prompt,...) 签名，统一为 (modelCfg,...)）
   registerAgent('hermes', (mc, p, d, t, tc, o) => runHermes(p, d, t, o));
   registerAgent('codex',  (mc, p, d, t, tc, o, conv, dh) => runCodex(p, d, t, o, conv, tc, dh));

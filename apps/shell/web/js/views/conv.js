@@ -250,7 +250,7 @@ export async function loadLastConv(){
 export function initModels(){
   api.models().then(r=>{
     state.models=r;
-    state.currentModel=state.models.find(m=>m.id==='codex')?'codex':(state.models.length?state.models[0].id:null);
+    state.currentModel=state.models.find(m=>m.id==='huoshan')?'huoshan':(state.models.find(m=>m.id==='codex')?'codex':(state.models.length?state.models[0].id:null));
     renderModelSel();buildSheet();
     loadLastConv();
   }).catch(()=>addErr('无法加载模型列表'));

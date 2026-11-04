@@ -37,7 +37,7 @@ module.exports = function createOrchestrator({ models, llm, agents, store, utils
 
   // 主循环：拆解 → 依次执行 → 汇总
   async function runOrchestrate(ws, prompt, convId, brainId, execIds) {
-    const brain = findModel(brainId) || findModel('deepseek') || null;
+    const brain = findModel(brainId) || findModel('huoshan') || findModel('deepseek') || null;
     if (!brain) {
       safeSend(ws, { type: 'orchestrate', phase: 'error', text: '没有可用大脑模型(需可对话模型)去拆解任务', convId });
       return;

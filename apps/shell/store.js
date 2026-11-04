@@ -293,7 +293,7 @@ function createTemplate(fields) {
     id: uid(10),
     name: String(fields.name || '').trim() || '未命名模板',
     prompt: String(fields.prompt || '').trim(),
-    model: fields.model || 'codex',
+    model: fields.model || 'huoshan',
     params: Array.isArray(fields.params) ? fields.params : [], // [{name,label,placeholder,default}]
     desc: String(fields.desc || '').trim(),
     at: Date.now(),

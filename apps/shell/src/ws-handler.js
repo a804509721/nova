@@ -12,7 +12,7 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
   let pluginsHub = null; // 插件加载器（index.js 里 setPlugins 注入），WS 消息先给插件试
   // 默认编排大脑：优先找可对话的便宜模型作拆解/汇总大脑
   function findDefaultBrain() {
-    for (const id of ['deepseek', 'minimax', 'huoshan', 'codex']) {
+    for (const id of ['huoshan', 'deepseek', 'minimax', 'codex']) {
       const m = findModel(id);
       if (m && (m.canChat || m.canAgent)) return m.id;
     }
@@ -80,7 +80,7 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         // 指挥 agent 干活（codex/hermes）；auto=true 时知行自主规划+智能路由
         const rawPrompt = (msg.prompt || '').trim();
         if (!rawPrompt) return;
-        let modelCfg = findModel(msg.model) || findModel('codex');
+        let modelCfg = findModel(msg.model) || findModel('huoshan') || findModel('codex');
         // 智能路由：知行读任务，自己判断该派给谁
         if (msg.auto) {
           const route = planner.routeTask(rawPrompt) || await planner.classifyTask(rawPrompt);
@@ -199,7 +199,7 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
           }
           return;
         }
-        const modelCfg = findModel(p.model) || findModel('codex');
+        const modelCfg = findModel(p.model) || findModel('huoshan') || findModel('codex');
         if (msg.allow) {
           proc = agents.startRun(p.ws, modelCfg, p.prompt, p.convId);
         } else {

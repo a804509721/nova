@@ -93,6 +93,10 @@ module.exports = function createLlm(config) {
     if (!e) return false;
     const st = e.status;
     if (st && (st === 429 || st >= 500)) return true;
+    // 订阅/鉴权类 400/401/403：换渠道（另一把 key）可能就好，允许容灾
+    const msg = String((e.body && (e.body.message || e.body.error)) || e.message || '');
+    if (st === 401 || st === 403) return true;
+    if (st === 400 && /InvalidSubscription|subscription|quota/i.test(msg)) return true;
     const c = e.code || '';
     return /(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EPIPE|STREAM_ERR|SEND_ERR|REQ_ERR)/.test(c);
   }

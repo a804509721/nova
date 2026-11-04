@@ -138,7 +138,7 @@ function renderTemplates(list){
 function openNewTemplate(){
   const models=state.models.filter(m=>m.canAgent||m.canChat);
   if(!models.length){ addErr('没有可用模型'); return; }
-  const defaultModel=models.find(m=>m.id==='codex')?models.find(m=>m.id==='codex').id:models[0].id;
+  const defaultModel=models.find(m=>m.id==='huoshan')?models.find(m=>m.id==='huoshan').id:(models.find(m=>m.id==='codex')?models.find(m=>m.id==='codex').id:models[0].id);
   const opts=models.map(m=>`<option value="${esc(m.id)}" ${m.id===defaultModel?'selected':''}>${esc(m.name)}${m.canAgent?'（可执行）':''}</option>`).join('');
   openModal('📑 新建模板',
     '<div class="mfield"><label>名称</label><input type="text" id="tplName" placeholder="给模板起个名字"></div>'+

@@ -197,7 +197,7 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
       if (!rendered) { json(res, 404, { error: '模板不存在' }); return; }
       const prompt = String(rendered.prompt || '').trim();
       if (!prompt) { json(res, 400, { error: '渲染后内容为空，请检查参数' }); return; }
-      const mc = (b.model && models.findModel(b.model)) || models.findModel(rendered.template.model) || models.findModel('codex');
+      const mc = (b.model && models.findModel(b.model)) || models.findModel(rendered.template.model) || models.findModel('huoshan') || models.findModel('codex');
       if (!mc) { json(res, 400, { error: '模型不存在' }); return; }
       const convId = (b.convId && store.getConversation(b.convId)) ? b.convId : store.createConversation().id;
       store.appendMessage(convId, { role: 'user', content: prompt, at: Date.now(), model: mc.id, mode: 'task' });

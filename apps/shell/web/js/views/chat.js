@@ -631,7 +631,7 @@ export function initChat(){
     try{
       const r=await fetch('/api/longrun/start',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({convId:state.currentConv,goal:goal.trim(),
-          model:state.currentModel==='auto'?'nova-kernel':state.currentModel})});
+          model:state.currentModel==='auto'?'huoshan':state.currentModel})});
       const j=await r.json();
       if(!j.ok)alert('长跑启动失败：'+(j.error||'未知错误'));
     }catch(e){ alert('长跑启动失败：'+e.message); }

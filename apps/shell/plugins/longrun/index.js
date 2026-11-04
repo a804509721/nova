@@ -24,8 +24,8 @@ module.exports = {
       method: 'POST', path: '/api/longrun/start',
       async handler(req, res, { body, json, models, plugins }) {
         if (!plugins.longrun) { json(res, 500, { error: 'longrun 服务未就绪' }); return; }
-        const mc = models.findModel(body.model || 'nova-kernel');
-        if (!mc) { json(res, 400, { error: '找不到模型 ' + (body.model || 'nova-kernel') }); return; }
+        const mc = models.findModel(body.model || 'huoshan');
+        if (!mc) { json(res, 400, { error: '找不到模型 ' + (body.model || 'huoshan') }); return; }
         const r = plugins.longrun.start({
           convId: body.convId, goal: body.goal, mc,
           maxRounds: body.maxRounds, maxMinutes: body.maxMinutes, push: !!body.push,

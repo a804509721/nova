@@ -23,7 +23,7 @@ module.exports = {
     {
       method: 'POST', path: '/api/tasks',
       async handler(req, res, { body, json, store, models, plugins }) {
-        const mc = models.findModel(body.model) || models.findModel('codex');
+        const mc = models.findModel(body.model) || models.findModel('huoshan') || models.findModel('codex');
         if (!mc) { json(res, 400, { error: '模型不存在' }); return; }
         const prompt = String(body.prompt || '').trim();
         if (!prompt) { json(res, 400, { error: 'prompt 不能为空' }); return; }
@@ -66,7 +66,7 @@ module.exports = {
       const { store, models, utils, plugins } = ctx;
       const findModel = id => models.findModel(id);
       const safeSend = utils.safeSend;
-      const modelCfg = findModel(msg.model) || findModel('codex');
+      const modelCfg = findModel(msg.model) || findModel('huoshan') || findModel('codex');
       if (!modelCfg) { safeSend(ws, { type: 'error', text: '模型不存在' }); return; }
       const prompt = (msg.prompt || '').trim();
       if (!prompt) return;

@@ -102,7 +102,8 @@ const config = {
     mode: 'danger',
     enabled: false,
     requireConfirm: true,
-    dangerousKeywords: ['rm -rf', 'shutdown', 'mkfs', 'dd if=', 'drop database', 'git push --force', 'sudo rm'],
+    dangerousKeywords: ['rm -rf', 'shutdown', 'mkfs', 'dd if=', 'drop database', 'git push --force', 'sudo rm',
+      'taskkill', 'taskkill /IM node', 'Stop-Process'],
   },
 };
 
