@@ -194,6 +194,7 @@ async function rdLoad(path){
 export async function libraryOpenChapter(path){
   rCur=0;
   const shield=document.createElement('div');
+  shield.id='readerShield';
   shield.style.cssText='position:fixed;top:0;left:0;right:0;bottom:0;z-index:9999;background:rgba(6,6,11,.96);display:flex;flex-direction:column;';
   shield.innerHTML=
     '<div style="flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:12px 14px;max-width:840px;width:100%;margin:0 auto;box-sizing:border-box">'+

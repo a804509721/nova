@@ -128,6 +128,11 @@ class ProcessRegistry:
         """Spawn a background process."""
         session_id = f"proc_{uuid.uuid4().hex[:12]}"
         session = ProcessSession(id=session_id, command=command, cwd=cwd)
+        is_posix = os.name == "posix"
+        # os.setsid 仅 POSIX 存在；Windows 直接传 None（无进程组需求）
+        preexec = os.setsid if is_posix else None
+        # PTY 仅 POSIX 可用，Windows 降级为管道
+        use_pty = use_pty and is_posix
 
         try:
             if use_pty:
@@ -141,7 +146,7 @@ class ProcessRegistry:
                     stdout=slave_fd,
                     stderr=slave_fd,
                     cwd=cwd,
-                    preexec_fn=os.setsid,
+                    preexec_fn=preexec,
                 )
                 os.close(slave_fd)
                 # Read from master fd in background
@@ -154,7 +159,7 @@ class ProcessRegistry:
                     stderr=subprocess.STDOUT,
                     stdin=subprocess.DEVNULL,
                     cwd=cwd,
-                    preexec_fn=os.setsid,
+                    preexec_fn=preexec,
                 )
                 # Read output in background thread
                 self._read_pipe_output(session)

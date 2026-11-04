@@ -37,7 +37,7 @@ const models = createModelsService(config);
 const skills = createSkillService({ config, utils });
 const llm = createLlm(config);
 const nodes = createNodeService({ config, store, models, utils });
-const agents = createAgentService({ config, store, models, skills, utils, nodeService: nodes });
+const agents = createAgentService({ config, store, models, skills, utils, nodeService: nodes, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} } });
 const terminal = terminalService(config);
 
 // wsHandler 需要 agents；tasks 插件需要 broadcast（wsHandler 提供）→ 先建 wsHandler，

@@ -2,7 +2,7 @@
 import { state, els } from '../state.js';
 import { esc, statusBadge, fmtTime, modelName, agentAvatar, agentAvatarClass } from '../utils.js';
 import { api } from '../api.js';
-import { switchView, addAsst, addUser, addToolCall, setStat, contentToParts, updateImgBtnState, renderMarkdown } from './chat.js';
+import { switchView, addAsst, addUser, addToolCall, addErr, setStat, contentToParts, updateImgBtnState, renderMarkdown } from './chat.js';
 import { sendGroupMembers } from '../ws.js';
 
 /* ===== 会话列表 ===== */

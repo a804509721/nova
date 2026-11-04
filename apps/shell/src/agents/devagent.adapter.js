@@ -173,6 +173,10 @@ module.exports = function createDevAgentAdapter({ config, utils, getApprovals })
     if (mc && mc.model) env.OPENAI_MODEL = mc.model;
     // 告诉内核壳的重启端点在哪（提示词教它用这个，而不是 taskkill）
     env.NOVA_SHELL_URL = 'http://127.0.0.1:' + (config.listenPort || 53888);
+    // 本机代理会挂死 LLM 流式请求和 npm/pip 等外部网络，模型端点必须直连
+    const noProxy = 'api.deepseek.com,ark.cn-beijing.volces.com,.volces.com,127.0.0.1,localhost';
+    env.NO_PROXY = noProxy;
+    env.no_proxy = noProxy;
     // Windows 下 Python 子进程默认按 GBK 编码，中文输出会乱码
     env.PYTHONIOENCODING = 'utf-8';
     env.PYTHONUTF8 = '1';
@@ -187,7 +191,15 @@ module.exports = function createDevAgentAdapter({ config, utils, getApprovals })
     // 内核以工作区为 cwd 启动，目录不存在会直接 ENOENT
     try { fs.mkdirSync(workspace, { recursive: true }); } catch {}
     client = new AcpClient({ bin: binPath(), cwd: workspace, env: buildEnv(mc) });
-    client.onExit = () => { if (clients.get(key) === client) clients.delete(key); };
+    // 内核进程退出（崩溃/被杀/冻结后被看门狗清理）时，收尾它名下所有活跃 run，
+    // 否则前端会话永远显示"运行中"
+    client.onExit = () => {
+      if (clients.get(key) === client) clients.delete(key);
+      if (client.activeRuns) {
+        for (const h of client.activeRuns) { try { h.cancel('✗ 内核进程意外退出，任务中断'); } catch {} }
+        client.activeRuns.clear();
+      }
+    };
     // 内核交互审批：chat/approvalRequest → 按 streamId 找到发起 run 的 ask 回调
     client.onServerRequest = (msg) => {
       if (msg.method !== 'chat/approvalRequest') {
@@ -245,14 +257,16 @@ module.exports = function createDevAgentAdapter({ config, utils, getApprovals })
     };
 
     const handle = {
-      cancel: () => {
+      cancel: (reason) => {
         if (finished) return;
         finished = true;
         try { off(); } catch {}
+        if (client && client.activeRuns) client.activeRuns.delete(handle);
         cancels.delete(convId);
-        finish(-1, '⏹ 已停止');
+        finish(-1, reason || '⏹ 已停止');
       },
       kill: () => handle.cancel(),
+      _client: null,
     };
     cancels.set(convId, handle.cancel);
 
@@ -260,6 +274,8 @@ module.exports = function createDevAgentAdapter({ config, utils, getApprovals })
       let client;
       try {
         client = getClient(cwd, mc);
+        handle._client = client;
+        (client.activeRuns = client.activeRuns || new Set()).add(handle);
         await ensureInit(client);
       } catch (e) {
         finish(-1, '✗ ' + (e.message || e));

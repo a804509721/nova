@@ -56,6 +56,8 @@ async function createProject(){
   const desc = prompt('项目描述（可选）','')||'';
   const r = await api.newProject({name, desc});
   if(r.error){ alert(r.error); return; }
+  // 新建后立即切换服务端当前项目，避免名称已变但文件列表仍停留在旧项目
+  await api.setCurrentProject(r.id);
   await loadProjects();
   const cur = projData.projects.find(p=>p.id===r.id);
   if(cur){ projData.current = r.id; els.projName.textContent=cur.name; }

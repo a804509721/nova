@@ -10,7 +10,7 @@ const path = require('path');
 const { spawn, execSync } = require('child_process');
 const createDevAgentAdapter = require('./agents/devagent.adapter');
 
-module.exports = function createAgentService({ config, store, models, skills, utils, nodeService }) {
+module.exports = function createAgentService({ config, store, models, skills, utils, nodeService, broadcast }) {
   const { shellQuote, safeSend, findDanger } = utils;
   const findModel = models.findModel;
 
@@ -413,9 +413,36 @@ ${prompt}`;
   // ===== 运行中任务追踪（看板 + 取消） =====
   // 单个 agent 任务 / 接力 / 群聊 都会注册，前端可查询并停止
   const runningTasks = new Map(); // convId -> { cancel, info }
-  function trackTask(convId, info, cancel) { runningTasks.set(convId, { cancel, info: { ...info, startedAt: Date.now() } }); }
+  function trackTask(convId, info, cancel) { runningTasks.set(convId, { cancel, info: { ...info, startedAt: Date.now(), lastActivity: Date.now() } }); }
+  function touchTask(convId) { const t = runningTasks.get(convId); if (t) t.info.lastActivity = Date.now(); }
   function untrackTask(convId) { runningTasks.delete(convId); }
   function stopTask(convId) { const t = runningTasks.get(convId); if (t) { try { t.cancel(); } catch {} } }
+
+  // ===== 看门狗：交互式任务超时无任何输出（内核冻结/网络挂死）自动收尾 =====
+  // longrun/task 型任务有自己的轮次心跳与兜底，不在此管辖。
+  const STALL_MS = 15 * 60 * 1000;
+  setInterval(() => {
+    const now = Date.now();
+    for (const [convId, t] of runningTasks) {
+      if (t.info.type !== 'agent') continue;
+      if (now - (t.info.lastActivity || t.info.startedAt) < STALL_MS) continue;
+      console.log('[watchdog] convId=' + convId + ' 超过 15 分钟无任何活动，强制收尾');
+      try { t.cancel('✗ 任务超过 15 分钟无响应（内核可能已冻结），已自动终止'); } catch {}
+      runningConvs.delete(convId);
+      untrackTask(convId);
+      try {
+        store.setConversationStatus(convId, 'failed');
+        store.appendMessage(convId, {
+          role: 'assistant', at: Date.now(), model: 'system', mode: 'system', rc: -1,
+          content: '⏱ 该任务超过 15 分钟没有任何输出，看门狗已自动终止。通常是网络或内核卡死所致，可直接重发任务重试。',
+        });
+        store.addNotification('system', '任务已终止', '超过 15 分钟无响应，看门狗自动收尾', convId);
+        if (typeof broadcast === 'function') {
+          broadcast({ type: 'chat_msg', convId, role: 'assistant', model: 'system', mode: 'system', text: '⏱ 该任务超过 15 分钟没有任何输出，看门狗已自动终止。通常是网络或内核卡死所致，可直接重发任务重试。' });
+        }
+      } catch {}
+    }
+  }, 60 * 1000).unref();
   function getRunning() {
     const now = Date.now();
     return [...runningTasks.entries()].map(([convId, t]) => ({ convId, ...t.info, elapsed: Math.round((now - t.info.startedAt) / 1000) }));
@@ -492,8 +519,9 @@ function startRun(ws, modelCfg, prompt, convId) {
         try { safeSend(ws, { type: 'done', mode: 'agent', rc: code, elapsed, convId }); } catch {}
       }
     };
-    const toolCb = tool => { const s = String(tool); store.appendRunLog(convId, { at: Date.now(), kind: 'tool', text: s.slice(0, 300) }); console.log('[tool]', s.slice(0, 200)); safeSend(ws, { type: 'tool', text: tool }); };
+    const toolCb = tool => { touchTask(convId); const s = String(tool); store.appendRunLog(convId, { at: Date.now(), kind: 'tool', text: s.slice(0, 300) }); console.log('[tool]', s.slice(0, 200)); safeSend(ws, { type: 'tool', text: tool }); };
     const toolCallCb = tc => {
+      touchTask(convId);
       if (liveText) {
         store.appendMessage(convId, { role: 'assistant', content: liveText, at: Date.now(), model: modelCfg.id, mode: 'agent' });
         liveText = '';
@@ -513,7 +541,7 @@ function startRun(ws, modelCfg, prompt, convId) {
         if (pendingApprovals.has(aid)) { pendingApprovals.delete(aid); resolve(false); }
       }, 120000);
     });
-    const deltaCb = delta => { full += delta; liveText += delta; safeSend(ws, { type: 'delta', text: delta }); };
+    const deltaCb = delta => { touchTask(convId); full += delta; liveText += delta; safeSend(ws, { type: 'delta', text: delta }); };
     const proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler);
     trackTask(convId, { model: modelCfg.id, type: 'agent', prompt: String(prompt).slice(0, 40) }, () => { try { proc && proc.cancel ? proc.cancel() : proc.kill('SIGTERM'); } catch {} });
     return proc;

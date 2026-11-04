@@ -4,6 +4,8 @@ import { state } from '../state.js';
 let term = null;
 let termId = null;
 let fitEl = null;
+let opening = false;
+let openTimer = null;
 
 // WebSocket 就绪时发送（等连接建立）
 function send(obj){
@@ -22,10 +24,21 @@ function fit(){
 }
 
 function openSession(){
-  if(!send({ type:'term_open', shell:'/bin/bash' })){
+  const view=document.getElementById('viewTerm');
+  if(termId||opening||!view||!view.classList.contains('active'))return;
+  opening=true;
+  setStatus('连接中');
+  // shell 由服务端按操作系统选择，Windows 不再硬编码 /bin/bash
+  if(!send({ type:'term_open' })){
+    opening=false;
     setStatus('连接断开','err');
-    setTimeout(openSession, 1500);
+    clearTimeout(openTimer);
+    openTimer=setTimeout(()=>{openTimer=null;openSession();},1500);
   }
+}
+
+function cancelPendingOpen(){
+  clearTimeout(openTimer);openTimer=null;opening=false;
 }
 
 function setStatus(t, cls){
@@ -36,12 +49,16 @@ function setStatus(t, cls){
 // 处理来自 ws.js 转发的 term_* 消息
 export function handleTermMessage(m){
   if(m.type==='term_opened'){
+    cancelPendingOpen();
     termId = m.id;
     setStatus('已连接','live');
-    term.focus();
+    if(term)term.focus();
   } else if(m.type==='term_out'){
-    if(term) term.write(m.data);
+    if(term&&m.id===termId)term.write(m.data);
   } else if(m.type==='term_close'){
+    // 忽略上一个会话迟到的关闭事件，避免误清新会话
+    if(m.id&&termId&&m.id!==termId)return;
+    cancelPendingOpen();
     setStatus(m.err ? ('已断开: '+m.err) : '会话已结束','err');
     termId = null;
   }
@@ -49,8 +66,9 @@ export function handleTermMessage(m){
 
 export function initTerminal(){
   fitEl = document.getElementById('termHost');
-  if(!fitEl || typeof window.Terminal === 'undefined') return;
+  if(!fitEl)return;
   window.__zhxTermHandler = handleTermMessage;
+  if(typeof window.Terminal === 'undefined'){setStatus('终端组件加载失败','err');return;}
 
   // 首次进入视图时才创建 xterm 实例
   const host = document.getElementById('termHost');
@@ -65,9 +83,9 @@ export function initTerminal(){
     term.open(host);
     term.onData(data => { if(termId) send({ type:'term_input', id:termId, data }); });
     window.addEventListener('resize', fit);
-    // 打开终端会话
-    openSession();
   }
+  // 首次及每次重开都确保有会话；仅隐藏抽屉时保留原会话
+  if(!termId)openSession();
   // 每次进入视图都 fit 一次
   setTimeout(fit, 50);
 }
@@ -87,7 +105,7 @@ export function closeTermOverlay(){
   const v=document.getElementById('viewTerm');
   if(v&&v.classList.contains('active')){
     if(termId) send({ type:'term_close', id:termId });
-    termId=null;
+    termId=null;cancelPendingOpen();
     v.classList.remove('active');
   }
 }
@@ -97,5 +115,5 @@ export function bindTerm(){
   const t=document.getElementById('btnTermToggle');
   if(t)t.onclick=()=>{ if(toggleTermOverlay())initTerminal(); };
   const c=document.getElementById('termClose');
-  if(c)c.onclick=()=>{ if(termId) send({ type:'term_close', id:termId }); termId=null; toggleTermOverlay(); };
+  if(c)c.onclick=closeTermOverlay;
 }

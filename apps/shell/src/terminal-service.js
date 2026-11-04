@@ -19,16 +19,23 @@ module.exports = function createTerminalService(config) {
   // 打开一个终端会话，返回 session id
   function open(ws, opts = {}) {
     const id = 't' + (++seq) + '_' + Date.now().toString(36);
-    const shell = opts.shell || '/bin/bash';
-    const cwd = opts.cwd || (config.defaultProject || '/root');
+    const isWin = process.platform === 'win32';
+    const shell = opts.shell || (isWin ? (process.env.ComSpec || 'cmd.exe') : '/bin/bash');
+    const cwd = opts.cwd || config.defaultProject || process.cwd();
 
-    // script -q 静默(去 start/end 头) -f 及时flush -e 返回子进程退出码 -c 执行的命令
-    // 输出送到 stdout，输入从 stdin 读；script 内部创建 pty 给 bash，实现交互式终端
-    const proc = spawn('script', ['-qfec', shell, '/dev/null'], {
-      cwd,
-      env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' },
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    // Linux/macOS 用 script 创建 pty；Windows 直接使用 cmd 的标准输入输出管道
+    const proc = isWin
+      ? spawn(shell, [], {
+          cwd,
+          env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' },
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true,
+        })
+      : spawn('script', ['-qfec', shell, '/dev/null'], {
+          cwd,
+          env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' },
+          stdio: ['pipe', 'pipe', 'pipe'],
+        });
 
     // 输出转成 UTF-8 推给前端
     proc.stdout.on('data', chunk => {

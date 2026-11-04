@@ -1,7 +1,7 @@
 /* ===== WebSocket 连接 + 消息分发 + 弱网队列 + 审批 ===== */
 import { state, els } from './state.js';
 import { openModal, closeModal } from './modal.js';
-import { addPlan, addAsst, addTool, addToolCall, addErr, hideThinking, endRun, renderMarkdown, setStat, scroll } from './views/chat.js';
+import { addPlan, addAsst, addTool, addToolCall, addErr, showThinking, hideThinking, endRun, renderMarkdown, setStat, scroll } from './views/chat.js';
 import { renderNotifs } from './views/notif.js';
 import { loadTasks, renderTasks } from './views/tasks.js';
 import { esc, modelName } from './utils.js';
@@ -47,6 +47,43 @@ function ensureAssistant(model){
   state.cur=addAsst('',{model:model||state.currentModel});
   const cursor=document.createElement('span');cursor.className='cursor';
   state.cur.querySelector('.at').after(cursor);
+}
+
+/* ===== 编排模式：把 phase 事件接入聊天进度与完成状态 ===== */
+function handleOrchestrate(m){
+  if(m.phase==='start'){
+    if(m.convId)state.currentConv=m.convId;
+    state.running=true;state.multiMode=false;state.openBubbles={};
+    state.cur=null;state.asstBuf='';
+    els.send.innerHTML='…';setStat('编排中','busy');
+    if(m.text)addPlan(m.text);
+    return;
+  }
+  if(m.phase==='plan'){
+    hideThinking();if(m.text)addPlan(m.text);return;
+  }
+  if(m.phase==='step_start'){
+    hideThinking();
+    const who=modelName(state.models,m.doer)||m.doer||'agent';
+    addPlan('【第 '+(Number(m.index||0)+1)+' 步】'+who+'：'+(m.task||'执行中'));
+    return;
+  }
+  if(m.phase==='summarize'){
+    if(m.text)addPlan(m.text);
+    showThinking('正在汇总…');setStat('汇总中','busy');return;
+  }
+  if(m.phase==='delta'){
+    hideThinking();ensureAssistant(state.currentModel);
+    state.asstBuf+=m.text||'';
+    state.cur.querySelector('.at').textContent=state.asstBuf;scroll();return;
+  }
+  if(m.phase==='error'){
+    hideThinking();addErr(m.text||'编排失败');
+    endRun(true,{rc:0,mode:'orchestrate',model:state.currentModel});return;
+  }
+  if(m.phase==='done'){
+    endRun(true,{rc:0,mode:'orchestrate',model:state.currentModel});
+  }
 }
 
 /* ===== 更新群成员（微信群化：会话内即时增减，不重建） ===== */
@@ -105,6 +142,7 @@ export function connect(){
   state.ws.onmessage=e=>{
     const m=JSON.parse(e.data);
     if(m.type==='pong'){state.lastPongAt=Date.now();return;}
+    if(m.type==='orchestrate'){handleOrchestrate(m);return;}
     if(m.type==='plan'){addPlan(m.text);return;}
     if(m.type==='approval'){showApproval(m);return;}
     if(m.type && m.type.startsWith('term_')){ if(window.__zhxTermHandler) window.__zhxTermHandler(m); return; }

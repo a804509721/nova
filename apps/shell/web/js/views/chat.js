@@ -451,14 +451,6 @@ export async function submit(){
   if(!q&&!hasImg&&!hasVideo)return;
   const groupAct=state.curGroupAgents&&state.curGroupAgents.length?state.curGroupAgents:null;
   if(groupAct)hideDiscussBar();
-  // 编排模式：用户开启后，这条消息交给编排内核（大脑拆解→多agent执行→汇总），覆盖普通发送
-  if(state.curOrchestrate){
-    setStat('🧠 编排中…','');
-    payload={type:'orchestrate',prompt:q+(imgAttachText||''),convId:state.currentConv, brain:(()=>{try{return localStorage.getItem('zhx_brain')||''}catch{return ''}})()};
-    if(hasImg||hasVideo){clearPendingImages();clearPendingVideos();}
-    if(state.ws&&state.ws.readyState===1){state.ws.send(JSON.stringify(payload))}else{enqueue(payload);}
-    return;
-  }
   const dm = groupAct ? q.match(/^(?:大家讨论|讨论|@所有人)[:：]\s*(.*)$/) : null;
   const discussQ = dm ? (dm[1]||'').trim() : null;
 
@@ -468,8 +460,8 @@ export async function submit(){
     if(groupAct){addErr('群聊暂不支持图片，请用普通对话');clearPendingImages();return;}
     if(state.currentModel==='auto'){addErr('auto 规划暂不支持图片');clearPendingImages();return;}
     const m=state.models.find(mm=>mm.id===state.currentModel);
-    // 不支持视觉（含 agent 模型）→ 上传为附件，异步拿 URL
-    if(!m||!m.canImage){
+    // 编排与 agent 统一上传为附件；只有纯视觉对话才直接走多模态消息
+    if(state.curOrchestrate||!m||!m.canImage||m.canAgent){
       for(const img of state.pendingImages){
         try{
           const dataB64=(img.dataUrl||'').split(',')[1];
@@ -485,9 +477,17 @@ export async function submit(){
   addUser((hasImg||hasVideo)?{text:q,hasImage:hasImg,images:state.pendingImages.map(i=>i.dataUrl),videos:state.pendingVideos.map(v=>v.url)}:q);
   els.input.value='';autoGrow();
   state.running=true;els.send.innerHTML='…';
-  showThinking(groupAct?(discussQ!==null?'群聊讨论中…':'群聊接话中…'):'正在思考…');
+  showThinking(state.curOrchestrate?'正在拆解任务…':groupAct?(discussQ!==null?'群聊讨论中…':'群聊接话中…'):'正在思考…');
   let payload;
-if(groupAct){
+  if(state.curOrchestrate){
+    // 编排与普通发送共用消息、附件和运行状态流程，避免提前 return 造成状态不一致
+    setStat('编排中','busy');
+    payload={
+      type:'orchestrate',prompt:q+imgAttachText,convId:state.currentConv,
+      brain:(()=>{try{return localStorage.getItem('zhx_brain')||''}catch{return ''}})(),
+      execs:state.models.filter(m=>m.canAgent).map(m=>m.id),
+    };
+  }else if(groupAct){
     const deep = discussQ !== null;
     setStat(deep?'群聊讨论中':'群聊接话中','');
     const rounds = deep ? (state.curGroupRounds||2) : 1;

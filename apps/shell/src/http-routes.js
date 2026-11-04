@@ -549,8 +549,8 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
         '@echo off',
         'timeout /t 2 /nobreak >nul',
         'cd /d ' + repoRoot,
-        'set NO_PROXY=api.deepseek.com,127.0.0.1,localhost',
-        'set no_proxy=api.deepseek.com,127.0.0.1,localhost',
+        'set NO_PROXY=api.deepseek.com,ark.cn-beijing.volces.com,.volces.com,127.0.0.1,localhost',
+        'set no_proxy=api.deepseek.com,ark.cn-beijing.volces.com,.volces.com,127.0.0.1,localhost',
         '"' + process.execPath + '" start.js --no-open >> "' + path.join(config.dataDir, 'respawn.log') + '" 2>&1',
       ].join('\r\n');
       try { fs.writeFileSync(batPath, bat, 'ascii'); } catch {}

@@ -32,7 +32,7 @@ export function renderTasks(){
     const res=t.resultPreview?`<div class="tk-res">${esc(t.resultPreview)}</div>`:'';
     const canCancel=(t.status==='queued'||t.status==='running');
     const canRetry=(t.status==='done'||t.status==='failed'||t.status==='cancelled');
-    return `<div class="taskcard" data-id="${t.id}">
+    return `<div class="taskcard" data-id="${t.id}" data-conv="${esc(t.convId||'')}">
       <div class="tc-top">
         <span class="tk-badge ${st.c}">${st.t}</span>
         <span class="tk-model">${esc(m)}</span>
@@ -70,7 +70,7 @@ function openNewTask(){
   openModal('📋 新建后台任务',
     '<div class="mfield"><label>模型</label><select id="ntModel">'+opts+'</select></div>'+
     '<div class="mfield"><label>任务内容</label><textarea id="ntPrompt" rows="4" placeholder="交给 agent 在后台执行，切后台/断网也不丢…"></textarea></div>'+
-    '<div class="mfield" style="font-size:12px;color:var(--mut)">提交后由后台执行器排队执行，结果自动落盘并通知。</div>',
+    '<div class="mfield" style="font-size:12px;color:var(--muted)">提交后由后台执行器排队执行，结果自动落盘并通知。</div>',
     '<button class="btn-primary" id="ntSubmit">提交任务</button>');
   document.getElementById('ntSubmit').onclick=async()=>{
     const model=document.getElementById('ntModel').value;
@@ -192,7 +192,7 @@ function openRunTemplate(t){
     ? params.map(p=>
         '<div class="mfield"><label>'+esc(p.label||p.name)+'</label><input type="text" id="tplRun_'+esc(p.name)+'" placeholder="'+esc(p.placeholder||p.label||p.name)+'" value="'+esc(p.default||'')+'"></div>'
       ).join('')
-    : '<div class="mfield" style="font-size:12px;color:var(--mut)">该模板无参数，直接提交即可。</div>';
+    : '<div class="mfield" style="font-size:12px;color:var(--muted)">该模板无参数，直接提交即可。</div>';
   openModal('📑 执行模板：'+esc(t.name), preview+fields,
     '<button id="tplRunCancel">取消</button><button class="btn-primary" id="tplRunSubmit">提交后台任务</button>');
   document.getElementById('tplRunCancel').onclick=closeModal;
