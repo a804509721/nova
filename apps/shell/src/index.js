@@ -58,7 +58,7 @@ const pluginsHub = createPluginLoader({
 pluginsHub.loadAll();
 
 // http-routes 需要 indexHtml + tts + nodes + pluginsHub
-const httpServer = createHttpRoutes({ config, store, models, skills, utils, indexHtml, tts: ttsService, nodes, llm, plugins: pluginsHub });
+const httpServer = createHttpRoutes({ config, store, models, skills, utils, indexHtml, tts: ttsService, nodes, llm, plugins: pluginsHub, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} } });
 wsHandler.setPlugins && wsHandler.setPlugins(pluginsHub);
 
 wsHandler.attachWss(httpServer);
@@ -84,6 +84,14 @@ httpServer.listen(config.listenPort, config.listenHost, () => {
     });
     const notif = store.addNotification('system', '重启完成', '工作台已重启，配置已生效', m.convId);
     try { wsHandler.broadcast({ type: 'notify', notif }); } catch {}
+    // 消息本体也推给前端，当前会话视图实时可见（不只是通知角标）
+    try {
+      wsHandler.broadcast({
+        type: 'chat_msg', convId: m.convId, role: 'assistant',
+        text: '✅ 工作台已重启完成，配置已生效。本轮对话因重启中断，如需继续直接说。',
+        model: 'system', mode: 'system',
+      });
+    } catch {}
     console.log('[nova] 重启完成已报备到会话 ' + m.convId);
   } catch {}
 })();

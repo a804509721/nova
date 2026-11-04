@@ -404,13 +404,9 @@ class AgentRunLoop:
                         await self.event_bus.emit_async(EventBus.MODEL_CHUNK, {"text": chunk.delta})
                         yield chunk.delta
                     if chunk.reasoning_delta:
+                        # 思维链只累积（回传 API / 存档用），绝不 yield 给用户流——
+                        # 否则火山/DeepSeek 等推理模型的英文推理会裸奔进对话正文。
                         reasoning_text += chunk.reasoning_delta
-                        # For reasoning models (mimo, DeepSeek, o1): yield reasoning
-                        # content when no regular content is available, so the user
-                        # sees actual output instead of a blank response.
-                        if not chunk.delta:
-                            await self.event_bus.emit_async(EventBus.MODEL_CHUNK, {"text": chunk.reasoning_delta})
-                            yield chunk.reasoning_delta
                     if chunk.tool_calls:
                         tool_calls.extend(chunk.tool_calls)
                     if chunk.usage:
@@ -441,10 +437,9 @@ class AgentRunLoop:
                 self.usage.update(chunk_usage)
 
             # Add assistant message
-            # For reasoning models: if content is empty but reasoning exists,
-            # use reasoning as the content. This prevents sending empty messages
-            # back to the API which causes model degradation.
-            final_content = response_text or reasoning_text or ""
+            # 正文只存 response_text；思维链单独存 reasoning（不兜底进正文，
+            # 否则用户会看到推理模型的内部推理文本）。
+            final_content = response_text
             assistant_msg = Message(
                 role=Role.ASSISTANT,
                 content=final_content,

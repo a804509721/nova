@@ -527,6 +527,18 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
       try {
         writeJson(path.join(config.dataDir, 'restart-pending.json'), { convId, ts: Date.now() });
       } catch {}
+      // 即时反馈：往会话落一条"重启中"，并把消息本体推给前端（只推通知看不到）
+      if (convId) {
+        try {
+          const sysMsg = {
+            role: 'assistant',
+            content: '⟳ 工作台正在重启，服务将在几秒后恢复并在此报备。当前任务已按设计中断。',
+            at: Date.now(), model: 'system', mode: 'system', rc: 0,
+          };
+          store.appendMessage(convId, sysMsg);
+          wsBroadcast({ type: 'chat_msg', convId, role: 'assistant', text: sysMsg.content, model: 'system', mode: 'system' });
+        } catch {}
+      }
       const { spawn } = require('child_process');
       // 交接：运行时生成 respawn.bat，detached cmd 执行它。
       // 交接进程用 cmd 不用 node——WorkBuddy 后台任务通道会收割 detached node 子进程，

@@ -177,6 +177,13 @@ export function connect(){
       addErr(m.text);
     }else if(m.type==='notify'){
       state.notifs.unshift(m.notif);renderNotifs();
+    }else if(m.type==='chat_msg'){
+      // 壳主动落库的系统消息（重启中/重启完成）：当前会话实时可见
+      if(m.convId&&m.convId!==state.currentConv)return;
+      hideThinking();
+      const el=addAsst(m.text||'',{model:m.model,mode:m.mode});
+      const at=el.querySelector('.at');if(at)renderMarkdown(at);
+      scroll();
     }else if(m.type==='task_queued'){
       loadTasks();
     }else if(m.type==='task_done'){
