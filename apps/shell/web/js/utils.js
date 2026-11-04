@@ -12,10 +12,10 @@ export const agentAvatar = id => ({
 export const agentAvatarClass = id => ({codex:'av-codex',hermes:'av-hermes',dsh:'av-dsh',openclawnode:'av-claw',deepseek:'av-deep',minimax:'av-mini',ollama:'av-ollama',huoshan:'av-huo'}[id]||'av-other');
 
 export function statusBadge(s){
+  // 正常态（done / 未知）不挂徽章，只标异常态，避免列表满屏绿勾
   if(s==='running')return '<span class="sbadge run">●</span>';
   if(s==='failed')return '<span class="sbadge fail">✗</span>';
   if(s==='waiting')return '<span class="sbadge wait">⏳</span>';
-  if(s==='done')return '<span class="sbadge done">✓</span>';
   return '';
 }
 

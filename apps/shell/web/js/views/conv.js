@@ -256,6 +256,6 @@ export function initModels(){
   }).catch(()=>addErr('无法加载模型列表'));
   els.modelSel.onclick=()=>{els.sheet.classList.add('show');buildSheet();};
   els.sheet.onclick=e=>{if(e.target.id==='sheet'||e.target.id==='sheetClose')els.sheet.classList.remove('show')};
-  els.newConv.onclick=()=>{els.sheet.classList.add('show');buildSheet();};
+  if(els.newConv)els.newConv.onclick=()=>{els.sheet.classList.add('show');buildSheet();};
   document.getElementById('btnNew').onclick=()=>{els.sheet.classList.add('show');buildSheet();};
 }

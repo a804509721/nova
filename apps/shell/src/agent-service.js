@@ -463,7 +463,9 @@ ${prompt}`;
       const stat = execFileSync('git', ['diff', 'HEAD', '--stat', '--', ...realFiles],
         { cwd: projDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
       const files = realFiles.length;
-      const text = '📝 **本次改动（未提交）**\n\n' + (stat || ('共 ' + files + ' 个文件有变动')) + '\n\n' + '`' + files + '` 个文件有变动，建议 review 后提交';
+      const text = stat
+        ? ('📝 **本次改动（未提交）**（' + files + ' 个文件）\n\n' + stat)
+        : ('📝 **本次改动（未提交）**：共 ' + files + ' 个文件有变动，建议 review 后提交');
       return { text, files };
     } catch (e) { return null; }
   }
