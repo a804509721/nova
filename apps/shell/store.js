@@ -24,6 +24,17 @@ function ensure() {
 }
 ensure();
 
+// 自愈清扫：上次进程退出时若有会话正跑在 'running'，done 回调已随进程消失，
+// 状态会永远卡住 → 启动时统一标记为 failed（中断）
+(function sweepStuckRuns() {
+  const convs = read(CONV_FILE);
+  let dirty = false;
+  for (const c of convs) {
+    if (c.status === 'running') { c.status = 'failed'; dirty = true; }
+  }
+  if (dirty) write(CONV_FILE, convs);
+})();
+
 function read(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return []; }
 }
