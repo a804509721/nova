@@ -188,7 +188,44 @@ body.panel-hidden .convpanel{display:none}
 .appframe .backbtn{font-size:13px;color:var(--muted);background:transparent;border:0;cursor:pointer;padding:4px 8px;border-radius:8px}
 .appframe .backbtn:hover{background:var(--panel2);color:var(--text)}
 
-/* ---- 窄屏回落：隐藏会话面板与文字标签 ---- */
+/* ---- 对话区精修（对齐 WorkBuddy：AI 平铺、用户低调气泡） ---- */
+
+/* 消息流：加大呼吸感 */
+#msgs{gap:18px;padding-top:24px;padding-bottom:16px}
+
+/* AI 消息去气泡化：无背景无边框，占满内容列 */
+#msgs .msg.asst,#msgs .msg.typing{
+  background:transparent;border:0;box-shadow:none;border-radius:0;
+  align-self:stretch;max-width:100%;padding:0}
+#msgs .msg.asst .av{display:none}
+#msgs .msg.asst .hd{margin:0 0 7px;opacity:.9}
+#msgs .msg.asst .hd .m{color:var(--muted);font-weight:600;max-width:320px}
+#msgs .msg.asst .hd .m .tag{color:var(--accent)}
+#msgs .msg.asst.diffmsg .at{background:var(--bg2);border:1px solid var(--border);border-left:3px solid var(--accent2);
+  border-radius:10px;padding:10px 14px}
+/* 无气泡后代码块补一层底，避免和页面背景融为一体 */
+#msgs .msg.asst .at pre{background:var(--bg2);border:1px solid var(--border)}
+#msgs .msg.asst .at blockquote{background:transparent;border-left:3px solid rgba(var(--accentRGB),.4)}
+
+/* 用户消息：低调淡蓝气泡，去彩色渐变阴影 */
+#msgs .msg.user{
+  background:rgba(var(--accentRGB),.13);border:1px solid rgba(var(--accentRGB),.22);
+  box-shadow:none;color:var(--text);border-radius:16px;border-bottom-right-radius:6px;
+  align-self:flex-end;max-width:78%;padding:10px 15px}
+#msgs .msg.user .hd{color:var(--muted)}
+#msgs .msg.user .hd .m.u{display:none}
+
+/* 错误消息：左对齐浅红卡，不再孤零零居中 */
+#msgs .msg.error{align-self:stretch;max-width:100%;text-align:left;
+  background:rgba(224,90,90,.08);border:1px solid rgba(224,90,90,.28);
+  border-radius:10px;padding:10px 14px;font-size:12.5px;line-height:1.6}
+
+/* 输入区：去掉浮层深底，一条上边线与内容列等宽 */
+.inputbar{background:transparent;border-top:1px solid var(--border);backdrop-filter:none}
+.inputwrap{border-radius:12px}
+#send{border-radius:12px}
+
+/* 窄屏回落：隐藏会话面板与文字标签 */
 @media (max-width:860px){
   .convpanel{display:none}
   .rail{width:56px}
