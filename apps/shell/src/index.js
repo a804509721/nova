@@ -87,7 +87,8 @@ httpServer.listen(config.listenPort, config.listenHost, () => {
     fs.unlinkSync(markerFile);
     if (!m || !m.convId || Date.now() - (m.ts || 0) > 180000) { // 不是 3 分钟内的重启，忽略
       // 计划任务拉的壳若错过窗口，也要清掉一次性任务，避免下次误触发
-      if (process.platform === 'win32') { try { require('child_process').exec('schtasks /Delete /F /TN NovaRespawn', { stdio: 'ignore' }); } catch {} }
+      // 仅在显式启用计划任务方案时才清理；否则不碰 schtasks.exe（受限环境会连进程一起终止）
+      if (process.platform === 'win32' && process.env.NOVA_USE_SCHTASKS === '1') { try { require('child_process').exec('schtasks /Delete /F /TN NovaRespawn', { stdio: 'ignore' }); } catch {} }
       return;
     }
     store.appendMessage(m.convId, {
@@ -106,7 +107,7 @@ httpServer.listen(config.listenPort, config.listenHost, () => {
       });
     } catch {}
     console.log('[nova] 重启完成已报备到会话 ' + m.convId);
-    // 清理一次性计划任务（报备完成，NovaRespawn 的使命结束）
-    if (process.platform === 'win32') { try { require('child_process').exec('schtasks /Delete /F /TN NovaRespawn', { stdio: 'ignore' }); } catch {} }
+    // 清理一次性计划任务（报备完成，NovaRespawn 的使命结束）；未启用该方案时不调用
+    if (process.platform === 'win32' && process.env.NOVA_USE_SCHTASKS === '1') { try { require('child_process').exec('schtasks /Delete /F /TN NovaRespawn', { stdio: 'ignore' }); } catch {} }
   } catch {}
 })();

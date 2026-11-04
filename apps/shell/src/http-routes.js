@@ -598,7 +598,10 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
       try { fs.writeFileSync(batPath, bat, 'ascii'); } catch {}
       let viaTask = false;
       try {
-        if (process.platform === 'win32') {
+        // schtasks 默认关闭：受限环境（如沙箱）会把 schtasks.exe 列入黑名单，
+        // 一旦调用会直接终止整个 Node 进程，连降级路径都来不及执行。
+        // 需要它脱离宿主进程树时，显式设 NOVA_USE_SCHTASKS=1 启用；否则走 detached cmd。
+        if (process.platform === 'win32' && process.env.NOVA_USE_SCHTASKS === '1') {
           // 同步注册：必须在本进程还活着时完成注册，服务才接管（schtasks 无秒级精度，最多等约 1 分钟）
           const t = new Date(Date.now() + 60 * 1000);
           const st = String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
