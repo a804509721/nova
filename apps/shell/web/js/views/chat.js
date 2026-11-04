@@ -14,13 +14,10 @@ import { connect, enqueue, sendStop } from '../ws.js';
 
 /* ===== 视图切换 ===== */
 export function switchView(name){
-  if(typeof closeFuncDrawer==='function'&&name!=='Settings')closeFuncDrawer();
-
-  ['Chat','Side','Settings','Files','Library','Tasks','Memory','Term'].forEach(v=>document.getElementById('view'+v).classList.toggle('active',v===name));
-  const _tm={Chat:'Chat',Side:'Chat',Tasks:'Tasks',Files:'Files',Library:'Library',Settings:'Settings'};
+  ['Chat','Settings','Files','Library','Tasks','Memory','Term'].forEach(v=>document.getElementById('view'+v).classList.toggle('active',v===name));
+  const _tm={Chat:'Chat',Tasks:'Tasks',Files:'Files',Library:'Library',Settings:'Settings',Memory:'Memory',Term:'Term'};
   document.querySelectorAll('.tabitem').forEach(t=>t.classList.toggle('on', _tm[name]===t.dataset.v));
   if(name==='Files')loadFiles(els.fileHead.dataset.cwd||'');
-  if(name==='Side')loadConvs();
   if(name==='Settings')showSettingsMenu();
   if(name==='Tasks')loadTasks();
   if(name==='Memory')loadMemory();

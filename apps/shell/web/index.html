@@ -2,9 +2,10 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Nova · AI 工作台</title>
 <link rel="stylesheet" href="css/app.css?v=__ZHIXING_VER__">
+<link rel="stylesheet" href="css/desktop.css?v=__ZHIXING_VER__">
 <link rel="stylesheet" href="vendor/hljs-theme.css?v=__ZHIXING_VER__">
 <link rel="stylesheet" href="vendor/xterm/xterm.css?v=__ZHIXING_VER__">
 <script src="vendor/highlight.min.js?v=__ZHIXING_VER__"></script>
@@ -15,36 +16,182 @@
 </head>
 <body>
 <div class="connbanner" id="connbar">已断开，重连中…</div>
-<header>
-  <button class="iconbtn" id="btnSide" title="会话列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h12M3 18h18"/></svg></button>
-  <div class="logo">知</div>
-  <div class="t"><h1>Nova</h1><p>AI 工作台</p></div>
-  <div class="status"><span class="dot" id="dot"></span><span id="stat">连接中</span></div>
-  <button class="iconbtn" id="btnRunning" title="运行中任务"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 3 14h6l-2 8L21 9h-6l2-7z"/></svg><span class="badge runbadge" id="runBadge" style="display:none"></span></button>
-  <button class="iconbtn" id="btnNotif" title="通知"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="notifBadge" style="display:none"></span></button>
-  
-  
-  <div class="morewrap" id="moreWrap">
-    <button class="iconbtn" id="btnMore" title="更多"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
-    <div class="moremenu" id="moreMenu">
-      
-      
-      <button class="iconbtn moreitem" id="btnMemory" title="记忆/检索"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><span>记忆/检索</span></button>
-      <button class="iconbtn moreitem" id="btnTerminal" title="终端"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3M13 15h5"/></svg><span>终端</span></button>
+
+<div class="app">
+  <!-- ===== 左侧图标导航栏 ===== -->
+  <nav class="rail">
+    <div class="rail-logo" title="Nova">N</div>
+    <button class="tabitem on" data-v="Chat" id="tabChat" title="会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/></svg><span>会话</span></button>
+    <button class="tabitem" data-v="Tasks" id="tabTasks" title="任务中心"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="7" height="7" rx="1.5"/><rect x="14" y="6" width="7" height="7" rx="1.5"/><rect x="3" y="17" width="7" height="7" rx="1.5"/><path d="M14 17h7M17.5 17v4"/></svg><span>任务</span></button>
+    <button class="tabitem" data-v="Files" id="tabFiles" title="文件"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4a2 2 0 0 1 2-2h5l5 5h4a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>文件</span></button>
+    <button class="tabitem" data-v="Library" id="tabLibrary" title="书架"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4a2 2 0 0 1 2-2h14v20H6a2 2 0 0 1-2-2z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg><span>书架</span></button>
+    <button class="tabitem" data-v="Term" id="btnTerminal" title="终端"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3M13 15h5"/></svg><span>终端</span></button>
+    <button class="tabitem" data-v="Memory" id="btnMemory" title="记忆/检索"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><span>记忆</span></button>
+    <div class="rail-spacer"></div>
+    <button class="railitem" id="btnRunning" title="运行中任务"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 3 14h6l-2 8L21 9h-6l2-7z"/></svg><span class="badge runbadge" id="runBadge" style="display:none"></span></button>
+    <button class="railitem" id="btnNotif" title="通知"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="notifBadge" style="display:none"></span></button>
+    <button class="tabitem" data-v="Settings" id="tabSettings" title="功能"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4v5M12 13h.01M16 13h.01M12 17h.01M16 17h.01"/></svg><span>功能</span></button>
+  </nav>
+
+  <!-- ===== 会话面板 ===== -->
+  <aside class="convpanel" id="convPanel">
+    <div class="cp-model">
+      <div class="sel" id="modelSel">
+        <span class="sec" id="selSec">模型</span>
+        <span class="mname" id="selName">选择模型</span>
+        <span class="grp" id="selGrp"></span>
+        <span class="caret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
+      </div>
+      <button class="iconbtn" id="btnNew" title="新建会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+    </div>
+    <div class="cp-title">会话</div>
+    <div class="sidelist" id="convList">
+      <div class="empty">暂无会话</div>
+    </div>
+    <button class="newconv" id="newConv">＋ 新建会话</button>
+  </aside>
+
+  <!-- ===== 主区 ===== -->
+  <div class="main">
+    <!-- 聊天视图 -->
+    <div class="view active" id="viewChat">
+      <div class="chathead">
+        <div class="ch-brand">Nova<em>AI 工作台</em></div>
+        <button class="iconbtn ch-side" id="btnSide" title="收起/展开会话面板"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
+        <div class="flexsp"></div>
+        <div class="status"><span class="dot" id="dot"></span><span id="stat">连接中</span></div>
+      </div>
+      <div class="groupbar" id="groupBar" style="display:none">
+        <svg class="gb-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg>
+        <div class="qb-body">
+          <div class="qb-a" id="groupAvatars"></div>
+          <div class="qb-s" id="groupBarSub">消息全员可见·各自接话</div>
+        </div>
+      </div>
+      <div id="msgs">
+        <div class="msg sys" id="welcome">选择左侧模型，输入任务即可开始。带「干」标签的能真正执行编码任务。</div>
+      </div>
+      <div id="imgPreview" class="imgpreview" style="display:none"></div>
+      <div id="vidPreview" class="imgpreview" style="display:none"></div>
+      <div id="discussBar" class="discussbar" style="display:none">
+        <span class="db-label">讨论轮数</span>
+        <div class="roundopts" id="discussRounds">
+          <span class="ropt" data-r="1">1</span>
+          <span class="ropt on" data-r="2">2</span>
+          <span class="ropt" data-r="3">3</span>
+          <span class="ropt" data-r="4">4</span>
+          <span class="ropt" data-r="5">5</span>
+        </div>
+      </div>
+      <div class="inputbar">
+        <input type="file" id="attachInput" class="attachfile" accept="image/*,video/*,.mp4,.webm,.mov,.ogg,.ogv,.m4v" multiple>
+        <div class="inputwrap">
+          <button id="orchBtn" class="iconbtn orchbtn" type="button" title="编排模式：把大目标交给 Nova 自动拆解→派多个agent执行→汇总（开=🧠高亮）">🧠</button>
+          <button id="longrunBtn" class="iconbtn" type="button" title="长跑模式：给一个目标，agent 多轮自主推进，每轮自动 commit 并在此报备">🏃</button>
+          <button id="attachBtn" class="iconbtn attachbtn" type="button" title="添加图片或视频"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.4 11.05-9.2 9.2a6 6 0 0 1-8.49-8.49l8.46-8.46a4 4 0 0 1 5.66 5.66l-8.46 8.46a2 2 0 0 1-2.83-2.83l7.07-7.07"/></svg></button>
+          <textarea id="q" placeholder="输入任务，/ 调快捷指令，回车发送…" rows="1"></textarea>
+          <button id="expandBtn" class="iconbtn expandbtn" type="button" title="放大输入框"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
+        </div>
+        <button id="send" title="发送"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg></button>
+      </div>
+    </div>
+
+    <!-- 文件视图 -->
+    <div class="view" id="viewFiles">
+      <div class="projbar">
+        <span class="pb-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+        <span class="pb-name" id="projName">工作区</span>
+        <span class="pb-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
+      </div>
+      <div class="projmenu" id="projMenu" style="display:none">
+        <div class="projlist" id="projList"></div>
+        <div class="projfoot">
+          <button class="newbtn" id="newProject">＋ 新建项目</button>
+        </div>
+      </div>
+      <div class="filehead" id="fileHead"></div>
+      <div class="filelist" id="fileList"></div>
+    </div>
+
+    <!-- 任务中心视图 -->
+    <div class="view" id="viewTasks">
+      <div class="sidehead">
+        <h2>任务中心</h2>
+        <div class="headacts">
+          <button class="newbtn" id="btnTemplates">📑 模板</button>
+          <button class="newbtn" id="newTask">＋ 新建</button>
+        </div>
+      </div>
+      <div class="tasklist" id="taskList">
+        <div class="empty">暂无后台任务，点「新建」提交一个长任务</div>
+      </div>
+    </div>
+
+    <!-- 记忆 / 全局检索视图 -->
+    <div class="view" id="viewMemory">
+      <div class="sidehead">
+        <h2>🧠 记忆 / 检索</h2>
+      </div>
+      <div class="memsec">
+        <div class="subhead">🧠 记忆库<span class="subhint">跨会话持久化的信息片段</span></div>
+        <div class="memadd">
+          <input type="text" id="memInput" placeholder="想记下来的事…（回车保存）" maxlength="200">
+          <button id="memAdd">＋ 添加</button>
+        </div>
+        <div class="memlist" id="memList">
+          <div class="empty">暂无记忆，添加一条常驻信息</div>
+        </div>
+      </div>
+      <div class="memsec">
+        <div class="subhead">🔍 全局检索<span class="subhint">跨所有会话的消息内容</span></div>
+        <div class="memadd">
+          <input type="text" id="gSearch" placeholder="输入关键字搜消息内容…">
+          <button id="gSearchBtn">🔍 搜索</button>
+        </div>
+        <div class="searchlist" id="searchList">
+          <div class="empty">输入关键字开始搜索</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 设置视图 -->
+    <div class="view" id="viewSettings">
+      <div id="settingsMenuView">
+        <div class="sidehead"><h2>功能</h2><button class="iconbtn" id="btnCloseDrawer" onclick="closeFuncDrawer()" style="margin-left:auto"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+        <div class="settingsmenu" id="settingsMenu">
+          <div class="menu-item" data-page="agents"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="12" rx="3"/><path d="M7 7V5a2 2 0 0 1 4 0v2m2 0V5a2 2 0 0 1 4 0v2M9 13h6"/></svg></span><div><div class="mt">Agent</div><div class="md">所有 agent，含本地与远程节点</div></div><span class="arr">›</span></div>
+          <div class="menu-item" data-page="models"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="2" y="2" width="20" height="20" rx="4"/><path d="M9 12h6"/></svg></span><div><div class="mt">模型</div><div class="md">纯对话模型（LLM）</div></div><span class="arr">›</span></div>
+          <div class="menu-item" data-page="nodes"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="3"/><path d="M8 21h8m-4-4v4"/></svg></span><div><div class="mt">远程节点</div><div class="md">已连接的分布式 agent 节点</div></div><span class="arr">›</span></div>
+          <div class="menu-item" data-page="prefs"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h13M21 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="19" cy="18" r="2"/></svg></span><div><div class="mt">偏好</div><div class="md">通知、显示等体验设置</div></div><span class="arr">›</span></div>
+          <div class="menu-item" data-page="appr"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 5v6c0 5.5 3.8 9.7 8 11 4.2-1.3 8-5.5 8-11V5z"/><path d="m9 12 2 2 4-4"/></svg></span><div><div class="mt">审批</div><div class="md">危险操作确认规则</div></div><span class="arr">›</span></div>
+          <div class="menu-item" data-page="skills"><span class="mi"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 3 14h6l-2 8L21 9h-6l2-7z"/></svg></span><div><div class="mt">快捷指令</div><div class="md">「/」触发的技能和指令</div></div><span class="arr">›</span></div>
+          <div class="menu-item" data-page="cron"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></span><div><div class="mt">定时任务</div><div class="md">按 cron 计划自动执行后台任务</div></div><span class="arr">›</span></div>
+          <div class="menu-item" data-page="gateway"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg></span><div><div class="mt">LLM 网关</div><div class="md">对外协议端点 + 渠道/用量统计</div></div><span class="arr">›</span></div>
+          <div class="menu-item" data-page="novel"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4a2 2 0 0 1 2-2h14v20H6a2 2 0 0 1-2-2z"/><path d="M8 7h8m-8 4h8m-8 4h5"/></svg></span><div><div class="mt">小说工作台</div><div class="md">《概念空间》webnovel 可视化面板</div></div><span class="arr">›</span></div>
+          <div class="menu-item" data-page="dsh"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9"/><circle cx="12" cy="12" r="4"/></svg></span><div><div class="mt">DeepSeek Harness</div><div class="md">dsh 编码 Agent 工作台（Nova 网关×火山）</div></div><span class="arr">›</span></div>
+          <div class="menu-item" data-page="about"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M12 12v4"/></svg></span><div><div class="mt">关于</div><div class="md">Nova 信息</div></div><span class="arr">›</span></div>
+        </div>
+      </div>
+      <div class="settingspage" id="settingsPage" style="display:none"></div>
+    </div>
+
+    <!-- 书架视图 -->
+    <div class="view" id="viewLibrary"></div>
+
+    <!-- 终端视图 -->
+    <div class="view" id="viewTerm">
+      <div class="termbar">
+        <span class="termico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3M13 15h5"/></svg></span>
+        <span class="termtitle">终端 · Nova 服务器</span>
+        <span class="termstatus" id="termStatus">连接中</span>
+        <button class="termbtn" id="termClose"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      </div>
+      <div class="termwrap" id="termWrap"><div id="termHost"></div></div>
     </div>
   </div>
-</header>
-<div class="modelbar">
-  <div class="sel" id="modelSel">
-    <span class="sec" id="selSec">模型</span>
-    <span class="mname" id="selName">选择模型</span>
-    <span class="grp" id="selGrp"></span>
-    <span class="caret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
-  </div>
-  <button class="iconbtn" id="btnNew" title="新建会话" style="flex-shrink:0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
 </div>
 
-<!-- 底部抽屉：分组选择模型 -->
+<!-- 新建会话弹层：分组选择模型 -->
 <div class="sheet" id="sheet">
   <div class="sheetpanel">
     <div class="sheethead"><h3>新建会话</h3><button class="iconbtn" id="sheetClose"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
@@ -52,167 +199,13 @@
   </div>
 </div>
 
-<div class="main">
-  <!-- 聊天视图 -->
-  <div class="view active" id="viewChat">
-    <div class="groupbar" id="groupBar" style="display:none">
-      <svg class="gb-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg>
-      <div class="qb-body">
-        <div class="qb-a" id="groupAvatars"></div>
-        <div class="qb-s" id="groupBarSub">消息全员可见·各自接话</div>
-      </div>
-    </div>
-    <div id="msgs">
-      <div class="msg sys" id="welcome">选择上方模型，输入任务即可开始。带「干」标签的能真正执行编码任务。</div>
-    </div>
-    <div id="imgPreview" class="imgpreview" style="display:none"></div>
-    <div id="vidPreview" class="imgpreview" style="display:none"></div>
-    <div id="discussBar" class="discussbar" style="display:none">
-      <span class="db-label">讨论轮数</span>
-      <div class="roundopts" id="discussRounds">
-        <span class="ropt" data-r="1">1</span>
-        <span class="ropt on" data-r="2">2</span>
-        <span class="ropt" data-r="3">3</span>
-        <span class="ropt" data-r="4">4</span>
-        <span class="ropt" data-r="5">5</span>
-      </div>
-    </div>
-    <div class="inputbar">
-      <input type="file" id="attachInput" class="attachfile" accept="image/*,video/*,.mp4,.webm,.mov,.ogg,.ogv,.m4v" multiple>
-      <div class="inputwrap">
-        <button id="orchBtn" class="iconbtn orchbtn" type="button" title="编排模式：把大目标交给 Nova 自动拆解→派多个agent执行→汇总（开=🧠高亮）">🧠</button>
-        <button id="longrunBtn" class="iconbtn" type="button" title="长跑模式：给一个目标，agent 多轮自主推进，每轮自动 commit 并在此报备">🏃</button>
-        <button id="attachBtn" class="iconbtn attachbtn" type="button" title="添加图片或视频"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.4 11.05-9.2 9.2a6 6 0 0 1-8.49-8.49l8.46-8.46a4 4 0 0 1 5.66 5.66l-8.46 8.46a2 2 0 0 1-2.83-2.83l7.07-7.07"/></svg></button>
-        <textarea id="q" placeholder="输入任务，/ 调快捷指令，回车发送…" rows="1"></textarea>
-        <button id="expandBtn" class="iconbtn expandbtn" type="button" title="放大输入框"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
-      </div>
-      <button id="send" title="发送"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg></button>
-    </div>
-  </div>
-
-  <!-- 会话列表视图 -->
-  <div class="view" id="viewSide">
-    <div class="sidehead">
-      <h2>会话</h2>
-      <button class="newbtn" id="newConv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg> 新建</button>
-    </div>
-    <div class="sidelist" id="convList">
-      <div class="empty">暂无会话，点右上「新建」开始</div>
-    </div>
-  </div>
-
-  <!-- 文件视图 -->
-  <div class="view" id="viewFiles">
-    <div class="projbar">
-      <span class="pb-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
-      <span class="pb-name" id="projName">工作区</span>
-      <span class="pb-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
-    </div>
-    <div class="projmenu" id="projMenu" style="display:none">
-      <div class="projlist" id="projList"></div>
-      <div class="projfoot">
-        <button class="newbtn" id="newProject">＋ 新建项目</button>
-      </div>
-    </div>
-    <div class="filehead" id="fileHead"></div>
-    <div class="filelist" id="fileList"></div>
-  </div>
-
-  <!-- 任务中心视图 -->
-  <div class="view" id="viewTasks">
-    <div class="sidehead">
-      <h2>任务中心</h2>
-      <div class="headacts">
-        <button class="newbtn" id="btnTemplates">📑 模板</button>
-        <button class="newbtn" id="newTask">＋ 新建</button>
-      </div>
-    </div>
-    <div class="tasklist" id="taskList">
-      <div class="empty">暂无后台任务，点「新建」提交一个长任务</div>
-    </div>
-  </div>
-
-  <!-- 记忆 / 全局检索视图 -->
-  <div class="view" id="viewMemory">
-    <div class="sidehead">
-      <h2>🧠 记忆 / 检索</h2>
-    </div>
-    <div class="memsec">
-      <div class="subhead">🧠 记忆库<span class="subhint">跨会话持久化的信息片段</span></div>
-      <div class="memadd">
-        <input type="text" id="memInput" placeholder="想记下来的事…（回车保存）" maxlength="200">
-        <button id="memAdd">＋ 添加</button>
-      </div>
-      <div class="memlist" id="memList">
-        <div class="empty">暂无记忆，添加一条常驻信息</div>
-      </div>
-    </div>
-    <div class="memsec">
-      <div class="subhead">🔍 全局检索<span class="subhint">跨所有会话的消息内容</span></div>
-      <div class="memadd">
-        <input type="text" id="gSearch" placeholder="输入关键字搜消息内容…">
-        <button id="gSearchBtn">🔍 搜索</button>
-      </div>
-      <div class="searchlist" id="searchList">
-        <div class="empty">输入关键字开始搜索</div>
-      </div>
-    </div>
-  </div>
-
-  <!-- 设置视图 -->
-  <div class="drawer-mask" id="drawerMask" onclick="closeFuncDrawer()" style="display:none"></div>
-<div class="view drawer" id="viewSettings">
-    <!-- 一级菜单 -->
-    <div id="settingsMenuView">
-      <div class="sidehead"><h2>功能</h2><button class="iconbtn" id="btnCloseDrawer" onclick="closeFuncDrawer()" style="margin-left:auto"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
-      <div class="settingsmenu" id="settingsMenu">
-        <div class="menu-item" data-page="agents"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="12" rx="3"/><path d="M7 7V5a2 2 0 0 1 4 0v2m2 0V5a2 2 0 0 1 4 0v2M9 13h6"/></svg></span><div><div class="mt">Agent</div><div class="md">所有 agent，含本地与远程节点</div></div><span class="arr">›</span></div>
-        <div class="menu-item" data-page="models"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="2" y="2" width="20" height="20" rx="4"/><path d="M9 12h6"/></svg></span><div><div class="mt">模型</div><div class="md">纯对话模型（LLM）</div></div><span class="arr">›</span></div>
-        <div class="menu-item" data-page="nodes"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="3"/><path d="M8 21h8m-4-4v4"/></svg></span><div><div class="mt">远程节点</div><div class="md">已连接的分布式 agent 节点</div></div><span class="arr">›</span></div>
-        <div class="menu-item" data-page="prefs"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h13M21 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="19" cy="18" r="2"/></svg></span><div><div class="mt">偏好</div><div class="md">通知、显示等体验设置</div></div><span class="arr">›</span></div>
-        <div class="menu-item" data-page="appr"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 5v6c0 5.5 3.8 9.7 8 11 4.2-1.3 8-5.5 8-11V5z"/><path d="m9 12 2 2 4-4"/></svg></span><div><div class="mt">审批</div><div class="md">危险操作确认规则</div></div><span class="arr">›</span></div>
-        <div class="menu-item" data-page="skills"><span class="mi"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 3 14h6l-2 8L21 9h-6l2-7z"/></svg></span><div><div class="mt">快捷指令</div><div class="md">「/」触发的技能和指令</div></div><span class="arr">›</span></div>
-        <div class="menu-item" data-page="cron"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></span><div><div class="mt">定时任务</div><div class="md">按 cron 计划自动执行后台任务</div></div><span class="arr">›</span></div>
-        <div class="menu-item" data-page="gateway"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg></span><div><div class="mt">LLM 网关</div><div class="md">对外协议端点 + 渠道/用量统计</div></div><span class="arr">›</span></div>
-        <div class="menu-item" data-page="novel"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4a2 2 0 0 1 2-2h14v20H6a2 2 0 0 1-2-2z"/><path d="M8 7h8m-8 4h8m-8 4h5"/></svg></span><div><div class="mt">小说工作台</div><div class="md">《概念空间》webnovel 可视化面板</div></div><span class="arr">›</span></div>
-        <div class="menu-item" data-page="dsh"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9"/><circle cx="12" cy="12" r="4"/></svg></span><div><div class="mt">DeepSeek Harness</div><div class="md">dsh 编码 Agent 工作台（Nova 网关×火山）</div></div><span class="arr">›</span></div>
-        <div class="menu-item" data-page="about"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M12 12v4"/></svg></span><div><div class="mt">关于</div><div class="md">Nova 信息</div></div><span class="arr">›</span></div>
-      </div>
-    </div>
-    <!-- 子页面 -->
-    <div class="settingspage" id="settingsPage" style="display:none"></div>
-  </div>
-
-  <!-- 书架视图 -->
-  <div class="view" id="viewLibrary"></div>
-
-  <!-- 终端视图 -->
-  <div class="view" id="viewTerm">
-    <div class="termbar">
-      <span class="termico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3M13 15h5"/></svg></span>
-      <span class="termtitle">终端 · Nova 服务器</span>
-      <span class="termstatus" id="termStatus">连接中</span>
-      <button class="termbtn" id="termClose"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-    </div>
-    <div class="termwrap" id="termWrap"><div id="termHost"></div></div>
-  </div>
-</div>
-
-<nav class="tabbar" id="tabBar">
-  <div class="tabitem on" data-v="Chat" id="tabChat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/></svg><span>会话</span></div>
-  <div class="tabitem" data-v="Tasks" id="tabTasks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="7" height="7" rx="1.5"/><rect x="14" y="6" width="7" height="7" rx="1.5"/><rect x="3" y="17" width="7" height="7" rx="1.5"/><path d="M14 17h7M17.5 17v4"/></svg><span>任务</span></div>
-  <div class="tabitem" data-v="Files" id="tabFiles"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4a2 2 0 0 1 2-2h5l5 5h4a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>文件</span></div>
-  <div class="tabitem" data-v="Library" id="tabLibrary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4a2 2 0 0 1 2-2h14v20H6a2 2 0 0 1-2-2z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg><span>书架</span></div>
-  <div class="tabitem" data-v="Settings" id="tabSettings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4v5M12 13h.01M16 13h.01M12 17h.01M16 17h.01"/></svg><span>功能</span></div>
-</nav>
-
 <!-- 通知面板 -->
 <div class="notifpanel" id="notifPanel">
   <div class="notifhead"><h3>通知</h3><button style="font-size:12px;color:var(--accent)" id="clearNotif">全部已读</button></div>
   <div class="notifbody" id="notifBody"></div>
 </div>
 
-<!-- 通用底部弹窗 -->
+<!-- 通用弹窗 -->
 <div class="modal" id="modal">
   <div class="modalpanel">
     <div class="modalhead"><h3 id="modalTitle">提示</h3><button class="iconbtn" id="modalClose"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>

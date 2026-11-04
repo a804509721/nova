@@ -1,7 +1,7 @@
 /* ===== 入口：装配所有模块并启动 ===== */
 import { state, els, bindEls } from './state.js';
 import { switchView, initChat } from './views/chat.js';
-import { initModels } from './views/conv.js';
+import { initModels, loadConvs } from './views/conv.js';
 import { initNotif, loadNotifs } from './views/notif.js';
 import { initSettings } from './views/settings.js';
 import { loadSkills, loadHermesSkills } from './views/skills.js';
@@ -41,7 +41,7 @@ const _libBack = () => { if(window.libraryBack && window.libraryBack()) return t
 
 function init(){
   // 应用已保存的主题（默认深紫）——用 try/catch，绝不阻断后续初始化
-  try{ const st=localStorage.getItem('zhx_theme')||'dark-purple'; document.documentElement.setAttribute('data-theme',st); }catch(e){}
+  try{ const st=localStorage.getItem('zhx_theme')||'dark-blue'; document.documentElement.setAttribute('data-theme',st); }catch(e){}
   bindEls();
   // 返回键监听提前注册：确保任何后续错误都不会导致返回键失效（直接退出应用）
   history.pushState(null,'');
@@ -53,27 +53,22 @@ function init(){
   initModal();
   initChat();
   initModels();
+  loadConvs();
   initNotif();
   initSettings();
   initHeartbeat();
-  // 顶部按钮
-  document.getElementById('btnSide').onclick=()=>switchView('Side');
-  document.getElementById('tabSettings').onclick=()=>openFuncDrawer();
+  // 左侧导航
+  document.getElementById('btnSide').onclick=()=>document.body.classList.toggle('panel-hidden');
+  document.getElementById('tabSettings').onclick=()=>switchView('Settings');
   document.getElementById('tabLibrary').onclick=()=>{switchView('Library');renderShelf();};
   document.getElementById('tabFiles').onclick=()=>switchView('Files');
   document.getElementById('tabTasks').onclick=()=>switchView('Tasks');
   document.getElementById('tabChat').onclick=()=>switchView('Chat');
   document.getElementById('btnRunning').onclick=()=>showRunning();
-  document.getElementById('btnMemory').onclick=()=>{switchView('Memory');closeMore();};
+  document.getElementById('btnMemory').onclick=()=>switchView('Memory');
   bindTerm();
-  // 更多菜单
-  const moreMenu=document.getElementById('moreMenu');
-  document.getElementById('btnMore').onclick=e=>{e.stopPropagation();moreMenu.classList.toggle('show');};
-  window.closeMore=()=>moreMenu.classList.remove('show');
-  // 功能侧边栏抽屉
-  window.openFuncDrawer=()=>{const d=document.getElementById('viewSettings');const mask=document.getElementById('drawerMask');d.classList.add('open');mask.style.display='block';document.getElementById('tabSettings').classList.add('on');};
-  window.closeFuncDrawer=()=>{const d=document.getElementById('viewSettings');const mask=document.getElementById('drawerMask');d.classList.remove('open');mask.style.display='none';document.getElementById('tabSettings').classList.remove('on');};
-  document.addEventListener('click',e=>{if(!moreMenu.contains(e.target)&&e.target.id!=='btnMore')moreMenu.classList.remove('show');});
+  // 设置视图关闭 → 回聊天
+  window.closeFuncDrawer=()=>switchView('Chat');
   initTasks();
   initMemory();
   loadMemory();
