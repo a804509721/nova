@@ -32,6 +32,14 @@
     "chat/streamDone": ["streamId", "sessionId", "usage"],
     "chat/streamError": ["streamId", "error"]
   },
+  "reverseRequests": {
+    "chat/approvalRequest": {
+      "direction": "kernel -> shell",
+      "params": ["tool", "arguments", "hit", "streamId"],
+      "result": "bool",
+      "note": "内核向外壳发起的 JSON-RPC 请求（带 id），外壳必须回 result；120s 未回或客户端不支持时内核按拒绝处理"
+    }
+  },
   "toolResultMarkers": {
     "syntax": "[校验]",
     "impact": "[影响面]"

@@ -7,7 +7,7 @@
 // ============================================================
 const fs = require('fs');
 const path = require('path');
-const { spawn, execSync } = require('child_process');
+const { spawn, execSync, execFileSync } = require('child_process');
 const createDevAgentAdapter = require('./agents/devagent.adapter');
 
 module.exports = function createAgentService({ config, store, models, skills, utils, nodeService, broadcast }) {
@@ -461,7 +461,9 @@ ${prompt}`;
         .filter(line => !INTERNAL_FILE_RE.test(line.slice(3).trim().replace(/^"|"$/g, '')))
         .map(line => line.slice(3).trim().replace(/^"|"$/g, ''));
       if (!realFiles.length) return null;
-      const stat = execSync('git diff HEAD --stat -- ' + realFiles.map(f => '"' + f.replace(/"/g, '\\"') + '"').join(' '),
+      // 用参数数组而非拼命令行：Windows cmd 下反斜杠转义不适用，文件名里的
+      // & | ^ 也会被当成命令分隔符。execFileSync 不经过 shell，彻底消除注入。
+      const stat = execFileSync('git', ['diff', 'HEAD', '--stat', '--', ...realFiles],
         { cwd: projDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
       const files = realFiles.length;
       const text = '📝 **本次改动（未提交）**\n\n' + (stat || ('共 ' + files + ' 个文件有变动')) + '\n\n' + '`' + files + '` 个文件有变动，建议 review 后提交';

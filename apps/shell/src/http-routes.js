@@ -91,15 +91,56 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
     return { servers: out };
   }
 
+  // ---- 鉴权与跨站防护 --------------------------------------------------
+  // 静态资源与首页放行（首页注入 token，浏览器拿到后由 api.js 带在请求头里）。
+  // /v1/* 走网关自己的 GATEWAY_TOKEN 校验，不走这里。
+  const STATIC_PREFIXES = ['/css/', '/js/', '/vendor/', '/uploads/'];
+  const PUBLIC_PAGES = new Set(['/', '/index.html', '/promo.html', '/report.html']);
+  function isPublicPath(p) {
+    return PUBLIC_PAGES.has(p) || STATIC_PREFIXES.some(x => p.startsWith(x));
+  }
+  function allowedOrigin(origin) {
+    if (!origin) return true; // 无 Origin：同源请求或非浏览器客户端
+    const list = config.allowedOrigins || [];
+    if (list.includes(origin)) return true;
+    const sameHost = [
+      'http://127.0.0.1:' + config.listenPort,
+      'http://localhost:' + config.listenPort,
+      'http://' + (config.listenHost || '127.0.0.1') + ':' + config.listenPort,
+    ];
+    return sameHost.includes(origin);
+  }
+  function requestToken(req) {
+    const h = req.headers || {};
+    if (h['x-nova-token']) return String(h['x-nova-token']);
+    const a = h.authorization || '';
+    if (/^Bearer\s+/i.test(a)) return a.replace(/^Bearer\s+/i, '').trim();
+    try { return new URL(req.url, 'http://localhost').searchParams.get('token') || ''; }
+    catch { return ''; }
+  }
+
   const server = http.createServer(async (req, res) => {
-    // CORS（App 原生壳 / 局域网访问）
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    const origin = req.headers.origin;
+    if (origin && !allowedOrigin(origin)) {
+      json(res, 403, { error: '跨站来源不被允许' });
+      return;
+    }
+    if (origin) res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-nova-token');
     if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
 
     const urlPath = req.url.split('?')[0];
     const method = req.method;
+
+    // REST /api/* 统一校验令牌。此前只有 WebSocket 校验，等于把重启、终端、
+    // 文件读写、模型配置等接口裸放在本地甚至公网上。
+    if (!isPublicPath(urlPath) && !urlPath.startsWith('/v1/')
+        && requestToken(req) !== config.authToken) {
+      json(res, 401, { error: '未授权：缺少或无效的令牌' });
+      return;
+    }
 
     // ===== 插件早期分发（raw 反代类：先于核心 API 命中，如 novel 的 /api/files/*）=====
     if (plugins) {

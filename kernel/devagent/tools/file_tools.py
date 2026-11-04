@@ -66,8 +66,15 @@ def _is_blocked_device(filepath: str) -> bool:
 
 
 def _safe_resolve_path(path: str) -> str:
-    """Resolve path, handling ~ expansion."""
-    return os.path.abspath(os.path.expanduser(path))
+    """Resolve a path and confine it to the agent workspace.
+
+    The old implementation only did abspath/expanduser, despite the name:
+    a model-supplied absolute path or symlink could reach anywhere on the host
+    (credentials, ssh keys, system files). All file tools funnel through here;
+    ValueError is caught by tool_registry and returned as a tool error.
+    """
+    from devagent.tools.path_guard import resolve_within_workspace
+    return resolve_within_workspace(path)
 
 
 def _format_size(size_bytes: int) -> str:

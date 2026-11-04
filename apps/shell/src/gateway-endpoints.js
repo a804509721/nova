@@ -10,9 +10,10 @@
 const crypto = require('crypto');
 
 module.exports = function createGatewayEndpoints({ config, models, llm }) {
-  const token = config.gatewayToken || config.authToken || '';
+  // 网关令牌必须独立配置，绝不回退到网页 authToken（后者会注入前端 HTML）。
+  const token = config.gatewayToken || '';
 
-  if (!token) console.log('[zhixing-gw] 对外网关未设置 token，默认使用 authToken');
+  if (!token) console.log('[nova-gw] 未设置 GATEWAY_TOKEN，网关端点将拒绝所有请求');
 
   // 从 Bearer / x-api-key 提取 token 并校验
   function checkAuth(req) {

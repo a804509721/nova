@@ -33,6 +33,19 @@
 
 `streamId` 必须校验：同一个内核进程可能同时跑多路流，串流会把 A 会话的字打到 B 会话里。
 
+## 反向请求（内核 → 外壳）
+
+审批不是通知，而是**内核主动发起、带 `id` 的 JSON-RPC 请求**，外壳必须回 `result`：
+
+| 方法 | 参数 | 返回 | 说明 |
+|---|---|---|---|
+| `chat/approvalRequest` | `{tool, arguments, hit, streamId}` | `bool` | 命中危险规则时询问外壳；`true` 放行，`false` 拒绝 |
+
+- 内核侧实现：`kernel/devagent/core/acp_server.py`（`_request_approval`），超时 120s 或外壳声明不支持时**一律按拒绝处理**。
+- 外壳侧实现：`apps/shell/src/agents/devagent.adapter.js` 的 `onServerRequest`。
+- `hit` 是命中的规则描述，用于审批卡片展示；`streamId` 用于把审批归到正确的流。
+- 契约定义在 `events.json` 的 `reverseRequests` 段。改动协议时这一段和 `notifications` 同样不能漏。
+
 ## 编辑后校验的文本约定
 
 `chat/toolResult.content` 在写文件成功后可能追加两段，外壳可以原样透传，也可以单独高亮：

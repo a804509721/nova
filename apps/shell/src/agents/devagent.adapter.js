@@ -166,11 +166,27 @@ module.exports = function createDevAgentAdapter({ config, utils, getApprovals })
     return process.platform === 'win32' ? 'devagent-acp.exe' : 'devagent-acp';
   }
 
-  function buildEnv(mc) {
-    const env = { ...process.env };
+  // 只把内核真正需要的环境变量传下去。旧实现 {...process.env} 会把宿主机上
+  // 所有密钥（含模型 API key）继承给内核、再继承给它 spawn 的任意 shell 命令。
+  const KERNEL_ENV_KEYS = [
+    'PATH', 'SystemRoot', 'ComSpec', 'TEMP', 'TMP', 'USERPROFILE', 'HOME',
+    'LANG', 'LC_ALL', 'PYTHONPATH', 'VIRTUAL_ENV', 'CONDA_PREFIX',
+    'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
+    'http_proxy', 'https_proxy', 'no_proxy',
+    'DEVAGENT_HOME', 'NOVA_POST_EDIT', 'NOVA_WORKSPACE',
+    'NOVA_ALLOW_OUTSIDE_WORKSPACE', 'NOVA_LOAD_ENV_FILE',
+  ];
+
+  function buildEnv(mc, workspace) {
+    const env = {};
+    for (const k of KERNEL_ENV_KEYS) {
+      if (process.env[k] !== undefined) env[k] = process.env[k];
+    }
     if (mc && mc.apiKey) env.OPENAI_API_KEY = mc.apiKey;
     if (mc && mc.baseUrl) env.OPENAI_BASE_URL = mc.baseUrl;
     if (mc && mc.model) env.OPENAI_MODEL = mc.model;
+    // 内核文件工具的工作区边界以这个为准（不依赖 cwd）
+    if (workspace) env.NOVA_WORKSPACE = workspace;
     // 告诉内核壳的重启端点在哪（提示词教它用这个，而不是 taskkill）
     env.NOVA_SHELL_URL = 'http://127.0.0.1:' + (config.listenPort || 53888);
     // 本机代理会挂死 LLM 流式请求和 npm/pip 等外部网络，模型端点必须直连
@@ -190,7 +206,7 @@ module.exports = function createDevAgentAdapter({ config, utils, getApprovals })
     if (client) clients.delete(key);
     // 内核以工作区为 cwd 启动，目录不存在会直接 ENOENT
     try { fs.mkdirSync(workspace, { recursive: true }); } catch {}
-    client = new AcpClient({ bin: binPath(), cwd: workspace, env: buildEnv(mc) });
+    client = new AcpClient({ bin: binPath(), cwd: workspace, env: buildEnv(mc, workspace) });
     // 内核进程退出（崩溃/被杀/冻结后被看门狗清理）时，收尾它名下所有活跃 run，
     // 否则前端会话永远显示"运行中"
     client.onExit = () => {

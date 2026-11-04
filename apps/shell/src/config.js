@@ -31,13 +31,19 @@ function cryptoRandom(n) {
   return crypto.randomBytes(n).toString('hex');
 }
 
-// 启动时把 ~/.hermes/.env 里的密钥读进环境变量（DeepSeek 等，供模型池 envKey 使用）
+// 密钥默认只放进内存表，不注入 process.env —— 否则外壳 spawn 的内核、
+// 以及内核再 spawn 的任意 shell 命令都会继承到全部模型 API key。
+// 确实需要全局环境变量时显式设 NOVA_LOAD_ENV_FILE=1。
+const envSecrets = {};
 try {
-  const envFile = path.join(process.env.HOME || os.homedir(), '.hermes', '.env');
+  const envFile = path.join(process.env.HOME || process.env.USERPROFILE || os.homedir(), '.hermes', '.env');
   if (fs.existsSync(envFile)) {
-    for (const line of fs.readFileSync(envFile, 'utf8').split('\n')) {
-      const m = line.match(/^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(.*)\s*$/);
-      if (m && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^['"]|['"]$/g, '');
+    for (const line of fs.readFileSync(envFile, 'utf8').split(/\r?\n/)) {
+      const m = line.match(/^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(.*?)\s*$/);
+      if (!m) continue;
+      const val = m[2].replace(/^['"]|['"]$/g, '');
+      envSecrets[m[1]] = val;
+      if (process.env.NOVA_LOAD_ENV_FILE === '1' && !process.env[m[1]]) process.env[m[1]] = val;
     }
   }
 } catch {}
@@ -59,11 +65,14 @@ const config = {
   // 鉴权令牌：每次启动随机生成，注入前端 __ZHIXING_TOKEN__ 占位符
   authToken: process.env.ZHIXING_TOKEN || cryptoRandom(32),
 
-  // 对外 LLM 网关令牌（octopus 式协议端点鉴权）。默认取 authToken（前端网页 token）。
-  // 可用 GATEWAY_TOKEN 单独指定（对外的 agent 用这个更安全，免得把网页 token 泄露）
-  gatewayToken: process.env.GATEWAY_TOKEN || process.env.ZHIXING_TOKEN || '',
-  // 对外网关是否启用（默认启用；无 token 时回退 authToken）
-  gatewayEnabled: true,
+  // 对外 LLM 网关：默认关闭。启用必须显式给 GATEWAY_ENABLED=1 + GATEWAY_TOKEN，
+  // 且不与网页 token 共用，避免打开页面的人顺手拿到网关凭证。
+  gatewayToken: process.env.GATEWAY_TOKEN || '',
+  gatewayEnabled: process.env.GATEWAY_ENABLED === '1' && !!process.env.GATEWAY_TOKEN,
+  // 内存密钥表（不进 process.env，见文件顶部）
+  envSecrets,
+  // 允许跨站调用的来源白名单；默认只允许同源
+  allowedOrigins: (process.env.NOVA_ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean),
 
   // agent 二进制
   codexBin: process.env.CODEX_BIN || '/home/ubuntu/.npm-global/bin/codex',

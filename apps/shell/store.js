@@ -1,6 +1,9 @@
-// 知行持久化层 — 会话/任务/通知 JSON 存储
+// Nova 持久化层 — 会话/任务/通知 JSON 存储
+// 写盘一律「临时文件 + 原子 rename」；JSON 损坏时先备份再降级，
+// 绝不静默清空历史（旧实现读失败返回 []，下一次写就把全部会话抹平）。
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 // 数据统一放仓库根 data/（apps/shell/store.js → ../../data）
 const DATA_DIR = process.env.NOVA_DATA_DIR || path.join(__dirname, '..', '..', 'data');
@@ -14,39 +17,63 @@ const TEMPLATE_FILE = path.join(DATA_DIR, 'templates.json');
 
 function ensure() {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (!fs.existsSync(CONV_FILE)) fs.writeFileSync(CONV_FILE, '[]');
-  if (!fs.existsSync(NOTIF_FILE)) fs.writeFileSync(NOTIF_FILE, '[]');
-  if (!fs.existsSync(TASK_FILE)) fs.writeFileSync(TASK_FILE, '[]');
-  if (!fs.existsSync(CRON_FILE)) fs.writeFileSync(CRON_FILE, '[]');
-  if (!fs.existsSync(PROJECT_FILE)) fs.writeFileSync(PROJECT_FILE, JSON.stringify({ current: null, projects: [] }, null, 2));
-  if (!fs.existsSync(MEMORY_FILE)) fs.writeFileSync(MEMORY_FILE, '[]');
-  if (!fs.existsSync(TEMPLATE_FILE)) fs.writeFileSync(TEMPLATE_FILE, '[]');
+  const seeds = [
+    [CONV_FILE, []], [NOTIF_FILE, []], [TASK_FILE, []], [CRON_FILE, []],
+    [PROJECT_FILE, { current: null, projects: [] }],
+    [MEMORY_FILE, []], [TEMPLATE_FILE, []],
+  ];
+  for (const [file, seed] of seeds) {
+    if (!fs.existsSync(file)) write(file, seed);
+  }
 }
+
+function read(file) {
+  let raw;
+  try { raw = fs.readFileSync(file, 'utf8'); }
+  catch (e) {
+    if (e.code === 'ENOENT') return [];
+    console.error('[store] 读取失败 ' + file + ': ' + e.message);
+    return [];
+  }
+  try { return JSON.parse(raw); }
+  catch (e) {
+    const bak = file + '.corrupt-' + Date.now();
+    try { fs.copyFileSync(file, bak); console.error('[store] JSON 损坏，已备份 -> ' + bak); }
+    catch (e2) { console.error('[store] JSON 损坏且备份失败 ' + file + ': ' + e2.message); }
+    return [];
+  }
+}
+
+function write(file, data) {
+  const tmp = file + '.tmp-' + process.pid;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    // 不静默吞：留日志、留 .tmp 现场，供排查；不抛异常以免打断 HTTP 处理链。
+    console.error('[store] 写入失败 ' + file + ': ' + e.message);
+    try { fs.unlinkSync(tmp); } catch {}
+  }
+}
+
+function uid(len) {
+  return crypto.randomBytes(Math.ceil(len / 2)).toString('hex').slice(0, len);
+}
+
 ensure();
 
 // 自愈清扫：上次进程退出时若有会话正跑在 'running'，done 回调已随进程消失，
 // 状态会永远卡住 → 启动时统一标记为 failed（中断）
 (function sweepStuckRuns() {
-  const convs = read(CONV_FILE);
-  let dirty = false;
-  for (const c of convs) {
-    if (c.status === 'running') { c.status = 'failed'; dirty = true; }
-  }
-  if (dirty) write(CONV_FILE, convs);
+  try {
+    const convs = read(CONV_FILE);
+    let dirty = false;
+    for (const c of convs) {
+      if (c.status === 'running') { c.status = 'failed'; dirty = true; }
+    }
+    if (dirty) write(CONV_FILE, convs);
+  } catch (e) { console.error('[store] 启动自愈跳过:', e.message); }
 })();
-
-function read(file) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return []; }
-}
-function write(file, data) {
-  try { fs.writeFileSync(file, JSON.stringify(data, null, 2)); } catch {}
-}
-function uid(len) {
-  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  let s = '';
-  for (let i = 0; i < len; i++) s += chars[Math.floor(Math.random() * chars.length)];
-  return s;
-}
 
 // ============ 会话 ============
 function listConversations() {

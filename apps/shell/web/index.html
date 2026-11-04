@@ -1,11 +1,13 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark-blue">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Nova · AI 工作台</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#070b14">
+<title>Nova · 自托管编码 Agent 工作台</title>
 <link rel="stylesheet" href="css/app.css?v=__ZHIXING_VER__">
 <link rel="stylesheet" href="css/desktop.css?v=__ZHIXING_VER__">
+<link rel="stylesheet" href="css/theme.css?v=__ZHIXING_VER__">
 <link rel="stylesheet" href="vendor/hljs-theme.css?v=__ZHIXING_VER__">
 <link rel="stylesheet" href="vendor/xterm/xterm.css?v=__ZHIXING_VER__">
 <script src="vendor/highlight.min.js?v=__ZHIXING_VER__"></script>
@@ -15,26 +17,45 @@
 <script>window.ZHIXING_VER='__ZHIXING_VER__';</script>
 </head>
 <body>
+
+<!-- 环境光层：纯装饰，不拦截交互 -->
+<div class="ambient" aria-hidden="true">
+  <span class="amb-glow amb-glow-a"></span>
+  <span class="amb-glow amb-glow-b"></span>
+  <span class="amb-glow amb-glow-c"></span>
+  <span class="amb-grid"></span>
+</div>
+
 <div class="connbanner" id="connbar">已断开，重连中…</div>
 
 <div class="app">
-  <!-- ===== 左侧图标导航栏 ===== -->
-  <nav class="rail">
-    <div class="rail-logo" title="Nova">N</div>
+  <!-- ===== 左侧主导航 ===== -->
+  <nav class="rail glass-rail">
+    <div class="rail-brand">
+      <div class="rail-logo" title="Nova">N<span class="logo-pulse"></span></div>
+    </div>
+    <div class="rail-label">工作区</div>
     <button class="tabitem on" data-v="Chat" id="tabChat" title="会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/></svg><span>会话</span></button>
     <button class="tabitem" data-v="Tasks" id="tabTasks" title="任务中心"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="7" height="7" rx="1.5"/><rect x="14" y="6" width="7" height="7" rx="1.5"/><rect x="3" y="17" width="7" height="7" rx="1.5"/><path d="M14 17h7M17.5 17v4"/></svg><span>任务</span></button>
     <button class="tabitem" data-v="Files" id="tabFiles" title="文件"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4a2 2 0 0 1 2-2h5l5 5h4a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>文件</span></button>
+
+    <div class="rail-label">能力</div>
     <button class="tabitem" data-v="Skills" id="tabSkills" title="技能"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.3L19.5 10.5l-5.3 2.2L12 18l-2.2-5.3L4.5 10.5l5.3-2.2z"/><path d="M19 16.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"/></svg><span>技能</span></button>
     <button class="tabitem" data-v="Mcp" id="tabMcp" title="MCP"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v5M15 2v5M6 7h12v3a6 6 0 0 1-12 0z"/><path d="M12 16v6"/></svg><span>MCP</span></button>
     <button class="tabitem" data-v="Apps" id="tabApps" title="应用"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M17.5 14v7M14 17.5h7"/></svg><span>应用</span></button>
+
     <div class="rail-spacer"></div>
     <button class="railitem" id="btnRunning" title="运行中任务"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 3 14h6l-2 8L21 9h-6l2-7z"/></svg><span class="badge runbadge" id="runBadge" style="display:none"></span></button>
     <button class="railitem" id="btnNotif" title="通知"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="notifBadge" style="display:none"></span></button>
     <button class="tabitem" data-v="Settings" id="tabSettings" title="功能"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4v5M12 13h.01M16 13h.01M12 17h.01M16 17h.01"/></svg><span>功能</span></button>
   </nav>
 
-  <!-- ===== 会话面板 ===== -->
-  <aside class="convpanel" id="convPanel">
+  <!-- ===== 会话列表 ===== -->
+  <aside class="convpanel glass-panel" id="convPanel">
+    <div class="cp-head">
+      <div class="cp-kicker">WORKSPACE</div>
+      <div class="cp-h1">对话空间</div>
+    </div>
     <div class="cp-model">
       <div class="sel" id="modelSel">
         <span class="sec" id="selSec">模型</span>
@@ -51,12 +72,13 @@
     <button class="newconv" id="newConv">＋ 新建会话</button>
   </aside>
 
-  <!-- ===== 主区 ===== -->
+  <!-- ===== 主工作区 ===== -->
   <div class="main">
     <!-- 聊天视图 -->
     <div class="view active" id="viewChat">
-      <div class="chathead">
+      <div class="chathead glass-head">
         <div class="ch-brand">Nova<em>AI 工作台</em></div>
+        <span class="ch-sub">自托管 · 本地执行</span>
         <button class="iconbtn ch-side" id="btnSide" title="收起/展开会话面板"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
         <button class="iconbtn ch-side" id="btnTermToggle" title="终端（显示/隐藏）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3M13 15h5"/></svg></button>
         <div class="flexsp"></div>
@@ -84,16 +106,19 @@
           <span class="ropt" data-r="5">5</span>
         </div>
       </div>
-      <div class="inputbar">
-        <input type="file" id="attachInput" class="attachfile" accept="image/*,video/*,.mp4,.webm,.mov,.ogg,.ogv,.m4v" multiple>
-        <div class="inputwrap">
-          <button id="orchBtn" class="iconbtn orchbtn" type="button" title="编排模式：把大目标交给 Nova 自动拆解→派多个agent执行→汇总"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.2"/><circle cx="5" cy="19" r="2.2"/><circle cx="19" cy="19" r="2.2"/><path d="M12 7.2V12m0 0-5.6 5M12 12l5.6 5"/></svg></button>
-          <button id="longrunBtn" class="iconbtn" type="button" title="长跑模式：给一个目标，agent 多轮自主推进，每轮自动 commit 并在此报备"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="19" r="1.8"/><circle cx="19" cy="5" r="1.8"/><path d="M7 19h7a4 4 0 0 0 0-8h-4a4 4 0 0 1 0-8h3"/></svg></button>
-          <button id="attachBtn" class="iconbtn attachbtn" type="button" title="添加图片或视频"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.4 11.05-9.2 9.2a6 6 0 0 1-8.49-8.49l8.46-8.46a4 4 0 0 1 5.66 5.66l-8.46 8.46a2 2 0 0 1-2.83-2.83l7.07-7.07"/></svg></button>
-          <textarea id="q" placeholder="输入任务，/ 调快捷指令，回车发送…" rows="1"></textarea>
-          <button id="expandBtn" class="iconbtn expandbtn" type="button" title="放大输入框"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
+      <div class="composer">
+        <div class="inputbar">
+          <input type="file" id="attachInput" class="attachfile" accept="image/*,video/*,.mp4,.webm,.mov,.ogg,.ogv,.m4v" multiple>
+          <div class="inputwrap">
+            <button id="orchBtn" class="iconbtn orchbtn" type="button" title="编排模式：把大目标交给 Nova 自动拆解→派多个agent执行→汇总"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.2"/><circle cx="5" cy="19" r="2.2"/><circle cx="19" cy="19" r="2.2"/><path d="M12 7.2V12m0 0-5.6 5M12 12l5.6 5"/></svg></button>
+            <button id="longrunBtn" class="iconbtn" type="button" title="长跑模式：给一个目标，agent 多轮自主推进，每轮自动 commit 并在此报备"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="19" r="1.8"/><circle cx="19" cy="5" r="1.8"/><path d="M7 19h7a4 4 0 0 0 0-8h-4a4 4 0 0 1 0-8h3"/></svg></button>
+            <button id="attachBtn" class="iconbtn attachbtn" type="button" title="添加图片或视频"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.4 11.05-9.2 9.2a6 6 0 0 1-8.49-8.49l8.46-8.46a4 4 0 0 1 5.66 5.66l-8.46 8.46a2 2 0 0 1-2.83-2.83l7.07-7.07"/></svg></button>
+            <textarea id="q" placeholder="输入任务，/ 调快捷指令，回车发送…" rows="1"></textarea>
+            <button id="expandBtn" class="iconbtn expandbtn" type="button" title="放大输入框"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
+          </div>
+          <button id="send" title="发送"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg></button>
         </div>
-        <button id="send" title="发送"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg></button>
+        <div class="input-hint">Enter 发送 · Shift + Enter 换行 · / 快捷指令</div>
       </div>
     </div>
 
@@ -119,7 +144,7 @@
       <div class="sidehead">
         <h2>任务中心</h2>
         <div class="headacts">
-          <button class="newbtn" id="btnTemplates">📑 模板</button>
+          <button class="newbtn" id="btnTemplates">模板</button>
           <button class="newbtn" id="newTask">＋ 新建</button>
         </div>
       </div>
@@ -135,7 +160,7 @@
         <h2>记忆 / 检索</h2>
       </div>
       <div class="memsec">
-        <div class="subhead">🧠 记忆库<span class="subhint">跨会话持久化的信息片段</span></div>
+        <div class="subhead">记忆库<span class="subhint">跨会话持久化的信息片段</span></div>
         <div class="memadd">
           <input type="text" id="memInput" placeholder="想记下来的事…（回车保存）" maxlength="200">
           <button id="memAdd">＋ 添加</button>
@@ -145,10 +170,10 @@
         </div>
       </div>
       <div class="memsec">
-        <div class="subhead">🔍 全局检索<span class="subhint">跨所有会话的消息内容</span></div>
+        <div class="subhead">全局检索<span class="subhint">跨所有会话的消息内容</span></div>
         <div class="memadd">
           <input type="text" id="gSearch" placeholder="输入关键字搜消息内容…">
-          <button id="gSearchBtn">🔍 搜索</button>
+          <button id="gSearchBtn">搜索</button>
         </div>
         <div class="searchlist" id="searchList">
           <div class="empty">输入关键字开始搜索</div>

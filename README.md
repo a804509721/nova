@@ -6,13 +6,14 @@ Nova 是部署在自己电脑/服务器上的 AI 工作台：手机或浏览器�
 
 ```
 浏览器 / 手机
-   │  WebSocket + HTTP (默认端口 53888)
+   │  WebSocket + HTTP (默认端口 53888，绑 127.0.0.1)
 ┌──┴───────────────────────────────────────────┐
 │  Node 外壳 (apps/shell)                       │
 │  · Web UI（对话/设置/技能/MCP/终端/任务）      │
 │  · 模型路由：聊天模型 / Agent 模型分组         │
 │  · 多渠道容灾（双 key 自动切换）               │
 │  · 审批流、看门狗、会话存储、插件系统          │
+│  · REST / WS 统一令牌鉴权 + 跨站白名单         │
 │                                              │
 │  ┌── adapters ─────────────────────────┐     │
 │  │ devagent.adapter → 下方 Python 内核 │     │
@@ -25,6 +26,7 @@ Nova 是部署在自己电脑/服务器上的 AI 工作台：手机或浏览器�
 │  Python 内核 (kernel/devagent)                │
 │  · agent_loop：模型↔工具迭代循环              │
 │  · 工具：文件/Shell/Git/Web/子Agent/代码分析  │
+│  · 文件工具统一走工作区边界校验                │
 │  · SOUL：语义记忆 + 经验检索 + 规则注入       │
 │  · 自愈（self_healer）+ 上下文压缩 + 成本统计 │
 │  · 审批回调 + 危险命令拦截                    │
@@ -37,24 +39,28 @@ Nova 是部署在自己电脑/服务器上的 AI 工作台：手机或浏览器�
 nova/
 ├── start.js                 # 一键启动：环境自检 → 内核依赖 → 起壳
 ├── start-nova.bat           # Windows 标准启动（含 NO_PROXY 等环境变量）
-├── protocol/                # 外壳↔内核唯一契约（JSON-RPC 方法 + 通知定义）
+├── protocol/                # 外壳↔内核唯一契约（请求 / 通知 / 反向请求）
 │   ├── README.md
 │   └── events.json
 ├── apps/shell/              # Node 外壳
 │   ├── src/
 │   │   ├── index.js         # 服务入口：HTTP + WebSocket + 内核生命周期
 │   │   ├── agent-service.js # agent 任务调度、审批、看门狗、改动摘要
-│   │   ├── models-service.js# 模型配置加载 + fs.watch 热加载
+│   │   ├── models-service.js# 模型配置加载 + fs.watch 热加载 + 密钥打码
 │   │   ├── llm.js           # OpenAI 兼容聊天通道（多渠道容灾/重试）
-│   │   ├── http-routes.js   # REST API（含 /api/shell/restart 自重启）
+│   │   ├── http-routes.js   # REST API（统一鉴权 / CORS 白名单）
 │   │   ├── ws-handler.js    # WebSocket 消息分发
 │   │   ├── agents/          # agent 适配器（devagent / codex / hermes / dsh / node）
 │   │   ├── plugin-loader.js # 插件加载器
 │   │   └── terminal-service.js / tts-service.js / skill-service.js / node-service.js
 │   ├── plugins/             # 内置插件：cron（定时）/ longrun（长跑）/ tasks / proxies
 │   ├── agent-node/          # 远程节点代理（把别的机器挂成 agent 节点）
-│   ├── web/                 # 前端（原生 JS + WS，无框架）
-│   ├── store.js             # 会话/通知/任务落盘（data/）
+│   ├── web/                 # 前端（原生 ES Module，无构建、无框架）
+│   │   ├── css/theme.css    # Aurora 设计系统（最后加载的视觉层）
+│   │   ├── css/app.css      # 组件基础层
+│   │   ├── css/desktop.css  # 桌面布局与响应式
+│   │   └── js/views/        # 各视图模块（chat / conv / tasks / settings …）
+│   ├── store.js             # 会话/通知/任务落盘（原子写 + 损坏备份）
 │   ├── server.js            # 独立部署入口（Docker）
 │   ├── models.json          # 本地模型配置（不入库，见下）
 │   └── DEPLOY.md            # Linux/Docker 部署文档
@@ -68,7 +74,10 @@ nova/
 │       ├── tools/           # file_tools / shell_tool / git_tool / web_tools /
 │       │                    # code_agent_tool / code_analyzer_tool / sub_agent_tool /
 │       │                    # task_report / approval
+│       │                    # path_guard.py —— 所有文件工具的工作区边界
 │       └── skills/          # 内置技能包
+├── tests/                   # Node 回归测试（node:test）
+├── kernel/tests/            # Python 回归测试（unittest，零第三方依赖）
 ├── workspace/               # Agent 默认工作区（不入库）
 └── data/                    # 运行时数据：会话/通知/任务/记忆（不入库）
 ```
@@ -101,7 +110,7 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
 
 支持任意 OpenAI 兼容端点：DeepSeek、火山方舟（coding 端点）、MiniMax、Ollama 本地模型等。
 
-**模型配置支持热加载**：`models.json` 被 fs.watch 监听（300ms 防抖），改完保存即生效，不用重启。
+**模型配置支持热加载**：`models.json` 被 fs.watch 监听（300ms 防抖），改完保存即生效，不用重启。设置页返回的密钥一律打码，保存时打码值会还原为内存中的真实 key，不会被覆盖。
 
 ### 模型侧约定
 
@@ -112,6 +121,7 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
 
 - **Agent 循环**：模型输出 → 工具调用 → 结果回填 → 继续生成，支持最大迭代数与总 token 预算双限制。
 - **工具集**：读/写/补丁文件、Shell（Windows 兼容后台模式）、Git、Web 抓取、代码分析与影响面评估、子 Agent 派生、任务报告（longrun 用）。
+- **工作区边界**：所有路径类工具经 `tools/path_guard.py` 校验，绝对路径、`..` 穿越、`~` 展开、符号链接逃逸都会被拒绝；确需操作工作区外路径时设 `NOVA_ALLOW_OUTSIDE_WORKSPACE=1`。
 - **编辑后校验**：写文件成功后自动做语法校验，产出 `[校验]`/`[影响面]` 段回传外壳展示；语法错误模型会自己修。
 - **SOUL 记忆体系**：语义记忆（semantic_memory）、相似经验检索（experience_engine，历史成功/失败任务带相似度注入提示词）、规则按任务匹配注入（rules_manager）。
 - **自愈（self_healer）**：健康状态自诊断；无工具调用看门狗只对"任务中途只动嘴"提醒一次，纯问答不干扰；警告走内部上下文不进对话流。
@@ -137,29 +147,69 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
 
 两边改动必须先改 `protocol/README.md` + `events.json`，顺序：
 
-1. 改 `protocol/events.json`
+1. 改 `protocol/events.json`（`requests` / `notifications` / `reverseRequests` 三段都要看）
 2. 改内核 `kernel/devagent/core/acp_server.py`
 3. 改外壳 `apps/shell/src/agents/devagent.adapter.js`
 4. `node start.js --no-open` 真跑一次改文件任务，确认通知都到了
 
-方法与通知的完整定义见 [protocol/README.md](protocol/README.md)。
+`chat/approvalRequest` 是**内核→外壳的反向请求**（带 id、要回 result），不是通知，别漏登记。方法与通知的完整定义见 [protocol/README.md](protocol/README.md)。
+
+## 测试
+
+```bash
+npm run check   # JS 语法自检（覆盖所有改动过的外层入口）
+npm test        # Node 回归测试 + Python 回归测试
+```
+
+- `tests/store.test.js`：会话持久化、原子写、JSON 损坏备份、工具调用幂等
+- `kernel/tests/test_path_guard.py`：路径边界（穿越 / 绝对路径 / `~` / 符号链接 / 显式放行）
+
+Python 测试只用标准库，不需要装 pytest。
 
 ## 常用运维
 
 | 事项 | 说明 |
 |---|---|
 | 端口 | 默认 `53888`（`apps/shell/src/config.js` 的 `listenPort`） |
+| 监听地址 | 默认 `127.0.0.1`；`LISTEN_HOST=0.0.0.0` 对外开放前务必配好令牌与来源白名单 |
 | 日志 | 仓库根 `.run.log` |
 | 运行时数据 | `data/`（会话、通知、任务、记忆），随启动自动创建 |
 | 内核依赖 | `npm run kernel:install` 强制重装 `kernel/.venv` |
-| 语法自检 | `npm run check`（node --check 入口文件） |
-| 自重启 | `curl -X POST http://127.0.0.1:53888/api/shell/restart` |
+| 语法自检 | `npm run check` |
+| 回归测试 | `npm test` |
+| 自重启 | `curl -X POST http://127.0.0.1:53888/api/shell/restart -H "x-nova-token: <页面令牌>"` |
 | 会话修复 | 删掉 `data/conversations.json` 里卡死条目，或重启服务（启动自愈会清 running 状态） |
 
 ## 安全说明
 
+**默认配置**
+
+- 服务只绑 `127.0.0.1`；`authToken` 每次启动随机生成并注入首页，REST `/api/*` 与 WebSocket 都校验它。
+- CORS 不再全开：无 `Origin` 或同源放行，跨站来源需写进 `NOVA_ALLOWED_ORIGINS`（逗号分隔）。
+- 静态资源与首页本身不需要令牌；`/uploads/` 作为静态资源放行，请勿在其中放敏感内容。
+- 对外 LLM 网关**默认关闭**。启用必须同时设 `GATEWAY_ENABLED=1` 和 `GATEWAY_TOKEN`，两者缺一不可用；网关令牌与网页令牌相互独立。
 - `apps/shell/models.json`、`.env`、`data/`、`workspace/` 均**不入库**（见 `.gitignore`）。
-- ⚠️ 历史遗留：早期版本曾把含真实 key 的 `models.json.bak` 提交进仓库（现已移出跟踪）。由于 Git 历史无法简单抹除，若仓库曾共享给他人，请在服务商处**吊销并更换对应 API key**。
+- `~/.hermes/.env` 里的密钥只进内存密钥表，不注入 `process.env`，因此不会一路继承给内核及其 spawn 的 shell 命令。确实需要全局环境变量时设 `NOVA_LOAD_ENV_FILE=1`。
+- 内核进程只继承 `KERNEL_ENV_KEYS` 白名单里的环境变量（`devagent.adapter.js`）。
+- 文件工具默认锁在工作区内（`NOVA_WORKSPACE` 由外壳按当前项目注入）；越界需显式 `NOVA_ALLOW_OUTSIDE_WORKSPACE=1`。
+
+**环境变量速查**
+
+| 变量 | 默认 | 作用 |
+|---|---|---|
+| `LISTEN_HOST` | `127.0.0.1` | 监听地址 |
+| `ZHIXING_TOKEN` | 随机 | 固定网页/接口令牌（不设则每次启动随机） |
+| `NOVA_ALLOWED_ORIGINS` | 空 | 允许跨站调用的 Origin，逗号分隔 |
+| `GATEWAY_ENABLED` | `0` | 设 `1` 才启用对外 LLM 网关 |
+| `GATEWAY_TOKEN` | 空 | 网关独立令牌，启用时必填 |
+| `NOVA_LOAD_ENV_FILE` | `0` | 设 `1` 才把 `.env` 注入 `process.env` |
+| `NOVA_ALLOW_OUTSIDE_WORKSPACE` | `0` | 设 `1` 放开内核文件工具的路径边界 |
+| `NOVA_DATA_DIR` | 仓库 `data/` | 运行时数据目录 |
+
+**待处理项**
+
+- ⚠️ 历史遗留：早期版本曾把含真实 key 的 `models.json.bak` 提交进仓库（提交 `94b1649`，现已移出跟踪并补 `.gitignore`）。Git 历史对象仍在，请在服务商处**吊销并更换对应 API key**；若要把仓库转公开或分享给别人，先清理历史（例：`git filter-repo --path apps/shell/models.json.bak --invert-paths` 后强推，会改写全部 commit，需所有克隆方重新克隆）。
+- `nova` 的 remote URL 内嵌过账号凭据，建议改成干净 URL + credential helper（`~/.git-credentials` 已按域名存有令牌，改完即可正常拉取）。
 
 ## License
 

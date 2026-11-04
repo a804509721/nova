@@ -1,0 +1,68 @@
+"""内核文件工具的路径边界回归测试（只依赖标准库）。
+
+运行：python -m unittest discover -s kernel/tests -v
+"""
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+_GUARD = Path(__file__).resolve().parents[1] / "devagent" / "tools" / "path_guard.py"
+_spec = importlib.util.spec_from_file_location("path_guard", _GUARD)
+assert _spec and _spec.loader
+_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_mod)
+resolve = _mod.resolve_within_workspace
+
+
+class PathGuardTest(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.TemporaryDirectory()
+        self.addCleanup(self.root.cleanup)
+        os.environ[_mod.ENV_ROOT] = self.root.name
+        os.environ.pop(_mod.ENV_OPT_OUT, None)
+
+    def test_relative_path_inside(self):
+        self.assertEqual(
+            resolve("src/app.py"),
+            os.path.realpath(os.path.join(self.root.name, "src", "app.py")),
+        )
+
+    def test_absolute_path_inside(self):
+        target = os.path.join(self.root.name, "notes.txt")
+        self.assertEqual(resolve(target), os.path.realpath(target))
+
+    def test_parent_traversal_blocked(self):
+        with self.assertRaises(ValueError):
+            resolve("../../etc/passwd")
+
+    def test_absolute_outside_blocked(self):
+        outside = os.path.join(tempfile.gettempdir(), "outside-nova.txt")
+        with self.assertRaises(ValueError):
+            resolve(outside)
+
+    def test_tilde_expansion_blocked(self):
+        with self.assertRaises(ValueError):
+            resolve("~/.ssh/id_rsa")
+
+    def test_symlink_escape_blocked(self):
+        link = os.path.join(self.root.name, "link")
+        try:
+            os.symlink(tempfile.gettempdir(), link, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("当前环境不支持创建符号链接")
+        with self.assertRaises(ValueError):
+            resolve(os.path.join(link, "secret.txt"))
+
+    def test_explicit_opt_out(self):
+        os.environ[_mod.ENV_OPT_OUT] = "1"
+        outside = os.path.join(tempfile.gettempdir(), "outside-nova.txt")
+        self.assertEqual(resolve(outside), os.path.realpath(outside))
+
+
+if __name__ == "__main__":
+    unittest.main()
