@@ -108,6 +108,17 @@ class OpenAIProvider(Provider):
         self._model_cache: list[ModelInfo] | None = None
         self._model_cache_ts: float = 0.0
 
+    def _temperature_for(self, model: str, config: AgentConfig | None) -> float:
+        """Resolve request temperature.
+
+        火山方舟 coding 系模型（ark-code-*）与部分思考模型只接受
+        temperature=1，传其他值会被 400 InvalidParameter 直接拒绝。
+        """
+        m = (model or "").lower()
+        if m.startswith("ark-code") or "/api/coding" in (self.base_url or ""):
+            return 1.0
+        return config.temperature if config else 0.0
+
     # ------------------------------------------------------------------
     # Lifecycle — ensure the httpx client is alive
     # ------------------------------------------------------------------
@@ -338,7 +349,7 @@ class OpenAIProvider(Provider):
             "model": model,
             "messages": self._format_messages(messages),
             "max_tokens": (config.max_tokens if config else 16384) or 16384,
-            "temperature": config.temperature if config else 0.0,
+            "temperature": self._temperature_for(model, config),
         }
         if tools:
             body["tools"] = tools
@@ -421,7 +432,7 @@ class OpenAIProvider(Provider):
             "model": model,
             "messages": self._format_messages(messages),
             "max_tokens": (config.max_tokens if config else 16384) or 16384,
-            "temperature": config.temperature if config else 0.0,
+            "temperature": self._temperature_for(model, config),
             "stream": True,
         }
         if tools:
