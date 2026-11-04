@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0b0e13">
+<meta name="theme-color" content="#070c15">
 <title>Nova · 自托管编码 Agent 工作台</title>
 <link rel="stylesheet" href="css/app.css?v=__ZHIXING_VER__">
 <link rel="stylesheet" href="css/desktop.css?v=__ZHIXING_VER__">
@@ -18,6 +18,7 @@
 <script defer src="js/shell-enhance.js?v=__ZHIXING_VER__"></script>
 </head>
 <body>
+<script>if(window.innerWidth<=900)document.body.classList.add('panel-hidden');</script>
 
 <!-- 环境光层：新工作台设计已停用，保留 DOM 避免旧脚本依赖 -->
 <div class="ambient" aria-hidden="true">
@@ -28,11 +29,14 @@
 </div>
 
 <div class="connbanner" id="connbar">已断开，重连中…</div>
+<div class="nx-scrim" id="nxScrim" aria-hidden="true"></div>
 
 <!-- ===== 全局顶栏：品牌 / 面包屑 / 命令入口 / 状态 ===== -->
 <header class="nx-topbar">
   <div class="nx-tb-left">
     <div class="nx-mark" title="Nova">N</div>
+    <span class="nx-wordmark">NOVA</span>
+    <span class="nx-ver">WORKBENCH</span>
     <nav class="nx-crumbs" aria-label="当前位置">
       <span class="nx-crumb-root">nova</span>
       <span class="nx-sep">/</span>
@@ -79,8 +83,11 @@
   <!-- ===== 会话列表 ===== -->
   <aside class="convpanel glass-panel" id="convPanel">
     <div class="cp-head">
-      <div class="cp-kicker">WORKSPACE</div>
-      <div class="cp-h1">对话空间</div>
+      <div>
+        <div class="cp-kicker">WORKSPACE</div>
+        <div class="cp-h1">对话空间</div>
+      </div>
+      <span class="cp-h1-chip">LOCAL</span>
     </div>
     <div class="cp-model">
       <div class="sel" id="modelSel">

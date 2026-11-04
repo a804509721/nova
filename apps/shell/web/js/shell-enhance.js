@@ -21,9 +21,29 @@
     bindConvFilter();
     bindPills();
     bindPalette();
+    bindDrawer();
     observeAll();
     loadWorkspace();
     refresh();
+  }
+
+  /* ---------- 窄屏会话抽屉 ----------
+     ≤900px 时会话面板是覆盖式抽屉，默认收起；跨断点切换时同步默认状态，
+     避免从桌面缩到窄屏后抽屉压住对话区。panel-hidden 由 #btnSide 切换。 */
+  function bindDrawer() {
+    const scrim = $('nxScrim');
+    if (scrim) scrim.onclick = () => document.body.classList.add('panel-hidden');
+    let narrow = window.innerWidth <= 900;
+    window.addEventListener('resize', () => {
+      const now = window.innerWidth <= 900;
+      if (now === narrow) return;
+      narrow = now;
+      document.body.classList.toggle('panel-hidden', now);
+    });
+    document.addEventListener('click', (e) => {
+      const item = e.target && e.target.closest && e.target.closest('#convList .convitem');
+      if (item && window.innerWidth <= 900) document.body.classList.add('panel-hidden');
+    }, true);
   }
 
   /* ---------- 顶栏 ---------- */
