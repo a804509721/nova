@@ -7,6 +7,7 @@
 // 开关配置：data/plugins.json（不存在 = 全部启用）
 // ============================================================
 const fs = require('fs');
+const path = require('path');
 const config = require('./config');
 const createUtils = require('./utils');
 const createModelsService = require('./models-service');
@@ -68,3 +69,21 @@ httpServer.listen(config.listenPort, config.listenHost, () => {
   console.log(`[nova] 模型池: ${models.listPublic().map(m => m.id).join(', ')}`);
   console.log(`[nova] agent: codex=${config.codexBin} hermes=${config.hermesBin}`);
 });
+
+// ===== 重启完成报备：交接式重启后，新壳检查 pending 标记，在原会话里补一条"重启完成" =====
+(function reportRestartDone() {
+  const markerFile = path.join(config.dataDir, 'restart-pending.json');
+  try {
+    const m = JSON.parse(fs.readFileSync(markerFile, 'utf8'));
+    fs.unlinkSync(markerFile);
+    if (!m || !m.convId || Date.now() - (m.ts || 0) > 120000) return; // 不是 2 分钟内的重启，忽略
+    store.appendMessage(m.convId, {
+      role: 'assistant',
+      content: '✅ 工作台已重启完成，配置已生效。本轮对话因重启中断，如需继续直接说。',
+      at: Date.now(), model: (models.listPublic()[0] || {}).id || 'system', mode: 'system', rc: 0,
+    });
+    const notif = store.addNotification('system', '重启完成', '工作台已重启，配置已生效', m.convId);
+    try { wsHandler.broadcast({ type: 'notify', notif }); } catch {}
+    console.log('[nova] 重启完成已报备到会话 ' + m.convId);
+  } catch {}
+})();

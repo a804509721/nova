@@ -40,6 +40,21 @@ module.exports = function createModelsService(config) {
   }
   loadModels();
 
+  // 热加载：models.json 变更自动生效，agent 改配置无需重启工作台
+  let reloadTimer = null;
+  try {
+    fs.watch(config.modelsFile, { persistent: false }, () => {
+      clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(() => {
+        const before = MODELS.map(m => m.id).join(',');
+        loadModels();
+        const after = MODELS.map(m => m.id).join(',');
+        if (before !== after) console.log('[nova] 模型池热更新:', after || '(空)');
+        else console.log('[nova] models.json 已热加载');
+      }, 300);
+    });
+  } catch (e) { console.log('[nova] models.json 监听失败(不影响启动):', e.message); }
+
   // 保存全量模型列表到 models.json
   function saveModels(list) {
     fs.writeFileSync(config.modelsFile, JSON.stringify({ models: list }, null, 2));

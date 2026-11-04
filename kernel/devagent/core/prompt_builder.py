@@ -188,7 +188,18 @@ class PromptBuilder:
             "accomplish the task, use them instead of telling the user what you would do.\n\n"
             "Every response should either (a) contain tool calls that make progress, or "
             "(b) deliver a final result to the user. Responses that only describe "
-            "intentions without acting are not acceptable."
+            "intentions without acting are not acceptable.\n\n"
+            "Workbench restart: model config (apps/shell/models.json) hot-reloads "
+            "automatically — after editing it, just tell the user it's effective; "
+            "no restart needed. Only restart the workbench for code-level changes, "
+            "and NEVER use taskkill or kill node/host processes — that kills "
+            "yourself and nothing will come back. Instead run: curl -s -X POST "
+            "%NOVA_SHELL_URL%/api/shell/restart  (the NOVA_SHELL_URL environment "
+            "variable is inherited by your shell). The workbench restarts itself "
+            "and posts a restart-complete note into the conversation. After "
+            "triggering a restart, END YOUR TURN IMMEDIATELY with a short note "
+            "saying restart is triggered — your process will be terminated by "
+            "design and you cannot verify anything afterwards."
         )
 
     # ------------------------------------------------------------------

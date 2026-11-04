@@ -514,6 +514,41 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
       return;
     }
 
+    // ===== 工作台自重启（交接式）：agent 或前端触发，2 秒后由独立进程拉起新壳 =====
+    // 不许 agent 用 taskkill 杀全家——那会把自己宿主一起带走，重启没人执行
+    if (urlPath === '/api/shell/restart' && method === 'POST') {
+      const b = await readBody(req);
+      // 归属会话：显式传参 > 正在 running 的会话（agent 自重启场景）> 最近会话
+      let convId = b && b.convId;
+      if (!convId) {
+        const convs = store.listConversations();
+        convId = ((convs.find(c => c.status === 'running')) || convs[0] || {}).id || null;
+      }
+      try {
+        writeJson(path.join(config.dataDir, 'restart-pending.json'), { convId, ts: Date.now() });
+      } catch {}
+      const { spawn } = require('child_process');
+      // 交接：运行时生成 respawn.bat，detached cmd 执行它。
+      // 交接进程用 cmd 不用 node——WorkBuddy 后台任务通道会收割 detached node 子进程，
+      // cmd 实测能熬过父进程退出；真实终端/自启场景两者都行。
+      const repoRoot = path.join(config.dataDir, '..');
+      const batPath = path.join(config.dataDir, 'respawn.bat');
+      const bat = [
+        '@echo off',
+        'timeout /t 2 /nobreak >nul',
+        'cd /d ' + repoRoot,
+        'set NO_PROXY=api.deepseek.com,127.0.0.1,localhost',
+        'set no_proxy=api.deepseek.com,127.0.0.1,localhost',
+        '"' + process.execPath + '" start.js --no-open >> "' + path.join(config.dataDir, 'respawn.log') + '" 2>&1',
+      ].join('\r\n');
+      try { fs.writeFileSync(batPath, bat, 'ascii'); } catch {}
+      spawn('cmd', ['/c', batPath], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      json(res, 200, { ok: true, restarting: true, convId });
+      console.log('[nova] 收到重启请求（会话 ' + (convId || '-') + '），交接进程 2 秒后拉起新壳');
+      setTimeout(() => { try { process.exit(0); } catch {} }, 400);
+      return;
+    }
+
     // ===== TTS 语音合成 =====
     if (urlPath === '/api/tts' && method === 'POST' && tts) {
       const b = await readBody(req);

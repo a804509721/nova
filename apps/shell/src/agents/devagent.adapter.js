@@ -171,6 +171,8 @@ module.exports = function createDevAgentAdapter({ config, utils, getApprovals })
     if (mc && mc.apiKey) env.OPENAI_API_KEY = mc.apiKey;
     if (mc && mc.baseUrl) env.OPENAI_BASE_URL = mc.baseUrl;
     if (mc && mc.model) env.OPENAI_MODEL = mc.model;
+    // 告诉内核壳的重启端点在哪（提示词教它用这个，而不是 taskkill）
+    env.NOVA_SHELL_URL = 'http://127.0.0.1:' + (config.listenPort || 53888);
     // Windows 下 Python 子进程默认按 GBK 编码，中文输出会乱码
     env.PYTHONIOENCODING = 'utf-8';
     env.PYTHONUTF8 = '1';

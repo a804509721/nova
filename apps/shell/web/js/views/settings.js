@@ -481,12 +481,28 @@ function prefsPageHTML(){
     '</div></div>'+
     '<div class="card"><div class="lbl">编排大脑模型</div><div class="sub">🧠 编排模式拆解/派发/汇总用的模型</div>'+
       '<select id="brainSel" style="width:100%;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:9px 10px;color:var(--text);font-size:13px;margin-top:8px">'+brainOpts()+'</select>'+
-      '<div class="sub" style="margin-top:6px;opacity:.7">留空则自动适配（当前默认 deepseek）</div></div>';
+      '<div class="sub" style="margin-top:6px;opacity:.7">留空则自动适配（当前默认 deepseek）</div></div>'+
+    '<div class="card"><div class="lbl">重启工作台</div><div class="sub">改完配置后生效用；重启中页面会短暂断连，2 秒左右自动恢复</div>'+
+      '<button id="btnRestartShell" style="margin-top:10px;padding:9px 18px;border-radius:10px;border:1px solid rgba(232,90,90,.5);background:rgba(232,90,90,.12);color:#e85a5a;font-size:13px;font-weight:600;cursor:pointer">⟳ 重启工作台</button>'+
+      '<div class="sub" id="restartHint" style="margin-top:8px;opacity:0;transition:.3s">✓ 已触发重启，等待服务回来…</div></div>';
 }
 
 function bindPrefsPage(){
   document.getElementById('swNotif').onclick=()=>{state.notifSwitch=!state.notifSwitch;document.getElementById('swNotif').classList.toggle('on',state.notifSwitch);if(state.notifSwitch&&('Notification' in window)&&Notification.permission!=='granted')Notification.requestPermission();};
   document.getElementById('swWrap').onclick=()=>{document.getElementById('swWrap').classList.toggle('on');};
+  const rbtn=document.getElementById('btnRestartShell');
+  if(rbtn)rbtn.onclick=async()=>{
+    if(rbtn._busy)return;rbtn._busy=true;rbtn.textContent='重启中…';
+    try{await api.restartShell();}catch{}
+    const h=document.getElementById('restartHint');if(h)h.style.opacity='1';
+    // 轮询服务回来
+    const t0=Date.now();
+    const tick=()=>{
+      fetch('/api/models').then(r=>{if(r.ok){location.reload();return;}}).catch(()=>{});
+      if(Date.now()-t0<30000)setTimeout(tick,1500);
+    };
+    setTimeout(tick,3000);
+  };
   document.querySelectorAll('.theme-opt').forEach(o=>o.onclick=()=>{
     const t=o.dataset.th;
     document.documentElement.setAttribute('data-theme',t);
