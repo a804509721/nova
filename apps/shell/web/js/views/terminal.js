@@ -1,6 +1,5 @@
 /* ===== 终端视图：复用 state.ws 连接，加载 xterm.js 渲染交互式终端 ===== */
 import { state } from '../state.js';
-import { switchView } from './chat.js';
 
 let term = null;
 let termId = null;
@@ -73,19 +72,30 @@ export function initTerminal(){
   setTimeout(fit, 50);
 }
 
-// 关终端返回聊天
-function closeTerm(){
-  if(termId) send({ type:'term_close', id:termId });
-  termId = null;
-  switchView('Chat');
+/* ===== 终端：聊天内抽屉显隐（不再占用主视图） ===== */
+
+// 显隐终端抽屉，返回 true=现在可见
+export function toggleTermOverlay(){
+  const v=document.getElementById('viewTerm');
+  if(!v)return false;
+  v.classList.toggle('active');
+  return v.classList.contains('active');
+}
+
+// 关闭终端抽屉
+export function closeTermOverlay(){
+  const v=document.getElementById('viewTerm');
+  if(v&&v.classList.contains('active')){
+    if(termId) send({ type:'term_close', id:termId });
+    termId=null;
+    v.classList.remove('active');
+  }
 }
 
 // 由 main.js 在 DOMContentLoaded 后调用，绑定按钮
 export function bindTerm(){
-  document.getElementById('btnTerminal').onclick=()=>{
-    const mm=document.getElementById('moreMenu'); if(mm) mm.classList.remove('show');
-    switchView('Term');
-    initTerminal();
-  };
-  document.getElementById('termClose').onclick=closeTerm;
+  const t=document.getElementById('btnTermToggle');
+  if(t)t.onclick=()=>{ if(toggleTermOverlay())initTerminal(); };
+  const c=document.getElementById('termClose');
+  if(c)c.onclick=()=>{ if(termId) send({ type:'term_close', id:termId }); termId=null; toggleTermOverlay(); };
 }

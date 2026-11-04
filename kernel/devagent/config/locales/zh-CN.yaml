@@ -1,7 +1,7 @@
-# DevAgent 简体中文语言文件
+# Nova 简体中文语言文件
 app:
-  name: "DevAgent"
-  tagline: "AI 开发助手"
+  name: "Nova"
+  tagline: "AI 工作台助手"
 
 tui:
   welcome: "欢迎使用 {app} TUI！"

@@ -490,7 +490,9 @@ class AgentRunLoop:
                     })
 
                 # Check approval
-                if tool and tool.needs_approval() and not self.config.auto_approve:
+                if tool and not self.config.auto_approve and (
+                    tool.needs_approval() or getattr(self.config, "approve_all", False)
+                ):
                     approved = await self._request_approval(tc)
                     if not approved:
                         self.messages.append(Message(

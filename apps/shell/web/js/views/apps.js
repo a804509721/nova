@@ -1,6 +1,7 @@
 /* ===== 应用中心：外挂应用卡片 + iframe 打开 ===== */
 import { els } from '../state.js';
 import { switchView } from './chat.js';
+import { renderShelf } from './library.js';
 
 /* 应用注册表：以后可由 /api/plugins 驱动（插件声明 app 卡片信息），现内置 */
 const APPS = [
@@ -8,6 +9,7 @@ const APPS = [
     color:'#a78bfa', url:'/novel/', external:'http://124.222.124.234:8888/' },
   { id:'dsh', name:'DeepSeek Harness', desc:'dsh 编码 Agent 工作台（Nova 网关 × 火山）', icon:'◆',
     color:'#4ecb8f', url:'/dsh/', external:'' },
+  { id:'shelf', name:'书架', desc:'电子书与收藏阅读', icon:'📚', color:'#e0a458', view:'Library' },
 ];
 
 let current = null;
@@ -28,6 +30,8 @@ export function renderApps(){
 export function openApp(id){
   const a = APPS.find(x=>x.id===id);
   if(!a) return;
+  // 站内视图型应用（如书架）：直接切视图，不走 iframe
+  if(a.view){ if(a.view==='Library')renderShelf(); switchView(a.view); return; }
   current = a;
   els.appsGrid.style.display='none';
   els.appFrame.style.display='flex';

@@ -29,6 +29,68 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
     return abs;
   }
 
+  // ===== MCP 服务列表（只读）：解析内核配置的 mcp_servers 段 =====
+  // 来源：~/.hermes/config.yaml（共享）+ ~/.devagent/config.yaml（专属覆盖）
+  // 轻量行解析，不引 yaml 依赖：只认 "  name:\n    key: value" 两层结构
+  function listMcpServers() {
+    const sources = [
+      { file: path.join(process.env.HOME || process.env.USERPROFILE || '', '.hermes', 'config.yaml'), label: '共享配置' },
+      { file: path.join(process.env.HOME || process.env.USERPROFILE || '', '.devagent', 'config.yaml'), label: '内核专属' },
+    ];
+    const out = [];
+    for (const src of sources) {
+      let text = '';
+      try { text = fs.readFileSync(src.file, 'utf8'); } catch { continue; }
+      const lines = text.split(/\r?\n/);
+      let i = 0;
+      // 找顶层 mcp_servers: 段
+      while (i < lines.length && !/^mcp_servers:\s*$/.test(lines[i])) i++;
+      if (i >= lines.length) continue;
+      i++;
+      // 遍历段内的二级键（服务名），直到顶层键结束
+      while (i < lines.length) {
+        const line = lines[i];
+        if (line && !/^\s/.test(line)) break; // 下一顶层键 → 段结束
+        const nameMatch = line.match(/^ {2}([^\s#][^:]*):\s*$/);
+        if (nameMatch) {
+          const name = nameMatch[1].trim();
+          const cfg = {};
+          i++;
+          while (i < lines.length) {
+            const l2 = lines[i];
+            if (l2 && !/^\s/.test(l2)) break;
+            const sub = l2.match(/^ {4}([A-Za-z_]+):\s*(.*)$/);
+            if (!sub) { i++; continue; }
+            const [, k, v] = sub;
+            if (k === 'command' || k === 'url') cfg[k] = v.replace(/^['"]|['"]$/g, '').trim();
+            else if (k === 'args') {
+              // 行内数组 [a, b] 或后续 "- x" 列表
+              const inline = v.match(/^\[(.*)\]$/);
+              if (inline) cfg.args = inline[1].split(',').map(s => s.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean);
+              else if (v.trim()) { cfg.args = [v.replace(/^['"]|['"]$/g, '')]; }
+              else {
+                cfg.args = [];
+                i++;
+                while (i < lines.length) {
+                  const li = lines[i].match(/^ {6}-\s*(.+)$/);
+                  if (!li) break;
+                  cfg.args.push(li[1].trim().replace(/^['"]|['"]$/g, ''));
+                  i++;
+                }
+                continue;
+              }
+            }
+            i++;
+          }
+          out.push({ name, command: cfg.command || '', url: cfg.url || '', args: cfg.args || [], source: src.label });
+          continue;
+        }
+        i++;
+      }
+    }
+    return { servers: out };
+  }
+
   const server = http.createServer(async (req, res) => {
     // CORS（App 原生壳 / 局域网访问）
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -436,12 +498,19 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
       const b = await readBody(req);
       const cur = skills.getApprovals();
       const next = {
-        enabled: !!b.enabled,
-        requireConfirm: !!b.requireConfirm,
+        mode: ['all', 'danger', 'none'].includes(b.mode) ? b.mode : utils.approvalMode(cur),
+        enabled: ['all', 'danger'].includes(b.mode) ? true : (b.mode === 'none' ? false : !!b.enabled),
+        requireConfirm: true,
         dangerousKeywords: Array.isArray(b.dangerousKeywords) ? b.dangerousKeywords.filter(Boolean) : cur.dangerousKeywords,
       };
       skills.saveApprovals(next);
       json(res, 200, { ok: true });
+      return;
+    }
+
+    // ===== MCP 服务列表（读内核配置：~/.hermes/config.yaml + ~/.devagent/config.yaml）=====
+    if (urlPath === '/api/mcp' && method === 'GET') {
+      json(res, 200, listMcpServers());
       return;
     }
 

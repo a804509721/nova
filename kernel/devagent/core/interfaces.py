@@ -82,6 +82,7 @@ class AgentConfig:
     temperature: float = 0.0
     system_prompt: str = ""
     auto_approve: bool = False  # YOLO mode
+    approve_all: bool = False   # 全部工具调用都走审批回调（审批模式=全部都要审批）
     mode: AgentMode = AgentMode.AGENT
     workspace: str = "."
     rules: list[str] = field(default_factory=list)

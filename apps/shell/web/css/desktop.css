@@ -109,6 +109,31 @@ body.panel-hidden .convpanel{display:none}
 .termwrap{padding:0}
 #termHost{height:100%}
 
+/* ---- 终端抽屉：聊天内浮层（底部划出），不再占用主视图 ---- */
+#viewTerm.active{display:flex;top:auto;height:46%;left:14px;right:14px;bottom:12px;
+  border-radius:14px;border:1px solid var(--border);overflow:hidden;
+  box-shadow:0 -8px 40px rgba(0,0,0,.45);z-index:60;background:var(--bg2)}
+
+/* ---- 技能 / MCP 视图列表 ---- */
+.skillviewlist,.mcpviewlist{flex:1;overflow-y:auto;padding:8px 22px 24px;min-height:0}
+.svc-row{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:12px;cursor:pointer;
+  border:1px solid transparent;transition:.15s;margin-bottom:2px}
+.svc-row:hover{background:var(--panel);border-color:var(--border)}
+.svc-name{font-size:13.5px;font-weight:600;display:flex;align-items:center;gap:8px}
+.svc-desc{font-size:11.5px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.svc-tag{font-size:10px;font-weight:700;color:var(--accent2);background:rgba(var(--accent2RGB),.12);
+  border-radius:5px;padding:2px 6px;flex-shrink:0}
+.svc-tag.custom{color:var(--accent);background:rgba(var(--accentRGB),.12)}
+.svc-go{font-size:11px;font-weight:700;color:var(--accent);flex-shrink:0}
+.sp-cat{font-size:11px;font-weight:800;letter-spacing:.5px;color:var(--muted2);padding:14px 4px 6px;
+  display:flex;align-items:center;gap:8px}
+.sp-cat .sp-cnt{font-weight:600;color:var(--muted2)}
+.mcprow{padding:13px 14px;border-radius:12px;background:var(--panel);border:1px solid var(--border);margin-bottom:8px}
+.mcprow .mcp-top{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.mcprow .mcp-name{font-size:13.5px;font-weight:700}
+.mcprow code{font-size:11.5px;color:var(--accent2);word-break:break-all}
+
 /* ---- 设置菜单：分组导航（WorkBuddy 式，非表格） ---- */
 .settingsmenu{padding:10px 20px 24px}
 .menu-group{font-size:11px;font-weight:800;letter-spacing:1px;color:var(--muted2);
@@ -123,6 +148,17 @@ body.panel-hidden .convpanel{display:none}
 .menu-item .mt{font-size:13.5px;font-weight:600}
 .menu-item .md{font-size:11.5px;color:var(--muted);margin-top:1px}
 .menu-item .arr{margin-left:auto;color:var(--muted2)}
+
+/* ---- 审批模式选择 ---- */
+.apprmode{display:flex;align-items:center;gap:12px;padding:12px;border-radius:12px;cursor:pointer;
+  border:1px solid var(--border);background:var(--panel);margin-bottom:8px;transition:.15s}
+.apprmode:hover{border-color:rgba(var(--accentRGB),.45)}
+.apprmode.on{border-color:var(--accent);background:rgba(var(--accentRGB),.08)}
+.apprmode .apm-dot{width:14px;height:14px;border-radius:50%;border:2px solid var(--muted2);flex-shrink:0}
+.apprmode.on .apm-dot{border-color:var(--accent);background:var(--accent);
+  box-shadow:inset 0 0 0 2.5px var(--bg2)}
+.mcprow .mcp-top{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.mcprow .mcp-name{font-size:13.5px;font-weight:700}
 
 /* ---- 应用中心 ---- */
 #viewApps{overflow:hidden}

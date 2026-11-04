@@ -18,6 +18,7 @@ function applySkill(s,type){
     setExpandTarget(s.prompt||'','');
   }
 }
+export { applySkill };
 
 export function openSkillPicker(onCloseOverride){
   if(state.skillPickerOpen)return;

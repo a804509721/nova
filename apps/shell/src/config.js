@@ -97,8 +97,9 @@ const config = {
     { id: 'grill', name: 'Grill Me', desc: '苏格拉底式追问，挖掘需求', prompt: '请用苏格拉底式提问追问我的需求，帮助我理清思路：' },
   ],
 
-  // 默认审批配置
+  // 默认审批配置（mode: all=全部都要审批 / danger=仅危险操作 / none=默认通过）
   defaultApprovals: {
+    mode: 'danger',
     enabled: false,
     requireConfirm: true,
     dangerousKeywords: ['rm -rf', 'shutdown', 'mkfs', 'dd if=', 'drop database', 'git push --force', 'sudo rm'],

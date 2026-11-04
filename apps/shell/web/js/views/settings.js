@@ -3,7 +3,7 @@ import { state, els } from '../state.js';
 import { esc, fmtTime } from '../utils.js';
 import { api } from '../api.js';
 import { openModal, closeModal } from '../modal.js';
-import { addErr } from './chat.js';
+import { addErr, switchView } from './chat.js';
 import { renderModelSel, buildSheet } from './conv.js';
 import { renderSkillMgr, saveSkills } from './skills.js';
 
@@ -19,6 +19,7 @@ export function showSettingsPage(name){
   else if(name==='models'){P.innerHTML=modelsPageHTML();bindModelsPage();}
   else if(name==='nodes'){P.innerHTML=nodesPageHTML();renderNodesPage();}
   else if(name==='prefs'){P.innerHTML=prefsPageHTML();bindPrefsPage();}
+  else if(name==='memory'){switchView('Memory');return;}
   else if(name==='appr'){P.innerHTML=apprPageHTML();bindApprPage();}
   else if(name==='skills'){P.innerHTML=skillsPageHTML();bindSkillsPage();}
   else if(name==='cron'){P.innerHTML=cronPageHTML();bindCronPage();}
@@ -497,20 +498,47 @@ function bindPrefsPage(){
 }
 
 /* ---- 审批 ---- */
+const APPR_MODES = [
+  { id:'all',    name:'全部都要审批', desc:'每次工具调用（读文件 / 写文件 / 命令）都弹窗确认' },
+  { id:'danger', name:'仅危险操作',   desc:'命中危险关键词时弹窗确认，其余直接放行（推荐）' },
+  { id:'none',   name:'默认通过',     desc:'不拦截，agent 直接执行所有操作' },
+];
+function apprMode(){
+  const c = state.apprCfg || {};
+  if (['all','danger','none'].includes(c.mode)) return c.mode;
+  return c.enabled ? (c.requireConfirm === false ? 'none' : 'danger') : 'none';
+}
 function apprPageHTML(){
+  const mode = apprMode();
   return pageHead('审批')+
-    '<div class="card"><div class="row"><div><div class="lbl">危险操作审批</div><div class="sub">任务命中危险关键词时需确认</div></div><button class="switch'+(state.apprCfg.enabled?' on':'')+'" id="swAppr"></button></div>'+
-    '<div class="mfield"><label>危险关键词（正则，每行一个）</label><textarea id="apprKw" rows="4" style="width:100%;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);font-size:12px;font-family:ui-monospace,Menlo,monospace">'+esc((state.apprCfg.dangerousKeywords||[]).join('\n'))+'</textarea></div>'+
+    '<div class="card">'+
+    '<div class="sub" style="margin-bottom:8px">agent 执行工具前的确认策略（对 Nova 内核与 codex 命令生效）</div>'+
+    APPR_MODES.map(m=>
+      '<div class="apprmode'+(mode===m.id?' on':'')+'" data-mode="'+m.id+'">'+
+      '<span class="apm-dot"></span><div style="flex:1"><div class="lbl">'+m.name+'</div><div class="sub">'+m.desc+'</div></div>'+
+      '</div>').join('')+
+    '<div class="mfield" id="apprKwWrap"><label>危险关键词（正则，每行一个，「仅危险操作」模式使用）</label><textarea id="apprKw" rows="4" style="width:100%;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);font-size:12px;font-family:ui-monospace,Menlo,monospace">'+esc((state.apprCfg.dangerousKeywords||[]).join('\n'))+'</textarea></div>'+
     '<button class="savebtn" id="saveAppr">保存审批配置</button><div class="savemsg" id="apprMsg">✓ 已保存</div></div>';
 }
 
 async function bindApprPage(){
-  try{const r=await api.approvals();state.apprCfg=await r;}catch{}
-  document.getElementById('swAppr').classList.toggle('on',!!state.apprCfg.enabled);
-  document.getElementById('swAppr').onclick=()=>{state.apprCfg.enabled=!state.apprCfg.enabled;document.getElementById('swAppr').classList.toggle('on',state.apprCfg.enabled)};
+  try{state.apprCfg=await api.approvals();}catch{}
+  els.settingsPage.innerHTML=apprPageHTML();
+  const modeSel=()=>document.querySelector('#viewSettings .apprmode.on')?.dataset.mode||'danger';
+  document.querySelectorAll('#viewSettings .apprmode').forEach(el=>{
+    el.onclick=()=>{
+      document.querySelectorAll('#viewSettings .apprmode').forEach(x=>x.classList.remove('on'));
+      el.classList.add('on');
+      const kw=document.getElementById('apprKwWrap');
+      if(kw)kw.style.display=el.dataset.mode==='danger'?'':'none';
+    };
+  });
+  const kwWrap=document.getElementById('apprKwWrap');
+  if(kwWrap)kwWrap.style.display=apprMode()==='danger'?'':'none';
   document.getElementById('saveAppr').onclick=async()=>{
+    state.apprCfg.mode=modeSel();
     state.apprCfg.dangerousKeywords=document.getElementById('apprKw').value.split('\n').map(s=>s.trim()).filter(Boolean);
-    const r=await api.putApprovals(state.apprCfg);
+    const r=await api.putApprovals({mode:state.apprCfg.mode,dangerousKeywords:state.apprCfg.dangerousKeywords});
     if(r.ok){document.getElementById('apprMsg').style.display='block';setTimeout(()=>document.getElementById('apprMsg').style.display='none',2000)}
   };
 }

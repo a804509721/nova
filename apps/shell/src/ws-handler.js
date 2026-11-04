@@ -124,8 +124,9 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         agents.stopDiscuss(convId);
         store.appendMessage(convId, { role: 'user', content: rawPrompt, at: Date.now(), model: modelCfg.id, mode: 'agent' });
         // 审批：基于用户原始输入(rawPrompt)检测，弹窗展示也显示原始输入，避免 skill 定义误报
+        // 仅"仅危险操作"模式在消息级拦截；全部都要审批在工具调用级逐次拦截
         const appr = skills.getApprovals();
-        if (appr.enabled && appr.requireConfirm) {
+        if (utils.approvalMode(appr) === 'danger') {
           const hit = findDanger(rawPrompt, appr.dangerousKeywords);
           if (hit) {
             store.setConversationStatus(convId, 'waiting');

@@ -10,15 +10,17 @@ import { connect, initHeartbeat, showRunning } from './ws.js';
 import { loadFiles, initProjects, loadProjects } from './views/files.js';
 import { initTasks } from './views/tasks.js';
 import { initMemory, loadMemory } from './views/memory.js';
-import { bindTerm } from './views/terminal.js';
-import { renderShelf } from './views/library.js';
+import { bindTerm, closeTermOverlay } from './views/terminal.js';
 import { initApps } from './views/apps.js';
+import { initSkillsView, loadMcpView, bindMemoryBack } from './views/extensions.js';
 
 /* Android 手机返回键：逐级返回 */
 function handleBack(){
   try{
     if(els.modal.classList.contains('show')){import('./modal.js').then(m=>m.closeModal());return true;}
     if(els.notifPanel.classList.contains('show')){els.notifPanel.classList.remove('show');return true;}
+    // 终端抽屉开着：先关终端
+    if(document.getElementById('viewTerm').classList.contains('active')){closeTermOverlay();return true;}
     // 设置页：先回设置菜单，再回聊天
     if(document.getElementById('viewSettings').classList.contains('active')){
       if(window.showSettingsMenu && els.settingsPage.style.display!=='none'){window.showSettingsMenu();return true;}
@@ -61,12 +63,12 @@ function init(){
   // 左侧导航
   document.getElementById('btnSide').onclick=()=>document.body.classList.toggle('panel-hidden');
   document.getElementById('tabSettings').onclick=()=>switchView('Settings');
-  document.getElementById('tabLibrary').onclick=()=>{switchView('Library');renderShelf();};
   document.getElementById('tabFiles').onclick=()=>switchView('Files');
   document.getElementById('tabTasks').onclick=()=>switchView('Tasks');
   document.getElementById('tabChat').onclick=()=>switchView('Chat');
+  document.getElementById('tabSkills').onclick=()=>{switchView('Skills');initSkillsView();};
+  document.getElementById('tabMcp').onclick=()=>{switchView('Mcp');loadMcpView();};
   document.getElementById('btnRunning').onclick=()=>showRunning();
-  document.getElementById('btnMemory').onclick=()=>switchView('Memory');
   bindTerm();
   initApps();
   // 设置视图关闭 → 回聊天
@@ -74,6 +76,7 @@ function init(){
   initTasks();
   initMemory();
   loadMemory();
+  bindMemoryBack();
   initProjects();
   loadProjects();
   // 数据加载

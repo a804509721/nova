@@ -159,31 +159,53 @@ def _tool_to_acp_schema(entry: Any) -> dict[str, Any]:
 # ═══════════════════════════════════════════════════════════════════════
 
 
-def _make_deny_guard(patterns: list[str]):
-    """Build an approval callback that refuses tool calls matching any pattern."""
+def _compile_patterns(patterns: list[str] | None) -> list[re.Pattern[str]]:
+    """Compile deny/confirm regex patterns, skipping invalid ones."""
     compiled: list[re.Pattern[str]] = []
-    for pattern in patterns:
+    for pattern in patterns or []:
         if not pattern:
             continue
         try:
             compiled.append(re.compile(pattern, re.IGNORECASE))
         except re.error:
             logger.warning("Ignoring invalid deny pattern: %s", pattern)
+    return compiled
+
+
+def _make_approval_guard(
+    server: "ACPServer", mode: str, patterns: list[str] | None, stream_id: str | None = None
+):
+    """Build an approval callback by mode.
+
+    - danger: 命中关键词的工具调用 → 弹窗询问客户端（交互审批）；未命中直接放行
+    - all:    所有工具调用都弹窗询问客户端
+    询问走 JSON-RPC 双向请求 chat/approvalRequest，客户端超时/不支持 → 拒绝。
+    """
+    compiled = _compile_patterns(patterns)
 
     async def _guard(tool_call: Any) -> bool:
         try:
             blob = json.dumps(getattr(tool_call, "arguments", {}), ensure_ascii=False)
         except Exception:
             blob = str(getattr(tool_call, "arguments", ""))
+        hit = None
         for regex in compiled:
             if regex.search(blob):
-                logger.warning(
-                    "Denied tool %s — matched pattern %s",
-                    getattr(tool_call, "name", "?"),
-                    regex.pattern,
-                )
-                return False
-        return True
+                hit = regex.pattern
+                break
+        if mode == "danger" and hit is None:
+            return True
+        if mode == "deny":
+            return hit is None  # 旧语义：命中直接拒绝，不询问
+        allowed = await server._ask_client_approval(
+            getattr(tool_call, "name", "?"), getattr(tool_call, "arguments", {}), hit, stream_id
+        )
+        if not allowed:
+            logger.warning(
+                "Tool %s not approved (mode=%s, hit=%s)",
+                getattr(tool_call, "name", "?"), mode, hit,
+            )
+        return allowed
 
     return _guard
 
@@ -212,6 +234,11 @@ class ACPServer:
 
         # Pending streaming tasks (chat_id → task)
         self._stream_tasks: dict[str, asyncio.Task[None]] = {}
+
+        # 双向 RPC：server→client 请求（交互审批）的待响应表
+        self._pending_approvals: dict[int, asyncio.Future[bool]] = {}
+        self._rpc_seq = 0
+        self._client_rpc_ok = False  # initialize 时由客户端声明
 
     # ── Lifecycle ─────────────────────────────────────────────────────
 
@@ -248,6 +275,8 @@ class ACPServer:
         auto_approve: bool = False,
         event_sink: Any = None,
         deny_patterns: list[str] | None = None,
+        approval_mode: str = "",
+        approval_stream: str | None = None,
     ) -> AgentRunLoop:
         """Build an AgentRunLoop from current settings."""
         assert self._settings is not None
@@ -275,8 +304,15 @@ class ACPServer:
         agent = AgentRunLoop(provider, self._tools, event_bus, memory, config)
         if event_sink is not None:
             agent.set_event_callback(event_sink)
-        if deny_patterns:
-            agent.set_approval_callback(_make_deny_guard(deny_patterns))
+        # 审批模式：all=全部工具调用都询问；danger=命中关键词才询问；none=全部放行
+        if approval_mode == "all":
+            config.approve_all = True
+            agent.set_approval_callback(_make_approval_guard(self, "all", deny_patterns, approval_stream))
+        elif approval_mode == "danger":
+            agent.set_approval_callback(_make_approval_guard(self, "danger", deny_patterns, approval_stream))
+        elif deny_patterns:
+            # 兼容旧调用：只传了 denyPatterns → 命中即拒绝（原 deny guard 行为）
+            agent.set_approval_callback(_make_approval_guard(self, "deny", deny_patterns))
         return agent
 
     # ── Request dispatch ──────────────────────────────────────────────
@@ -318,6 +354,8 @@ class ACPServer:
         """Handshake — return server info and capabilities."""
         await self.start()
         self._initialized = True
+        # 客户端声明支持双向 RPC（交互审批弹窗）才允许 chat/approvalRequest
+        self._client_rpc_ok = bool(params.get("interactive"))
         return {
             "protocolVersion": self.PROTOCOL_VERSION,
             "serverInfo": {
@@ -450,6 +488,7 @@ class ACPServer:
         auto_approve = params.get("autoApprove", False)
         session_id = params.get("sessionId")
         deny_patterns = params.get("denyPatterns") or None
+        approval_mode = params.get("approvalMode") or ""
 
         stream_id = str(uuid.uuid4())
 
@@ -467,6 +506,8 @@ class ACPServer:
                     auto_approve=auto_approve,
                     event_sink=_sink,
                     deny_patterns=deny_patterns,
+                    approval_mode=approval_mode,
+                    approval_stream=stream_id,
                 )
 
                 # Resume session
@@ -542,6 +583,41 @@ class ACPServer:
         notif = JSONRPCNotification(method=method, params=params)
         await self._write_message(notif.to_dict())
 
+    # ── 双向 RPC：交互审批（server → client 请求并等待响应）──────────
+
+    async def _ask_client_approval(
+        self, tool_name: str, arguments: Any, hit: str | None, stream_id: str | None = None
+    ) -> bool:
+        """向客户端（外壳）发起审批询问，等待批准；超时 120s 或客户端不支持 → 拒绝。"""
+        if not getattr(self, "_client_rpc_ok", False):
+            return False
+        loop = asyncio.get_event_loop()
+        self._rpc_seq += 1
+        rid = self._rpc_seq
+        fut: asyncio.Future[bool] = loop.create_future()
+        self._pending_approvals[rid] = fut
+        try:
+            await self._write_message({
+                "jsonrpc": "2.0",
+                "id": rid,
+                "method": "chat/approvalRequest",
+                "params": {
+                    "tool": tool_name,
+                    "arguments": arguments,
+                    "hit": hit,
+                    "streamId": stream_id,
+                },
+            })
+            return await asyncio.wait_for(fut, timeout=120)
+        except asyncio.TimeoutError:
+            logger.warning("Approval request %s timed out — denied", rid)
+            return False
+        except Exception:
+            logger.exception("Approval request failed")
+            return False
+        finally:
+            self._pending_approvals.pop(rid, None)
+
     # ── Transport: stdio ──────────────────────────────────────────────
 
     async def _read_message(self) -> JSONRPCRequest | None:
@@ -561,7 +637,10 @@ class ACPServer:
 
         try:
             data = json.loads(line)
-            return JSONRPCRequest.from_dict(data)
+            req = JSONRPCRequest.from_dict(data)
+            # 保留原始报文（client→server 的响应里 result 在原始 dict 上）
+            req.raw_data = data
+            return req
         except json.JSONDecodeError as exc:
             logger.warning("Invalid JSON on stdin: %s", exc)
             return None
@@ -583,6 +662,15 @@ class ACPServer:
             if req is None:
                 if not self._running:
                     break
+                continue
+
+            # client→server 的响应（无 method、有 id）：是审批请求的答复
+            if not req.method and req.id is not None:
+                fut = self._pending_approvals.get(req.id)
+                if fut and not fut.done():
+                    raw = getattr(req, "raw_data", {}) or {}
+                    result = raw.get("result") or {}
+                    fut.set_result(bool(result.get("approved")))
                 continue
 
             resp = await self.handle_request(req)

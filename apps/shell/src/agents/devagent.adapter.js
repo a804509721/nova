@@ -49,6 +49,9 @@ class AcpClient {
     this.proc.stdout.setEncoding('utf8');
     this.proc.stdout.on('data', (chunk) => this._onData(chunk));
 
+    // server→client 的请求（如交互审批 chat/approvalRequest）
+    this.onServerRequest = null;
+
     this.proc.stderr.setEncoding('utf8');
     this.proc.stderr.on('data', (chunk) => {
       this.stderrTail = (this.stderrTail + chunk).slice(-4000);
@@ -88,12 +91,25 @@ class AcpClient {
         this.pending.delete(msg.id);
         clearTimeout(entry.timer);
         entry.resolve(msg);
+      } else if (msg.id != null && msg.method && this.onServerRequest) {
+        // server 发起的请求（有 method 有 id）：回调拿结果后回写响应
+        Promise.resolve(this.onServerRequest(msg))
+          .then((result) => this.respond(msg.id, result))
+          .catch((err) => this.respond(msg.id, null, { code: -32603, message: String((err && err.message) || err) }));
       } else if (msg.method) {
         for (const fn of this.listeners) {
           try { fn(msg); } catch {}
         }
       }
     }
+  }
+
+  // 回写 server→client 请求的响应
+  respond(id, result, error) {
+    const payload = { jsonrpc: '2.0', id };
+    if (error) payload.error = error;
+    else payload.result = result === undefined ? {} : result;
+    try { this.proc.stdin.write(JSON.stringify(payload) + '\n'); } catch {}
   }
 
   request(method, params, timeoutMs = 30000) {
@@ -127,11 +143,22 @@ class AcpClient {
   }
 }
 
-module.exports = function createDevAgentAdapter({ config, utils }) {
+module.exports = function createDevAgentAdapter({ config, utils, getApprovals }) {
   const dangerKeywords = (config.dangerousKeywords || []).filter(Boolean);
   const clients = new Map();       // workspace::model -> AcpClient
   const sessions = new Map();      // convId -> devagent sessionId
   const cancels = new Map();       // convId -> () => void
+  const asksByStream = new Map();  // streamId -> ask(params)->Promise<bool>（内核交互审批回调）
+
+  // 审批模式：mode 优先；旧数据兼容 enabled+requireConfirm
+  function approvalMode() {
+    let cfg = {};
+    try { cfg = (typeof getApprovals === 'function' && getApprovals()) || {}; } catch {}
+    let mode = cfg.mode;
+    if (!mode) mode = cfg.enabled ? (cfg.requireConfirm === false ? 'none' : 'danger') : 'none';
+    const keywords = (cfg.dangerousKeywords && cfg.dangerousKeywords.length ? cfg.dangerousKeywords : dangerKeywords);
+    return { mode, keywords };
+  }
 
   function binPath() {
     if (process.env.DEVAGENT_ACP_BIN) return process.env.DEVAGENT_ACP_BIN;
@@ -159,13 +186,23 @@ module.exports = function createDevAgentAdapter({ config, utils }) {
     try { fs.mkdirSync(workspace, { recursive: true }); } catch {}
     client = new AcpClient({ bin: binPath(), cwd: workspace, env: buildEnv(mc) });
     client.onExit = () => { if (clients.get(key) === client) clients.delete(key); };
+    // 内核交互审批：chat/approvalRequest → 按 streamId 找到发起 run 的 ask 回调
+    client.onServerRequest = (msg) => {
+      if (msg.method !== 'chat/approvalRequest') {
+        return Promise.resolve().then(() => { throw new Error('method not found: ' + msg.method); });
+      }
+      const ask = asksByStream.get((msg.params || {}).streamId);
+      if (!ask) return Promise.resolve({ approved: false });
+      return Promise.resolve(ask(msg.params || {})).then((allow) => ({ approved: !!allow }));
+    };
     clients.set(key, client);
     return client;
   }
 
   async function ensureInit(client) {
     if (!client.inited) {
-      client.inited = client.request('initialize', {}, 60000);
+      // interactive:true 声明外壳支持双向 RPC（内核交互审批弹窗）
+      client.inited = client.request('initialize', { interactive: true }, 60000);
       client.inited.catch(() => { client.inited = null; });
     }
     const res = await client.inited;
@@ -199,6 +236,7 @@ module.exports = function createDevAgentAdapter({ config, utils }) {
       if (finished) return;
       finished = true;
       try { off(); } catch {}
+      if (handle.streamId) asksByStream.delete(handle.streamId);
       cancels.delete(convId);
       if (note) { try { onTool(note); } catch {} }
       try { onDone(code, elapsed()); } catch {}
@@ -265,19 +303,36 @@ module.exports = function createDevAgentAdapter({ config, utils }) {
         }
       });
 
+      // 审批：内核命中规则时发 chat/approvalRequest，这里转成前端审批弹窗（dangerHandler 通道）
+      const { mode, keywords } = approvalMode();
+      const askApproval = (p) => {
+        if (typeof dangerHandler !== 'function') return Promise.resolve(false);
+        return Promise.resolve(dangerHandler({
+          tool: p.tool || '',
+          args: typeof p.arguments === 'string' ? p.arguments : JSON.stringify(p.arguments || {}),
+          hit: p.hit || '',
+          reason: mode === 'all' ? '审批模式：全部工具调用都需要确认' : undefined,
+          convId: convId || null,
+        })).catch(() => false);
+      };
+
       try {
         const res = await client.request('chat/stream', {
           message: prompt,
           model: (mc && mc.model) || 'auto',
-          autoApprove: false,
-          denyPatterns: dangerKeywords,
+          autoApprove: mode === 'none',
+          approvalMode: mode,
+          ...(mode !== 'none' ? { denyPatterns: keywords } : {}),
           ...(convId && sessions.get(convId) ? { sessionId: sessions.get(convId) } : {}),
         }, 30000);
         if (res && res.error) {
           finish(-1, '✗ ' + (res.error.message || 'chat/stream 调用失败'));
           return;
         }
-        if (res && res.result && res.result.streamId) handle.streamId = res.result.streamId;
+        if (res && res.result && res.result.streamId) {
+          handle.streamId = res.result.streamId;
+          asksByStream.set(handle.streamId, askApproval);
+        }
       } catch (e) {
         finish(-1, '✗ ' + (e.message || e));
       }

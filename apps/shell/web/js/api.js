@@ -32,6 +32,7 @@ export const api = {
   hermesSkills:()=>getJSON('/api/hermes-skills'),
   approvals:()=>getJSON('/api/approvals'),
   putApprovals:(cfg)=>sendJSON('/api/approvals','PUT',cfg),
+  mcp:()=>getJSON('/api/mcp'),
   files:(path)=>getJSON('/api/files?path='+encodeURIComponent(path||'')),
   fileRead:(path)=>getJSON('/api/files/read?path='+encodeURIComponent(path)),
   tasks:()=>getJSON('/api/tasks'),

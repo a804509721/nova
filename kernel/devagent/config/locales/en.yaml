@@ -1,7 +1,7 @@
-# DevAgent English locale
+# Nova English locale
 app:
-  name: "DevAgent"
-  tagline: "AI Development Assistant"
+  name: "Nova"
+  tagline: "AI Workbench Assistant"
 
 tui:
   welcome: "Welcome to {app} TUI!"

@@ -157,7 +157,7 @@ ${prompt}`;
               // 危险命令审批闸：暂停后续解析，等审批结果；保留未解析数据在下一次输出时恢复
               if (dangerHandler && item.type === 'command_execution' && !pausedForApproval) {
                 const apprCfg = skills.getApprovals() || {};
-                const hit = (apprCfg.enabled && apprCfg.requireConfirm) ? findDanger(args, apprCfg.dangerousKeywords) : null;
+                const hit = (utils.approvalMode(apprCfg) === 'danger') ? findDanger(args, apprCfg.dangerousKeywords) : null;
                 if (hit) {
                   pausedForApproval = true;
                   try { proc.kill('SIGSTOP'); } catch {}
@@ -317,7 +317,7 @@ ${prompt}`;
 
   // ===== devagent 执行器（独立 Python 内核，走 ACP JSON-RPC over stdio）=====
   // 不把内核代码搬进知行的进程：devagent 崩了只死一个执行器，还能部署到远程节点。
-  const devagent = createDevAgentAdapter({ config, utils });
+  const devagent = createDevAgentAdapter({ config, utils, getApprovals: () => skills.getApprovals() });
   registerAgent('devagent', (mc, p, d, t, tc, o, conv, dh) =>
     devagent.run(mc, p, d, t, tc, o, conv, dh, currentProjectDir()));
 
@@ -507,7 +507,7 @@ function startRun(ws, modelCfg, prompt, convId) {
     const dangerHandler = info => new Promise(resolve => {
       const aid = 'ac' + Date.now() + Math.floor(Math.random() * 999);
       pendingApprovals.set(aid, { ws, prompt: info.args, model: modelCfg.id, convId, kind: 'command', resolve });
-      safeSend(ws, { type: 'approval', id: aid, prompt: info.args, reason: '命令命中危险关键词「' + info.hit + '」', command: true, convId });
+      safeSend(ws, { type: 'approval', id: aid, prompt: info.args, reason: info.reason || ('命令命中危险关键词「' + info.hit + '」'), command: true, convId });
       // 2 分钟未确认视为拒绝
       setTimeout(() => {
         if (pendingApprovals.has(aid)) { pendingApprovals.delete(aid); resolve(false); }
@@ -547,7 +547,7 @@ function startRun(ws, modelCfg, prompt, convId) {
       const dangerHandler = info => new Promise(resolve => {
         const aid = 'ac' + Date.now() + Math.floor(Math.random() * 999);
         pendingApprovals.set(aid, { ws, prompt: info.args, model: modelCfg.id, convId, kind: 'command', resolve });
-        safeSend(ws, { type: 'approval', id: aid, prompt: info.args, reason: '命令命中危险关键词「' + info.hit + '」', command: true, convId });
+        safeSend(ws, { type: 'approval', id: aid, prompt: info.args, reason: info.reason || ('命令命中危险关键词「' + info.hit + '」'), command: true, convId });
         setTimeout(() => { if (pendingApprovals.has(aid)) { pendingApprovals.delete(aid); resolve(false); } }, 120000);
       });
       const p = opts.noContext ? prompt : buildContext(convId, prompt);

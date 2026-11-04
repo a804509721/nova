@@ -24,6 +24,14 @@ module.exports = function createUtils(config) {
     return null;
   }
 
+  // 审批模式归一化：all=全部都要审批 / danger=仅危险操作 / none=默认通过
+  // 兼容旧数据（只有 enabled + requireConfirm）
+  function approvalMode(cfg) {
+    cfg = cfg || {};
+    if (cfg.mode === 'all' || cfg.mode === 'danger' || cfg.mode === 'none') return cfg.mode;
+    return cfg.enabled ? (cfg.requireConfirm === false ? 'none' : 'danger') : 'none';
+  }
+
   // 读取 JSON 文件，失败返回默认值
   function readJson(file, def) {
     try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return def; }
@@ -67,5 +75,5 @@ module.exports = function createUtils(config) {
     try { ws.send(JSON.stringify(obj)); } catch {}
   }
 
-  return { workspaceResolve, findDanger, readJson, writeJson, shellQuote, readBody, qp, json, safeSend };
+  return { workspaceResolve, findDanger, approvalMode, readJson, writeJson, shellQuote, readBody, qp, json, safeSend };
 };
