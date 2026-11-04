@@ -1,13 +1,13 @@
 // ============================================================
 // 知行 — HTTP 路由层
 // 只做分发：解析请求 → 调用 store / models / skills 服务 → JSON 响应
-// 依赖注入：factory({ config, store, models, skills, utils, indexHtml }) → httpServer
+// 依赖注入：factory({ config, store, models, skills, utils, getIndexHtml }) → httpServer
 // ============================================================
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
-module.exports = function createHttpRoutes({ config, store, models, skills, utils, indexHtml, tts, nodes, llm, plugins }) {
+module.exports = function createHttpRoutes({ config, store, models, skills, utils, getIndexHtml, indexHtml, tts, nodes, llm, plugins }) {
   const { readBody, qp, json, readJson, writeJson } = utils;
   // 对外 LLM 网关（octopus 协议端点 /v1/chat/completions + /v1/messages）
   const createGatewayEndpoints = require('./gateway-endpoints');
@@ -573,29 +573,45 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
         try {
           const sysMsg = {
             role: 'assistant',
-            content: '⟳ 工作台正在重启，服务将在几秒后恢复并在此报备。当前任务已按设计中断。',
+            content: '⟳ 工作台正在重启，服务将在一分钟内恢复并在此报备。当前任务已按设计中断。',
             at: Date.now(), model: 'system', mode: 'system', rc: 0,
           };
           store.appendMessage(convId, sysMsg);
           wsBroadcast({ type: 'chat_msg', convId, role: 'assistant', text: sysMsg.content, model: 'system', mode: 'system' });
         } catch {}
       }
-      const { spawn } = require('child_process');
-      // 交接：运行时生成 respawn.bat，detached cmd 执行它。
-      // 交接进程用 cmd 不用 node——WorkBuddy 后台任务通道会收割 detached node 子进程，
-      // cmd 实测能熬过父进程退出；真实终端/自启场景两者都行。
+      const { spawn, execSync } = require('child_process');
+      // 交接：运行时生成 respawn.bat，由【Windows 计划任务】拉起新壳。
+      // 为什么不用 detached cmd/node：WorkBuddy 等宿主的 Job Object 会收割
+      // 整棵子进程树（cmd 也逃不掉），旧壳一退交接进程跟着死。
+      // 计划任务注册进 Task Scheduler 服务后完全脱离本进程树，由服务拉起，
+      // 任何宿主环境都能闭环。注册失败才降级 detached cmd（真实终端场景能活）。
       const repoRoot = path.join(config.dataDir, '..');
       const batPath = path.join(config.dataDir, 'respawn.bat');
       const bat = [
         '@echo off',
-        'timeout /t 2 /nobreak >nul',
         'cd /d ' + repoRoot,
         'set NO_PROXY=api.deepseek.com,ark.cn-beijing.volces.com,.volces.com,127.0.0.1,localhost',
         'set no_proxy=api.deepseek.com,ark.cn-beijing.volces.com,.volces.com,127.0.0.1,localhost',
         '"' + process.execPath + '" start.js --no-open >> "' + path.join(config.dataDir, 'respawn.log') + '" 2>&1',
       ].join('\r\n');
       try { fs.writeFileSync(batPath, bat, 'ascii'); } catch {}
-      spawn('cmd', ['/c', batPath], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      let viaTask = false;
+      try {
+        if (process.platform === 'win32') {
+          // 同步注册：必须在本进程还活着时完成注册，服务才接管（schtasks 无秒级精度，最多等约 1 分钟）
+          const t = new Date(Date.now() + 60 * 1000);
+          const st = String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
+          execSync('schtasks /Create /F /TN NovaRespawn /SC ONCE /ST ' + st + ' /TR "cmd /c ' + batPath + '"',
+            { stdio: 'ignore', timeout: 5000 });
+          viaTask = true;
+        }
+      } catch (e) {
+        console.log('[nova] schtasks 注册失败，降级 detached cmd：' + (e.message || e));
+      }
+      if (!viaTask) {
+        spawn('cmd', ['/c', batPath], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      }
       json(res, 200, { ok: true, restarting: true, convId });
       console.log('[nova] 收到重启请求（会话 ' + (convId || '-') + '），交接进程 2 秒后拉起新壳');
       setTimeout(() => { try { process.exit(0); } catch {} }, 400);
@@ -667,7 +683,7 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
     // ===== 静态文件 =====
     if (urlPath === '/' || urlPath === '/index.html') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store, no-cache, must-revalidate' });
-      res.end(indexHtml);
+      res.end(typeof getIndexHtml === 'function' ? getIndexHtml() : (indexHtml || ''));
       return;
     }
     let filePath = path.join(config.webDir, urlPath);

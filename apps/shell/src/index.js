@@ -23,12 +23,21 @@ const store = require('../store');
 const { createPluginLoader } = require('./plugin-loader');
 
 // 读取前端单页，注入运行时鉴权令牌（占位符 __ZHIXING_TOKEN__）
-// 每次启动生成一个版本号，注入到 CSS/JS 引用（?v=...）强制刷新 WebView 缓存
-let indexHtml = '';
+// 每次启动生成一个版本号，注入到 CSS/JS 引用（?v=...）强制刷新 WebView 缓存。
+// 模板按请求实时读盘：改前端 HTML 即时生效，不必重启服务；读失败时沿用上一份可用模板。
 const buildVer = Date.now().toString(36);
-try { indexHtml = fs.readFileSync(config.webDir + '/index.html', 'utf8'); } catch (e) { console.log('[nova] 读取 index.html 失败:', e.message); }
-indexHtml = indexHtml.replace('__ZHIXING_TOKEN__', config.authToken);
-indexHtml = indexHtml.replace(/__ZHIXING_VER__/g, buildVer);
+let cachedIndexHtml = '';
+function getIndexHtml() {
+  try {
+    cachedIndexHtml = fs.readFileSync(config.webDir + '/index.html', 'utf8')
+      .replace('__ZHIXING_TOKEN__', config.authToken)
+      .replace(/__ZHIXING_VER__/g, buildVer);
+  } catch (e) {
+    if (!cachedIndexHtml) console.log('[nova] 读取 index.html 失败:', e.message);
+  }
+  return cachedIndexHtml;
+}
+getIndexHtml();
 console.log('[nova] 前端构建版本:', buildVer);
 
 // ===== 核心骨架装配 =====
@@ -58,7 +67,7 @@ const pluginsHub = createPluginLoader({
 pluginsHub.loadAll();
 
 // http-routes 需要 indexHtml + tts + nodes + pluginsHub
-const httpServer = createHttpRoutes({ config, store, models, skills, utils, indexHtml, tts: ttsService, nodes, llm, plugins: pluginsHub, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} } });
+const httpServer = createHttpRoutes({ config, store, models, skills, utils, getIndexHtml, tts: ttsService, nodes, llm, plugins: pluginsHub, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} } });
 wsHandler.setPlugins && wsHandler.setPlugins(pluginsHub);
 
 wsHandler.attachWss(httpServer);
@@ -76,7 +85,11 @@ httpServer.listen(config.listenPort, config.listenHost, () => {
   try {
     const m = JSON.parse(fs.readFileSync(markerFile, 'utf8'));
     fs.unlinkSync(markerFile);
-    if (!m || !m.convId || Date.now() - (m.ts || 0) > 120000) return; // 不是 2 分钟内的重启，忽略
+    if (!m || !m.convId || Date.now() - (m.ts || 0) > 180000) { // 不是 3 分钟内的重启，忽略
+      // 计划任务拉的壳若错过窗口，也要清掉一次性任务，避免下次误触发
+      if (process.platform === 'win32') { try { require('child_process').exec('schtasks /Delete /F /TN NovaRespawn', { stdio: 'ignore' }); } catch {} }
+      return;
+    }
     store.appendMessage(m.convId, {
       role: 'assistant',
       content: '✅ 工作台已重启完成，配置已生效。本轮对话因重启中断，如需继续直接说。',
@@ -93,5 +106,7 @@ httpServer.listen(config.listenPort, config.listenHost, () => {
       });
     } catch {}
     console.log('[nova] 重启完成已报备到会话 ' + m.convId);
+    // 清理一次性计划任务（报备完成，NovaRespawn 的使命结束）
+    if (process.platform === 'win32') { try { require('child_process').exec('schtasks /Delete /F /TN NovaRespawn', { stdio: 'ignore' }); } catch {} }
   } catch {}
 })();
