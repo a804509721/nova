@@ -6,8 +6,9 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { resolveInside } = require('./path-guard');
 
-module.exports = function createHttpRoutes({ config, store, models, skills, utils, getIndexHtml, indexHtml, tts, nodes, llm, plugins }) {
+module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, getIndexHtml, indexHtml, tts, nodes, llm, plugins }) {
   const { readBody, qp, json, readJson, writeJson } = utils;
   // 对外 LLM 网关（octopus 协议端点 /v1/chat/completions + /v1/messages）
   const createGatewayEndpoints = require('./gateway-endpoints');
@@ -21,74 +22,9 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
     if (!cur) return config.defaultProject;
     return path.join(config.defaultProject, cur.dir || cur.id);
   }
-  // 项目内路径安全解析（禁止越界到当前项目根之外）
+  // 项目内路径安全解析（禁止越界到当前项目根之外，规则见 path-guard.js）
   function projectResolve(p) {
-    const root = currentProjectRoot();
-    const abs = path.resolve(root, String(p || '').replace(/^\/+/, ''));
-    if (abs !== root && !abs.startsWith(root + path.sep)) return null;
-    return abs;
-  }
-
-  // ===== MCP 服务列表（只读）：解析内核配置的 mcp_servers 段 =====
-  // 来源：~/.hermes/config.yaml（共享）+ ~/.devagent/config.yaml（专属覆盖）
-  // 轻量行解析，不引 yaml 依赖：只认 "  name:\n    key: value" 两层结构
-  function listMcpServers() {
-    const sources = [
-      { file: path.join(process.env.HOME || process.env.USERPROFILE || '', '.hermes', 'config.yaml'), label: '共享配置' },
-      { file: path.join(process.env.HOME || process.env.USERPROFILE || '', '.devagent', 'config.yaml'), label: '内核专属' },
-    ];
-    const out = [];
-    for (const src of sources) {
-      let text = '';
-      try { text = fs.readFileSync(src.file, 'utf8'); } catch { continue; }
-      const lines = text.split(/\r?\n/);
-      let i = 0;
-      // 找顶层 mcp_servers: 段
-      while (i < lines.length && !/^mcp_servers:\s*$/.test(lines[i])) i++;
-      if (i >= lines.length) continue;
-      i++;
-      // 遍历段内的二级键（服务名），直到顶层键结束
-      while (i < lines.length) {
-        const line = lines[i];
-        if (line && !/^\s/.test(line)) break; // 下一顶层键 → 段结束
-        const nameMatch = line.match(/^ {2}([^\s#][^:]*):\s*$/);
-        if (nameMatch) {
-          const name = nameMatch[1].trim();
-          const cfg = {};
-          i++;
-          while (i < lines.length) {
-            const l2 = lines[i];
-            if (l2 && !/^\s/.test(l2)) break;
-            const sub = l2.match(/^ {4}([A-Za-z_]+):\s*(.*)$/);
-            if (!sub) { i++; continue; }
-            const [, k, v] = sub;
-            if (k === 'command' || k === 'url') cfg[k] = v.replace(/^['"]|['"]$/g, '').trim();
-            else if (k === 'args') {
-              // 行内数组 [a, b] 或后续 "- x" 列表
-              const inline = v.match(/^\[(.*)\]$/);
-              if (inline) cfg.args = inline[1].split(',').map(s => s.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean);
-              else if (v.trim()) { cfg.args = [v.replace(/^['"]|['"]$/g, '')]; }
-              else {
-                cfg.args = [];
-                i++;
-                while (i < lines.length) {
-                  const li = lines[i].match(/^ {6}-\s*(.+)$/);
-                  if (!li) break;
-                  cfg.args.push(li[1].trim().replace(/^['"]|['"]$/g, ''));
-                  i++;
-                }
-                continue;
-              }
-            }
-            i++;
-          }
-          out.push({ name, command: cfg.command || '', url: cfg.url || '', args: cfg.args || [], source: src.label });
-          continue;
-        }
-        i++;
-      }
-    }
-    return { servers: out };
+    return resolveInside(currentProjectRoot(), p);
   }
 
   // ---- 鉴权与跨站防护 --------------------------------------------------
@@ -119,7 +55,8 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
     catch { return ''; }
   }
 
-  const server = http.createServer(async (req, res) => {
+  // 包一层统一兜底：任何一个路由里的同步抛错都不许拖垮整个工作台进程
+  async function handle(req, res) {
     const origin = req.headers.origin;
     if (origin && !allowedOrigin(origin)) {
       json(res, 403, { error: '跨站来源不被允许' });
@@ -157,6 +94,74 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
     // ===== 小说工作台 / dsh / 书架反代：已插件化，见 plugins/proxies（配置驱动，早期分发）=====
 
     // ===== 会话 API =====
+    // ===== 命令注册表 / 真实用量 / 事件流 / 会话分支导出 =====
+    if (urlPath === '/api/commands' && method === 'GET') {
+      json(res, 200, { commands: commands ? commands.list() : [] }); return;
+    }
+    if (urlPath === '/api/commands/run' && method === 'POST') {
+      if (!commands) { json(res, 500, { error: '命令注册表未就绪' }); return; }
+      const b = await readBody(req);
+      const r = await commands.run(b.id, { convId: b.convId || null });
+      json(res, r.ok ? 200 : 400, r); return;
+    }
+    if (urlPath === '/api/insights' && method === 'GET') {
+      json(res, 200, storeV2.getInsights(qp(req.url).convId || null)); return;
+    }
+    if (urlPath === '/api/events' && method === 'GET') {
+      const q = qp(req.url);
+      const opts = { limit: Number(q.limit) || 500 };
+      if (q.type) opts.types = String(q.type).split(',');
+      if (q.since) opts.since = Number(q.since);
+      if (q.until) opts.until = Number(q.until);
+      json(res, 200, { events: storeV2.getTimeline(q.convId || null, opts) }); return;
+    }
+    if (urlPath.startsWith('/api/conversations/') && urlPath.endsWith('/fork') && method === 'POST') {
+      const id = urlPath.split('/')[3];
+      const b = await readBody(req);
+      const nc = storeV2.forkConversation(id, { atMsgId: b.atMsgId || null });
+      json(res, nc ? 200 : 404, nc || { error: '会话不存在' }); return;
+    }
+    if (urlPath.startsWith('/api/conversations/') && urlPath.endsWith('/export') && method === 'GET') {
+      const id = urlPath.split('/')[3];
+      const out = storeV2.exportConversation(id, qp(req.url).format);
+      if (!out) { json(res, 404, { error: '会话不存在' }); return; }
+      // HTTP header 只允许 ASCII；中文标题用 RFC 5987 filename* 传递
+      const asciiName = out.filename.replace(/[^\x20-\x7E]/g, '_');
+      res.writeHead(200, {
+        'Content-Type': out.format === 'json' ? 'application/json; charset=utf-8' : 'text/markdown; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="' + asciiName + '"; filename*=UTF-8\'\'' + encodeURIComponent(out.filename),
+      });
+      res.end(out.content); return;
+    }
+    if (urlPath === '/api/integrations' && method === 'GET') {
+      json(res, 200, { integrations: integrations.list() }); return;
+    }
+    if (urlPath === '/api/integrations' && method === 'PUT') {
+      const b = await readBody(req);
+      json(res, 200, { ok: true, config: integrations.save(b) }); return;
+    }
+    if (urlPath === '/api/integrations/check' && method === 'GET') {
+      json(res, 200, { integrations: await integrations.check() }); return;
+    }
+    if (urlPath === '/api/mcp/probe' && method === 'POST') {
+      json(res, 200, await mcp.probeAll()); return;
+    }
+    if (urlPath.startsWith('/api/mcp/') && urlPath.endsWith('/enabled') && method === 'PUT') {
+      const name = decodeURIComponent(urlPath.split('/')[3]);
+      const b = await readBody(req);
+      json(res, 200, mcp.setEnabled(name, !!b.enabled)); return;
+    }
+    if (urlPath === '/api/approval-grants' && method === 'GET') {
+      json(res, 200, agents && agents.approvalGrants ? agents.approvalGrants.list() : { always: [], sessions: {} }); return;
+    }
+    if (urlPath === '/api/approval-grants' && method === 'DELETE') {
+      if (agents && agents.approvalGrants) agents.approvalGrants.clear();
+      json(res, 200, { ok: true }); return;
+    }
+    if (urlPath === '/api/plugins/reload' && method === 'POST') {
+      json(res, 200, plugins.reloadAll()); return;
+    }
+
     if (urlPath === '/api/conversations' && method === 'GET') { json(res, 200, store.listConversations()); return; }
     if (urlPath === '/api/conversations' && method === 'POST') {
       const b = await readBody(req);
@@ -499,7 +504,22 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
       return;
     }
 
+    if (urlPath === '/api/files/write' && method === 'PUT') {
+      const b = await readBody(req);
+      const abs = projectResolve(b.path || '');
+      if (!abs) { json(res, 403, { error: '路径越界' }); return; }
+      const content = String(b.content || '');
+      try {
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.writeFileSync(abs, content, 'utf8');
+        store.emitEvent('file.write', b.convId || null, { path: b.path, bytes: content.length });
+        json(res, 200, { ok: true, path: b.path, size: content.length });
+      } catch (e) { json(res, 500, { error: '写入失败: ' + e.message }); }
+      return;
+    }
+
     // ===== 工作区原始文件（视频/图片/音频等媒体，文件页播放用） =====
+
     if (urlPath === '/api/raw' && method === 'GET') {
       const p = qp(req.url).path || '';
       const abs = projectResolve(p);
@@ -541,7 +561,7 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
       const next = {
         mode: ['all', 'danger', 'none'].includes(b.mode) ? b.mode : utils.approvalMode(cur),
         enabled: ['all', 'danger'].includes(b.mode) ? true : (b.mode === 'none' ? false : !!b.enabled),
-        requireConfirm: true,
+        requireConfirm: ['all', 'danger'].includes(b.mode),
         dangerousKeywords: Array.isArray(b.dangerousKeywords) ? b.dangerousKeywords.filter(Boolean) : cur.dangerousKeywords,
       };
       skills.saveApprovals(next);
@@ -549,9 +569,10 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
       return;
     }
 
-    // ===== MCP 服务列表（读内核配置：~/.hermes/config.yaml + ~/.devagent/config.yaml）=====
+    // ===== MCP 服务列表（真连客户端；未配置时明确返回 configured:false）=====
     if (urlPath === '/api/mcp' && method === 'GET') {
-      json(res, 200, listMcpServers());
+      const servers = mcp.listServers();
+      json(res, 200, { servers, configured: servers.length > 0, configPath: integrations.read().mcp || null });
       return;
     }
 
@@ -697,6 +718,14 @@ module.exports = function createHttpRoutes({ config, store, models, skills, util
       const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
       res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream', 'Cache-Control': 'no-store, no-cache, must-revalidate' });
       res.end(data);
+    });
+  }
+
+  const server = http.createServer((req, res) => {
+    Promise.resolve(handle(req, res)).catch((e) => {
+      console.error('[http] 未处理异常:', e.stack || e.message);
+      if (!res.headersSent) json(res, 500, { error: '内部错误: ' + (e.message || String(e)) });
+      else { try { res.end(); } catch {} }
     });
   });
 

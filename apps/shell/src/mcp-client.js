@@ -1,0 +1,202 @@
+// ============================================================
+// Nova — MCP 真实客户端
+//
+// 旧的 /api/mcp 只把 ~/.hermes/config.yaml 里的文本解析出来做「只读展示」，
+// 从不连接服务。这里实现最小可用 stdio MCP 客户端：spawn → initialize →
+// notifications/initialized → tools/list，并支持按服务启停（状态持久化）。
+//
+// 协议：JSON-RPC 2.0，stdio 上每行一条 JSON。整体超时 6 秒后强杀进程，
+// 避免未启动的服务把工作台挂住。
+// ============================================================
+const fs = require('fs');
+const path = require('path');
+const { spawn } = require('child_process');
+
+module.exports = function createMcpClient({ config, integrations }) {
+  const stateFile = path.join(config.dataDir, 'mcp-state.json');
+
+  function readState() {
+    try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { return {}; }
+  }
+  function writeState(s) {
+    if (!fs.existsSync(config.dataDir)) fs.mkdirSync(config.dataDir, { recursive: true });
+    const tmp = stateFile + '.tmp-' + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify(s, null, 2), 'utf8');
+    fs.renameSync(tmp, stateFile);
+  }
+  function setEnabled(name, on) {
+    const s = readState();
+    s[name] = { enabled: !!on, at: Date.now() };
+    writeState(s);
+    return { name, enabled: !!on };
+  }
+  function isEnabled(name) {
+    const s = readState();
+    return !s[name] || s[name].enabled !== false;
+  }
+
+  // 轻量 YAML 行解析：只认 "  name:\n    key: value" 两层结构，与旧实现一致
+  function parseServers() {
+    const cfg = integrations ? integrations.read() : {};
+    const files = cfg.mcp ? [cfg.mcp] : integrations.defaultMcpPaths();
+    const out = [];
+    for (const file of files) {
+      let text = '';
+      try { text = fs.readFileSync(file, 'utf8'); } catch { continue; }
+      const lines = text.split(/\r?\n/);
+      let i = 0;
+      while (i < lines.length && !/^mcp_servers:\s*$/.test(lines[i])) i++;
+      if (i >= lines.length) continue;
+      i++;
+      while (i < lines.length) {
+        const line = lines[i];
+        if (line && !/^\s/.test(line)) break;
+        const nm = line.match(/^ {2}([^\s#][^:]*):\s*$/);
+        if (nm) {
+          const name = nm[1].trim();
+          const c = {};
+          i++;
+          while (i < lines.length) {
+            const l2 = lines[i];
+            if (l2 && !/^\s/.test(l2)) break;
+            const sub = l2.match(/^ {4}([A-Za-z_]+):\s*(.*)$/);
+            if (!sub) { i++; continue; }
+            const [, k, v] = sub;
+            if (k === 'command' || k === 'url') c[k] = v.replace(/^['"]|['"]$/g, '').trim();
+            else if (k === 'args') {
+              const inline = v.match(/^\[(.*)\]$/);
+              if (inline) c.args = inline[1].split(',').map(s => s.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean);
+              else if (v.trim()) c.args = [v.replace(/^['"]|['"]$/g, '')];
+              else {
+                c.args = [];
+                i++;
+                while (i < lines.length) {
+                  const li = lines[i].match(/^ {6}-\s*(.+)$/);
+                  if (!li) break;
+                  c.args.push(li[1].trim().replace(/^['"]|['"]$/g, ''));
+                  i++;
+                }
+                continue;
+              }
+            } else if (k === 'env' || k === 'cwd') c[k] = v.trim();
+            i++;
+          }
+          out.push({ name, command: c.command || '', url: c.url || '', args: c.args || [], cwd: c.cwd || '', source: file });
+          continue;
+        }
+        i++;
+      }
+    }
+    return out;
+  }
+
+  function listServers() {
+    return parseServers().map(s => ({
+      ...s,
+      enabled: isEnabled(s.name),
+      transport: s.command ? 'stdio' : s.url ? 'http' : 'none',
+    }));
+  }
+
+  function probeHttp(url) {
+    return new Promise((resolve) => {
+      if (!url) return resolve({ ok: false, tools: [], error: '未配置 url' });
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 4000);
+      fetch(url, { signal: ctl.signal })
+        .then(r => { clearTimeout(t); resolve({ ok: r.status < 500, tools: [], error: r.status >= 500 ? 'HTTP ' + r.status : null }); })
+        .catch(e => { clearTimeout(t); resolve({ ok: false, tools: [], error: e.message || '不可达' }); });
+    });
+  }
+
+  function probeStdio(server) {
+    return new Promise((resolve) => {
+      if (!server.command) return resolve({ ok: false, tools: [], error: '未配置 command' });
+      let proc;
+      try {
+        proc = spawn(server.command, server.args || [], {
+          cwd: server.cwd || process.cwd(),
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: { ...process.env },
+          shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(server.command),
+        });
+      } catch (e) { return resolve({ ok: false, tools: [], error: e.message }); }
+
+      let buf = '';
+      let stderr = '';
+      let done = false;
+      const pending = new Map();
+      let nextId = 1;
+
+      const finish = (r) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try { proc.kill(); } catch {}
+        resolve(r);
+      };
+      const timer = setTimeout(() => finish({ ok: false, tools: [], error: '连接超时（6s）' + (stderr ? '：' + stderr.slice(0, 120) : '') }), 6000);
+
+      function send(method, params, expectResponse) {
+        const id = nextId++;
+        const msg = { jsonrpc: '2.0', method, params: params || {} };
+        if (expectResponse) { msg.id = id; pending.set(id, method); }
+        try { proc.stdin.write(JSON.stringify(msg) + '\n'); } catch (e) { finish({ ok: false, tools: [], error: e.message }); }
+        return id;
+      }
+
+      proc.stdout.setEncoding('utf8');
+      proc.stdout.on('data', (chunk) => {
+        buf += chunk;
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line) continue;
+          let msg;
+          try { msg = JSON.parse(line); } catch { continue; }
+          if (msg.id !== undefined && pending.has(msg.id)) {
+            const method = pending.get(msg.id);
+            pending.delete(msg.id);
+            if (msg.error) { finish({ ok: false, tools: [], error: String(msg.error.message || msg.error) }); return; }
+            if (method === 'initialize') {
+              send('notifications/initialized', {}, false);
+              send('tools/list', {}, true);
+            } else if (method === 'tools/list') {
+              const tools = (msg.result && msg.result.tools) || [];
+              finish({ ok: true, tools: tools.map(t => ({ name: t.name, description: t.description || '' })), error: null });
+            }
+          }
+        }
+      });
+      proc.stderr.on('data', c => { stderr += String(c).slice(0, 400); });
+      proc.on('error', e => finish({ ok: false, tools: [], error: e.message }));
+      proc.on('exit', (code) => { if (!done) finish({ ok: false, tools: [], error: '进程退出 code=' + code + (stderr ? '：' + stderr.slice(0, 120) : '') }); });
+
+      send('initialize', {
+        protocolVersion: '2024-11-05',
+        capabilities: {},
+        clientInfo: { name: 'nova-workbench', version: '1.0' },
+      }, true);
+    });
+  }
+
+  async function probeAll() {
+    const servers = listServers();
+    const results = [];
+    for (const s of servers) {
+      if (!s.enabled) { results.push({ name: s.name, ok: false, disabled: true, tools: [], error: '已停用' }); continue; }
+      if (!s.command && !s.url) { results.push({ name: s.name, ok: false, tools: [], error: '未配置 command / url' }); continue; }
+      const r = s.transport === 'http' ? await probeHttp(s.url) : await probeStdio(s);
+      results.push({ name: s.name, transport: s.transport, source: s.source, ...r });
+    }
+    return {
+      configured: servers.length,
+      connected: results.filter(r => r.ok).length,
+      toolCount: results.reduce((a, r) => a + (r.tools || []).length, 0),
+      servers: results,
+    };
+  }
+
+  return { parseServers, listServers, probeAll, setEnabled, isEnabled, stateFile };
+};

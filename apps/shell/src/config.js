@@ -54,7 +54,7 @@ const config = {
   webDir: WEB_DIR,
 
   // 服务监听
-  listenPort: 53888,
+  listenPort: Number(process.env.NOVA_PORT || process.env.PORT || 53888) || 53888,
   listenHost: process.env.LISTEN_HOST || '127.0.0.1',
 
   // 远程 agent 节点 WS 路径（节点通过该路径连回知行，复用主端口）
@@ -62,7 +62,7 @@ const config = {
   // 节点鉴权令牌：默认用主令牌；可用 ZHIXING_NODE_TOKEN 单独指定
   nodeToken: process.env.ZHIXING_NODE_TOKEN || process.env.ZHIXING_TOKEN || '',
 
-  // 鉴权令牌：每次启动随机生成，注入前端 __ZHIXING_TOKEN__ 占位符
+  // 鉴权令牌：每次启动随机生成，注入前端 __ZHIXING_TOKEN__ 模板标记
   authToken: process.env.ZHIXING_TOKEN || cryptoRandom(32),
 
   // 对外 LLM 网关：默认关闭。启用必须显式给 GATEWAY_ENABLED=1 + GATEWAY_TOKEN，
@@ -73,20 +73,19 @@ const config = {
   envSecrets,
   // 允许跨站调用的来源白名单；默认只允许同源
   allowedOrigins: (process.env.NOVA_ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean),
+  // 审批等待上限；不再是写死的 120s 硬拒绝
+  approvalTimeoutMs: Number(process.env.NOVA_APPROVAL_TIMEOUT_MS) || 10 * 60 * 1000,
 
   // agent 二进制
-  codexBin: process.env.CODEX_BIN || '/home/ubuntu/.npm-global/bin/codex',
-  hermesBin: process.env.HERMES_BIN || (fs.existsSync('/home/ubuntu/hermes-agent/venv/bin/hermes')
-    ? '/home/ubuntu/hermes-agent/venv/bin/hermes'
-    : path.join(os.homedir(), '.local', 'bin', 'hermes')),
-  dshBin: process.env.DSH_BIN || ('/home/ubuntu/.nvm/versions/node/v22.23.2/bin/node --expose-internals '
-    + '/usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js --profile headless'),
+  codexBin: process.env.CODEX_BIN || path.join(os.homedir(), '.npm-global', 'bin', 'codex'),
+  hermesBin: process.env.HERMES_BIN || 'hermes',
+  dshBin: process.env.DSH_BIN || 'dsh',
   // devagent 执行器（仓库自带 Python 内核，ACP stdio）
   devagentBin: process.env.DEVAGENT_ACP_BIN || resolveKernelBin('devagent-acp'),
 
   // 工作区 / 技能目录
   defaultProject: process.env.NOVA_WORKSPACE || path.join(ROOT_DIR, 'workspace'),
-  hermesSkillsDir: path.join(process.env.HOME || '/root', '.hermes', 'skills'),
+  hermesSkillsDir: path.join(os.homedir(), '.hermes', 'skills'),
 
   // 内核根目录（供诊断页/protocol 文档引用）
   rootDir: ROOT_DIR,

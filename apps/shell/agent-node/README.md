@@ -36,7 +36,7 @@
 | ZHIXING_TOKEN | 知行令牌，**必须填** | 空 |
 | NODE_ID | 节点唯一 id | node-1 |
 | NODE_NAME | 显示名 | 远程节点1 |
-| HERMES_BIN | hermes 路径 | /home/ubuntu/hermes-agent/venv/bin/hermes |
+| HERMES_BIN | hermes 路径 | hermes（PATH 中查找，或填目标机器实际路径） |
 | CODEX_BIN | codex 路径 | codex |
 | OPENCLAW_BIN | openclaw 路径 | openclaw |
 | WORKDIR | 本节点工作目录 | 当前目录 |

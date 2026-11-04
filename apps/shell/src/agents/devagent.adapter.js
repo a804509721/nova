@@ -143,12 +143,14 @@ class AcpClient {
   }
 }
 
-module.exports = function createDevAgentAdapter({ config, utils, getApprovals }) {
+module.exports = function createDevAgentAdapter({ config, utils, getApprovals, storeV2, emitEvent }) {
   const dangerKeywords = (config.dangerousKeywords || []).filter(Boolean);
   const clients = new Map();       // workspace::model -> AcpClient
   const sessions = new Map();      // convId -> devagent sessionId
   const cancels = new Map();       // convId -> () => void
   const asksByStream = new Map();  // streamId -> ask(params)->Promise<bool>（内核交互审批回调）
+  const toolStarts = new Map();    // toolCall id -> 起始时间，用于真实耗时
+  const E = (type, convId, data) => { try { if (typeof emitEvent === 'function') emitEvent(type, convId, data); } catch {} };
 
   // 审批模式：mode 优先；旧数据兼容 enabled+requireConfirm
   function approvalMode() {
@@ -275,10 +277,15 @@ module.exports = function createDevAgentAdapter({ config, utils, getApprovals })
     const handle = {
       cancel: (reason) => {
         if (finished) return;
+        // 通知内核取消对应的 stream，否则 Python 侧仍会跑完并继续写工具/流事件
+        if (handle.streamId && handle._client && handle._client.alive) {
+          try { handle._client.request('chat/cancel', { streamId: handle.streamId }, 5000).catch(() => {}); } catch {}
+        }
         finished = true;
         try { off(); } catch {}
         if (client && client.activeRuns) client.activeRuns.delete(handle);
         cancels.delete(convId);
+        E('run.cancelled', convId, { reason: reason || '⏹ 已停止', streamId: handle.streamId || null });
         finish(-1, reason || '⏹ 已停止');
       },
       kill: () => handle.cancel(),
@@ -310,6 +317,9 @@ module.exports = function createDevAgentAdapter({ config, utils, getApprovals })
             break;
           case 'chat/toolCall': {
             const brief = preview(p.arguments);
+            const tid = p.id || p.name;
+            toolStarts.set(tid, Date.now());
+            E('tool_call', convId, { tcId: tid, tool: p.name, at: p.at || Date.now(), status: 'running', runId: handle.streamId || null });
             try { onTool(`▸ ${p.name}${brief ? ' ' + brief : ''}`); } catch {}
             if (onToolCall) { try { onToolCall({ tool: p.name, args: brief }); } catch {} }
             break;
@@ -323,10 +333,36 @@ module.exports = function createDevAgentAdapter({ config, utils, getApprovals })
             for (const line of checks.slice(0, 3)) {
               try { onTool(`  ${line}`); } catch {}
             }
+            const tid = p.id || p.name;
+            const t0 = toolStarts.get(tid);
+            toolStarts.delete(tid);
+            E('tool_result', convId, {
+              tcId: tid, tool: p.name, at: p.at || Date.now(),
+              status: p.status || (p.is_error ? 'error' : 'done'),
+              durationMs: t0 ? Date.now() - t0 : null,
+              diff: checks.filter(l => l.startsWith('[影响面]')).join(' | ') || null,
+              isError: !!p.is_error, runId: handle.streamId || null,
+            });
             break;
           }
           case 'chat/streamDone':
-            if (p.sessionId && convId) sessions.set(convId, p.sessionId);
+            if (p.sessionId && convId) {
+              sessions.set(convId, p.sessionId);
+              try { if (storeV2) storeV2.setSessionId(convId, p.sessionId); } catch {}
+            }
+            if (p.usage && convId) {
+              const u = p.usage || {};
+              E('usage', convId, {
+                inTokens: Number(u.input_tokens) || 0,
+                outTokens: Number(u.output_tokens) || 0,
+                totalTokens: Number(u.total_tokens) || 0,
+                cost: Number(u.estimated_cost) || 0,
+                latencyMs: Date.now() - started,
+                model: (mc && mc.model) || null,
+                source: 'kernel', runId: handle.streamId || null,
+              });
+            }
+            E('run.done', convId, { rc: 0, elapsedMs: Date.now() - started, runId: handle.streamId || null });
             finish(0);
             break;
           case 'chat/streamError':
@@ -350,6 +386,12 @@ module.exports = function createDevAgentAdapter({ config, utils, getApprovals })
         })).catch(() => false);
       };
 
+      let resumeSid = convId ? sessions.get(convId) : null;
+      if (!resumeSid && convId && storeV2) {
+        try { resumeSid = storeV2.getSessionId(convId); } catch {}
+        if (resumeSid) sessions.set(convId, resumeSid);
+      }
+      E('run.start', convId, { model: (mc && mc.model) || null, workspace: cwd });
       try {
         const res = await client.request('chat/stream', {
           message: prompt,
@@ -357,7 +399,7 @@ module.exports = function createDevAgentAdapter({ config, utils, getApprovals })
           autoApprove: mode === 'none',
           approvalMode: mode,
           ...(mode !== 'none' ? { denyPatterns: keywords } : {}),
-          ...(convId && sessions.get(convId) ? { sessionId: sessions.get(convId) } : {}),
+          ...(convId && resumeSid ? { sessionId: resumeSid } : {}),
         }, 30000);
         if (res && res.error) {
           finish(-1, '✗ ' + (res.error.message || 'chat/stream 调用失败'));

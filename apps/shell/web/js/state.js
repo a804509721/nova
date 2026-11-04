@@ -58,3 +58,6 @@ export function bindEls(){
     appsGrid:document.getElementById('appsGrid'), appFrame:document.getElementById('appFrame'), appFrameBack:document.getElementById('appFrameBack'), appFrameTitle:document.getElementById('appFrameTitle'), appFrameOpen:document.getElementById('appFrameOpen'), appFrameHost:document.getElementById('appFrameHost'),
   };
 }
+
+// 供非 module 的增强层（shell-enhance.js）读取当前会话 id，不覆盖任何既有导出
+if (typeof window !== 'undefined') window.__novaState = state;

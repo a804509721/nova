@@ -214,3 +214,60 @@ Python 测试只用标准库，不需要装 pytest。
 ## License
 
 MIT
+
+
+---
+
+## 本轮改造：真实数据底座（2026-11-04）
+
+界面上所有数字都改成从后端取真值，不再按 DOM 或字符数推算。
+
+### 底座
+
+| 模块 | 作用 |
+|---|---|
+| `apps/shell/src/event-bus.js` | append-only `data/events.jsonl`，消息 / 工具 / 状态 / 审批 / 用量统一入账 |
+| `apps/shell/store-v2.js` | 统一会话访问层：内核 sessionId 落盘、fork / export、insights 聚合、时间线 |
+| `apps/shell/src/command-registry.js` | 命令面板的后端动作注册表（9 个可搜索动作） |
+| `apps/shell/src/integrations.js` | 外部依赖配置，未配置时明确返回 `configured:false` |
+| `apps/shell/src/mcp-client.js` | 真连 MCP stdio 服务：initialize → tools/list → 启停 |
+| `scripts/migrate-conversations.js` | 旧会话零丢失迁移 + 事件流回填（`npm run migrate`） |
+
+`store.js` 的所有写操作自动入账；内核 `streamDone` 的真实 usage 经适配器写入事件流，
+纯对话（`chat` 分支）的 provider usage 同样入账，`/api/insights` 聚合后驱动上下文用量环。
+没有真实 usage 或没配 `contextWindow` 时显示「—」；provider 未回 usage 的兜底推算单独计为
+`estimatedCalls`，不计入真实用量。
+
+### 路径边界
+
+`apps/shell/src/path-guard.js` 统一裁决项目内路径：`~` 不做家目录展开直接拒绝，
+含 NUL 的路径拒绝，`resolve` 后必须仍在项目根内，已存在的最近祖先做 `realpath` 比较防符号链接逃逸。
+`/api/files/*` 与 `/api/raw` 全部走它，回归见 `tests/path-guard.test.js`。
+
+### 主要新端点
+
+`/api/insights` · `/api/events` · `/api/commands` · `/api/commands/run` ·
+`/api/conversations/:id/fork` · `/api/conversations/:id/export` ·
+`/api/integrations` · `/api/integrations/check` · `/api/mcp/probe` ·
+`/api/mcp/:name/enabled` · `/api/files/write`（PUT） · `/api/approval-grants` · `/api/plugins/reload`
+
+### 协议
+
+`protocol/events.json` 补登 `session/fork` / `session/export` / `session/info` /
+`usage/summary`，通知补 `at` / `status`，新增 `eventStream` 与 `usageShape` 段；
+`kernel/devagent/core/acp_server.py` 实现对应 handler。
+
+### 交互
+
+命令面板（Ctrl/Cmd+K）合并后端动作；审批弹窗支持「仅本次 / 本会话 / 永久」三档并写审计；
+文件页可编辑保存；MCP 页可探测连通性、列出工具、启停；应用中心显示真实配置状态。
+
+### 配置与部署
+
+端口、监听地址、数据目录、工作区、外部服务地址全部走环境变量，清单见 `.env.example`，
+说明见 `apps/shell/DEPLOY.md`。`npm run check` 覆盖全量 JS，`npm test` 自动寻找可用 Python。
+
+### 明确未做
+
+认证 / 多用户 / 用户归属字段（事件 `actor` 恒为 `system`）、Docker 镜像与安装器、
+**在一台干净机器上从零部署的验证**。部署项验收表标注「未做干净环境验证」。

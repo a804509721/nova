@@ -98,7 +98,10 @@ module.exports = function createModelsService(config) {
 
   // 公开列表（前端新建会话选择器用，不含密钥/接口）
   function listPublic() {
-    return MODELS.map(m => ({ id: m.id, name: m.name, canChat: m.canChat, canAgent: m.canAgent, canImage: !!m.canImage, group: m.group || '' }));
+    return MODELS.map(m => ({ id: m.id, name: m.name, canChat: m.canChat, canAgent: m.canAgent,
+      canImage: !!m.canImage, group: m.group || '',
+      contextWindow: Number(m.contextWindow) || null,
+      costConfigured: !!(Number(m.costPerM) || Number(m.costPerMOut)) }));
   }
 
   // 配置列表（设置页用，apiKey 与 channels[].apiKey 全部打码）

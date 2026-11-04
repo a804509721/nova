@@ -53,7 +53,7 @@ export async function renderShelf(){
     const j = await r.json();
     const books = j.books || [];
     if(!books.length){
-      body.innerHTML = '<div style="text-align:center;color:var(--muted);font-size:13px;padding:48px 20px;line-height:1.8">书架空空，还没有书籍<br>把小说放到宿主机 /home/ubuntu/webnovel 下的目录（含 正文/ 章文件）即自动出现在这里</div>';
+      body.innerHTML = '<div style="text-align:center;color:var(--muted);font-size:13px;padding:48px 20px;line-height:1.8">书架服务未配置或暂无书籍<br>在「设置 / 集成」或环境变量 <code>NOVA_BOOKSHELF_UPSTREAM</code> 配置书架上游后，书籍会出现在这里</div>';
       return;
     }
     const grid = '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px">'+

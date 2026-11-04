@@ -24,11 +24,11 @@ const { spawn, execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-const ZHIXING_URL = process.env.ZHIXING_URL || 'ws://127.0.0.1:53888/node-ws';
+const ZHIXING_URL = process.env.ZHIXING_URL || ('ws://127.0.0.1:' + (process.env.NOVA_PORT || '53888') + '/node-ws');
 const ZHIXING_TOKEN = process.env.ZHIXING_TOKEN || '';
 const NODE_ID = process.env.NODE_ID || 'node-1';
 const NODE_NAME = process.env.NODE_NAME || '远程节点1';
-const HERMES_BIN = process.env.HERMES_BIN || (fs.existsSync('/home/ubuntu/hermes-agent/venv/bin/hermes') ? '/home/ubuntu/hermes-agent/venv/bin/hermes' : 'hermes');
+const HERMES_BIN = process.env.HERMES_BIN || 'hermes';
 const CODEX_BIN = process.env.CODEX_BIN || 'codex';
 const OPENCLAW_BIN = process.env.OPENCLAW_BIN || 'openclaw';
 const WORKDIR = process.env.WORKDIR || process.cwd();

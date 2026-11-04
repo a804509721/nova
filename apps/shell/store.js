@@ -4,6 +4,15 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const eventBus = require('./src/event-bus');
+
+// 所有持久化动作同步入账到事件流。迁移脚本用 NOVA_MIGRATING=1 关掉自动入账，
+// 由脚本自己按原始时间回填，避免产生重复事件。
+function emit(type, convId, data, at) {
+  if (!eventBus.isAutoEmit()) return;
+  try { eventBus.append({ type, convId, at: at || Date.now(), data: data || {} }); }
+  catch (e) { console.error('[store] 事件入账失败:', e.message); }
+}
 
 // 数据统一放仓库根 data/（apps/shell/store.js → ../../data）
 const DATA_DIR = process.env.NOVA_DATA_DIR || path.join(__dirname, '..', '..', 'data');
@@ -102,6 +111,7 @@ function createConversation(title, cfg) {
   }
   convs.unshift(c);
   write(CONV_FILE, convs);
+  emit('conversation.create', c.id, { title: c.title, model: c.model || null }, c.createdAt);
   return c;
 }
 function setConversationStatus(id, status) {
@@ -110,9 +120,11 @@ function setConversationStatus(id, status) {
   if (!c) return;
   c.status = status;
   write(CONV_FILE, convs);
+  emit('status', id, { status });
 }
 function deleteConversation(id) {
   write(CONV_FILE, read(CONV_FILE).filter(c => c.id !== id));
+  emit('conversation.delete', id, {});
 }
 function setGroupMembers(id, groupAgents) {
   const convs = read(CONV_FILE);
@@ -132,6 +144,7 @@ function appendMessage(convId, msg) {
   if (!msg.id) msg.id = uid(8);
   c.messages.push(msg);
   c.updatedAt = Date.now();
+  emit('message', convId, { id: msg.id, role: msg.role, model: msg.model || null, mode: msg.mode || null, at: msg.at || Date.now(), chars: String(msg.content || '').length }, msg.at);
   // 标题：取第一条用户消息的前 20 字（content 可能是多模态数组，提取 text）
   if (c.title === '新会话' && msg.role === 'user') {
     let t = msg.content;
@@ -155,6 +168,7 @@ function deleteMessage(convId, msgId) {
   if (idx < 0 || idx >= c.messages.length) return false;
   c.messages.splice(idx, 1);
   c.updatedAt = Date.now();
+  emit('message.delete', convId, { msgId });
   write(CONV_FILE, convs);
   return true;
 }
@@ -185,6 +199,8 @@ function upsertToolCall(convId, tc) {
   }
   c.updatedAt = Date.now();
   write(CONV_FILE, convs);
+  emit(tc.status === 'running' || !tc.status ? 'tool_call' : 'tool_result', convId,
+    { tcId: tc.id, tool: tc.tool, status: tc.status || null, durationMs: tc.durationMs || null, diff: tc.diff || null });
 }
 
 // 写会话自定义元数据(如 codex 会话 id/所属项目)。patch 会整块持久化到会话对象，供跨重启恢复。
@@ -393,6 +409,8 @@ function searchConversations(q) {
 }
 
 module.exports = {
+  emitEvent: (type, convId, data, at) => emit(type, convId, data, at),
+  eventBus,
   listConversations, getConversation, createConversation, deleteConversation, setGroupMembers, appendMessage, deleteMessage, setConversationStatus, appendRunLog, upsertToolCall, setConversationMeta,
   listNotifications, addNotification, markNotificationsRead,
   listTasks, getTask, createTask, updateTask, deleteTask,

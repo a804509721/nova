@@ -10,7 +10,8 @@
       "group": "本地",
       "canChat": false,
       "canAgent": true,
-      "desc": "仓库自带 Python 内核，ACP stdio，支持编辑后自动校验"
+      "desc": "仓库自带 Python 内核，ACP stdio，支持编辑后自动校验",
+      "contextWindow": 65536
     },
     {
       "id": "deepseek",
@@ -34,7 +35,8 @@
         }
       ],
       "costPerM": 0,
-      "costPerMOut": 0
+      "costPerMOut": 0,
+      "contextWindow": 65536
     },
     {
       "id": "huoshan",
@@ -58,7 +60,8 @@
           "costPerMOut": 0
         }
       ],
-      "apiKey": ""
+      "apiKey": "",
+      "contextWindow": 131072
     },
     {
       "id": "minimax",
@@ -81,7 +84,8 @@
         }
       ],
       "costPerM": 0,
-      "costPerMOut": 0
+      "costPerMOut": 0,
+      "contextWindow": 131072
     },
     {
       "id": "codex",
@@ -94,7 +98,8 @@
       "apiKey": "",
       "baseUrl": "",
       "costPerM": 0,
-      "costPerMOut": 0
+      "costPerMOut": 0,
+      "contextWindow": 131072
     },
     {
       "id": "ollama",
@@ -116,7 +121,8 @@
         }
       ],
       "costPerM": 0,
-      "costPerMOut": 0
+      "costPerMOut": 0,
+      "contextWindow": 131072
     },
     {
       "id": "hermes",
@@ -129,7 +135,8 @@
       "apiKey": "",
       "baseUrl": "",
       "costPerM": 0,
-      "costPerMOut": 0
+      "costPerMOut": 0,
+      "contextWindow": 131072
     },
     {
       "id": "openclawnode",
@@ -140,7 +147,8 @@
       "group": "节点",
       "canChat": false,
       "canAgent": true,
-      "apiKey": ""
+      "apiKey": "",
+      "contextWindow": 131072
     },
     {
       "id": "dsh",
@@ -153,7 +161,8 @@
       "apiKey": "",
       "baseUrl": "",
       "costPerM": 0,
-      "costPerMOut": 0
+      "costPerMOut": 0,
+      "contextWindow": 131072
     }
   ]
 }

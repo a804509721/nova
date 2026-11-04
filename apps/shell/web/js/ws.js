@@ -36,11 +36,17 @@ function showApproval(m){
   openModal('⚠️ 需要审批',
     '<div class="apprbox"><div class="ab" style="flex:0 0 auto;min-width:150px"><div class="abl">命中规则</div><span class="appr-key">'+esc(m.reason)+'</span></div></div>'+
     '<div class="mfield"><label>'+label+'</label></div><div class="appr-prompt">'+esc(m.prompt)+'</div>',
-    '<button class="btn-danger" id="apprDeny">拒绝</button><button class="btn-primary" id="apprAllow">允许执行</button>');
-  document.getElementById('apprDeny').onclick=()=>{sendApproval(m.id,false);closeModal()};
-  document.getElementById('apprAllow').onclick=()=>{sendApproval(m.id,true);closeModal()};
+    '<button class="btn-danger" id="apprDeny">拒绝</button>'+
+    '<button class="btn" id="apprOnce">仅本次</button>'+
+    '<button class="btn" id="apprSession">本会话允许</button>'+
+    '<button class="btn-primary" id="apprAlways">永久允许</button>');
+  const done=(allow,scope)=>{sendApproval(m.id,allow,scope);closeModal()};
+  document.getElementById('apprDeny').onclick=()=>done(false,'once');
+  document.getElementById('apprOnce').onclick=()=>done(true,'once');
+  document.getElementById('apprSession').onclick=()=>done(true,'session');
+  document.getElementById('apprAlways').onclick=()=>done(true,'always');
 }
-function sendApproval(id,allow){if(state.ws&&state.ws.readyState===1)state.ws.send(JSON.stringify({type:'approval_resp',id,allow}))}
+function sendApproval(id,allow,scope){if(state.ws&&state.ws.readyState===1)state.ws.send(JSON.stringify({type:'approval_resp',id,allow,scope:scope||'once'}))}
 
 function ensureAssistant(model){
   if(state.cur)return;

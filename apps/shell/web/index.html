@@ -127,7 +127,7 @@
         <div class="nx-ch-title" id="nxChTitle">未命名会话</div>
         <span class="nx-ch-id" id="nxChId">—</span>
         <div class="flexsp"></div>
-        <div class="nx-ctx" title="当前会话上下文占用（按文本量估算）">
+        <div class="nx-ctx" title="当前会话上下文占用（来自后端真实 token 用量；无记录时显示「—」）">
           <span class="nx-ctx-label">CONTEXT</span>
           <span class="nx-ctx-bar"><i id="nxCtxBar"></i></span>
           <b id="nxCtxVal">0%</b>
@@ -173,7 +173,7 @@
           <button class="nx-pill" id="nxPillExec" type="button" title="查看执行器 / Agent 设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="12" rx="3"/><path d="M7 7V5a2 2 0 0 1 4 0v2m2 0V5a2 2 0 0 1 4 0v2M9 13h6"/></svg>执行器</button>
           <button class="nx-pill" id="nxPillTerm" type="button" title="打开终端"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3M13 15h5"/></svg>终端</button>
           <span class="nx-foot-sp"></span>
-          <div class="nx-ring" id="nxRing" title="上下文用量（按文本量估算）">
+          <div class="nx-ring" id="nxRing" title="上下文用量（来自后端真实 token 用量）">
             <svg viewBox="0 0 36 36"><circle class="nx-ring-bg" cx="18" cy="18" r="15"/><circle class="nx-ring-fg" id="nxRingFg" cx="18" cy="18" r="15"/></svg>
             <span id="nxRingVal">0</span>
           </div>
@@ -332,8 +332,8 @@
             <svg viewBox="0 0 80 80"><circle class="nx-ring-bg" cx="40" cy="40" r="33"/><circle class="nx-ring-fg" id="nxRingBigFg" cx="40" cy="40" r="33"/></svg>
             <div class="nx-ring-big-val"><b id="nxRingBigVal">0%</b><span>已用</span></div>
           </div>
-          <div class="nx-ins-note" id="nxInsTokens">约 0 / 128K tokens</div>
-          <div class="nx-ins-note">按当前会话文本量估算，非计费口径</div>
+          <div class="nx-ins-note" id="nxInsTokens">暂无真实用量记录</div>
+          <div class="nx-ins-note">用量来自内核上报的真实 token；未收到 usage 时显示「—」</div>
         </section>
         <section class="nx-ins-sec nx-ins-activity">
           <div class="nx-ins-label">最近活动 <span class="nx-count" id="nxActCount">0</span></div>

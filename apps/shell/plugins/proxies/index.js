@@ -45,7 +45,15 @@ module.exports = {
   desc: '外挂服务反代（小说工作台/书架/dsh，配置驱动）',
 
   init(ctx) {
-    const entries = loadEntries();
+    // upstream 支持 ${ENV_VAR} 占位；未配置就跳过该反代，不假装服务存在。
+    let entries = loadEntries().filter(e => {
+      const m = String(e.upstream || '').match(/^\$\{([A-Z0-9_]+)\}$/);
+      if (!m) return true;
+      const v = process.env[m[1]];
+      if (!v) { console.log(`[proxies] ${e.name} 未配置 ${m[1]}，已跳过`); return false; }
+      e.upstream = v;
+      return true;
+    });
     module.exports._entries = entries; // handleRaw / handleUpgrade / 兜底路由共用
     console.log(`[proxies] 已加载 ${entries.length} 个反代: ${entries.map(e => e.prefix).join(' ')}`);
 

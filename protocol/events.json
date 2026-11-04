@@ -17,19 +17,38 @@
       "note": "non-streaming, emits no notifications"
     },
     "chat/stream": {
-      "params": ["message", "model", "autoApprove", "sessionId?", "denyPatterns?"],
+      "params": ["message", "model", "autoApprove", "sessionId?", "denyPatterns?", "approvalMode?"],
       "result": ["streamId"]
     },
     "chat/cancel": {
       "params": ["streamId"],
       "result": ["cancelled"]
+    },
+    "session/fork": {
+      "params": ["sessionId", "messageIndex?"],
+      "result": ["sessionId", "forkedFrom"],
+      "note": "内核会话树分支；外壳侧另有 conversations.json 分支，两者通过 sessionId 关联"
+    },
+    "session/export": {
+      "params": ["sessionId?"],
+      "result": ["markdown", "sessionId"],
+      "note": "导出内核会话为 markdown；外壳 REST 导出的是 conversations.json 全量"
+    },
+    "session/info": {
+      "params": ["sessionId?"],
+      "result": ["sessions", "currentSessionId"]
+    },
+    "usage/summary": {
+      "params": [],
+      "result": ["input_tokens", "output_tokens", "total_tokens", "estimated_cost"],
+      "note": "来自 AgentRunLoop.usage，严禁在前端按字符数推算"
     }
   },
   "notifications": {
     "chat/streamChunk": ["streamId", "delta"],
-    "chat/toolCall": ["streamId", "id", "name", "arguments"],
-    "chat/toolResult": ["streamId", "id", "name", "content", "is_error"],
-    "chat/streamDone": ["streamId", "sessionId", "usage"],
+    "chat/toolCall": ["streamId", "id", "name", "arguments", "at"],
+    "chat/toolResult": ["streamId", "id", "name", "content", "is_error", "at", "status"],
+    "chat/streamDone": ["streamId", "fullText", "sessionId", "usage"],
     "chat/streamError": ["streamId", "error"]
   },
   "reverseRequests": {
@@ -37,8 +56,21 @@
       "direction": "kernel -> shell",
       "params": ["tool", "arguments", "hit", "streamId"],
       "result": "bool",
-      "note": "内核向外壳发起的 JSON-RPC 请求（带 id），外壳必须回 result；120s 未回或客户端不支持时内核按拒绝处理"
+      "note": "内核向外壳发起的 JSON-RPC 请求（带 id），外壳必须回 result；超时未回按拒绝处理。外壳审批分「本次 / 本会话 / 永久」三档，结果写入事件流做审计"
     }
+  },
+  "eventStream": {
+    "file": "data/events.jsonl",
+    "format": "append-only JSONL, one fact per line",
+    "types": ["conversation.create", "conversation.delete", "message", "message.delete", "status", "tool_call", "tool_result", "approval", "usage", "run.start", "run.done", "session.bind", "session.fork", "session.export", "mcp.probe"],
+    "note": "同一份事件流驱动 UI 时间线、真实用量统计与审计导出；actor 在认证接入前恒为 system"
+  },
+  "usageShape": {
+    "input_tokens": "int",
+    "output_tokens": "int",
+    "cached_tokens": "int",
+    "total_tokens": "int",
+    "estimated_cost": "float"
   },
   "toolResultMarkers": {
     "syntax": "[校验]",
@@ -47,7 +79,7 @@
   "process": {
     "reuseKey": "workspace::model::baseUrl",
     "cwd": "workspace",
-    "env": ["PYTHONIOENCODING=utf-8", "PYTHONUTF8=1", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"],
+    "env": ["PYTHONIOENCODING=utf-8", "PYTHONUTF8=1", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL", "NOVA_WORKSPACE"],
     "stdinIsProtocolChannel": true,
     "note": "内核内的所有子进程必须 stdin=DEVNULL，否则会继承协议管道而挂死"
   }

@@ -124,6 +124,16 @@ export async function openFile(path){
     const r=await api.fileRead(path);
     const d=await r;
     if(d.error||d.content===undefined){openModal('查看文件','<div class="filecode">'+esc(d.error||'无法读取')+'</div>');return}
-    openModal('查看：'+esc(d.name),'<div class="filecode">'+esc(d.content)+'</div>');
+    openModal('编辑：'+esc(d.name),
+      '<textarea id="fileEditor" style="width:100%;min-height:52vh;background:var(--surface,#0c1524);color:var(--fg,#dce6f5);border:1px solid #25344c;border-radius:8px;padding:12px;font:12px/1.6 monospace">'+esc(d.content)+'</textarea>',
+      '<button class="btn-primary" id="fileSaveBtn">保存</button>');
+    const sv=document.getElementById('fileSaveBtn');
+    if(sv)sv.onclick=async()=>{
+      const ed=document.getElementById('fileEditor');
+      if(!ed)return;
+      sv.textContent='保存中…';
+      try{ await api.fileWrite(path, ed.value); sv.textContent='已保存'; }
+      catch(e){ sv.textContent='保存失败：'+(e&&e.message||e); }
+    };
   }catch(e){openModal('查看文件','<div class="filecode">加载失败</div>')}
 }

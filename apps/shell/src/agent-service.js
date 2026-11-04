@@ -10,7 +10,7 @@ const path = require('path');
 const { spawn, execSync, execFileSync } = require('child_process');
 const createDevAgentAdapter = require('./agents/devagent.adapter');
 
-module.exports = function createAgentService({ config, store, models, skills, utils, nodeService, broadcast }) {
+module.exports = function createAgentService({ config, store, models, skills, utils, nodeService, broadcast, storeV2 }) {
   const { shellQuote, safeSend, findDanger } = utils;
   const findModel = models.findModel;
 
@@ -256,7 +256,7 @@ ${prompt}`;
   }
 
   // ===== dsh (DeepSeek Harness) agent 执行 —— 经宿主 dsh-agent-http 服务（容器内 node20 跑不了 dsh，由宿主 node22 跑 headless）=====
-  const DSH_AGENT_URL = process.env.DSH_AGENT_URL || 'http://172.18.0.1:33082/';
+  const DSH_AGENT_URL = process.env.DSH_AGENT_URL || '';
   function runDsh(prompt, onDelta, onTool, onDone) {
     const started = Date.now();
     let doneSent = false, aborted = false;
@@ -317,7 +317,7 @@ ${prompt}`;
 
   // ===== devagent 执行器（独立 Python 内核，走 ACP JSON-RPC over stdio）=====
   // 不把内核代码搬进知行的进程：devagent 崩了只死一个执行器，还能部署到远程节点。
-  const devagent = createDevAgentAdapter({ config, utils, getApprovals: () => skills.getApprovals() });
+  const devagent = createDevAgentAdapter({ config, utils, getApprovals: () => skills.getApprovals(), storeV2, emitEvent: store.emitEvent });
   registerAgent('devagent', (mc, p, d, t, tc, o, conv, dh) =>
     devagent.run(mc, p, d, t, tc, o, conv, dh, currentProjectDir()));
 
@@ -407,9 +407,6 @@ ${prompt}`;
     return pref || execs[0];
   }
 
-  // 汇总者是否在该"协作汇总"中既贡献又收口：不需要——汇总者只做最后收口
-  // （反之，若 execs 里除汇总者外就没人了，也允许汇总者先贡献一句再由自己收口，这里留空逻辑，可在 runDiscuss 内按 count 处理）
-
   // ===== 运行中任务追踪（看板 + 取消） =====
   // 单个 agent 任务 / 接力 / 群聊 都会注册，前端可查询并停止
   const runningTasks = new Map(); // convId -> { cancel, info }
@@ -473,6 +470,72 @@ ${prompt}`;
 
   // ===== 待审批任务：id -> { ws, prompt, model, convId } =====
   const pendingApprovals = new Map();
+
+  // ===== 审批三档：本次 / 本会话 / 永久 =====
+  // 授权落到 data/approval-grants.json，重启后仍生效；每条决定都进事件流做审计。
+  const GRANTS_FILE = path.join(config.dataDir, 'approval-grants.json');
+  function readGrants() {
+    try { const g = JSON.parse(fs.readFileSync(GRANTS_FILE, 'utf8')); return { always: g.always || [], sessions: g.sessions || {} }; }
+    catch { return { always: [], sessions: {} }; }
+  }
+  function writeGrants(g) {
+    try {
+      if (!fs.existsSync(config.dataDir)) fs.mkdirSync(config.dataDir, { recursive: true });
+      const tmp = GRANTS_FILE + '.tmp-' + process.pid;
+      fs.writeFileSync(tmp, JSON.stringify(g, null, 2), 'utf8');
+      fs.renameSync(tmp, GRANTS_FILE);
+    } catch (e) { console.error('[approval] 授权落盘失败:', e.message); }
+  }
+  function grantKey(info) { return String((info && (info.hit || info.args)) || '').slice(0, 200); }
+  function checkGrant(convId, key) {
+    if (!key) return false;
+    const g = readGrants();
+    if (g.always.includes(key)) return 'always';
+    if (convId && (g.sessions[convId] || []).includes(key)) return 'session';
+    return null;
+  }
+  function addGrant(convId, key, scope) {
+    if (!key) return;
+    const g = readGrants();
+    if (scope === 'always') { if (!g.always.includes(key)) g.always.push(key); }
+    else if (scope === 'session' && convId) {
+      g.sessions[convId] = g.sessions[convId] || [];
+      if (!g.sessions[convId].includes(key)) g.sessions[convId].push(key);
+    }
+    writeGrants(g);
+  }
+  function emitApproval(convId, info, key, decision, scope, auto) {
+    try { store.emitEvent('approval', convId, {
+      tool: info.tool || null, hit: key, decision, scope, auto: !!auto,
+      actor: 'system', at: Date.now(),
+    }); } catch {}
+  }
+  const APPROVAL_TIMEOUT_MS = Number(config.approvalTimeoutMs) || 10 * 60 * 1000;
+  function makeApprovalHandler(ws, modelCfg, convId) {
+    return info => new Promise(resolve => {
+      const key = grantKey(info);
+      const prior = checkGrant(convId, key);
+      if (prior) { emitApproval(convId, info, key, 'allow', prior, true); resolve(true); return; }
+      const aid = 'ac' + Date.now() + Math.floor(Math.random() * 999);
+      const done = (v) => {
+        const allow = v && typeof v === 'object' ? !!v.allow : !!v;
+        const scope = v && typeof v === 'object' ? (v.scope || 'once') : 'once';
+        if (allow && scope !== 'once') addGrant(convId, key, scope);
+        emitApproval(convId, info, key, allow ? 'allow' : 'deny', scope, false);
+        resolve(allow);
+      };
+      pendingApprovals.set(aid, { ws, prompt: info.args, model: modelCfg.id, convId, kind: 'command', resolve: done });
+      safeSend(ws, {
+        type: 'approval', id: aid, prompt: info.args, command: true, convId,
+        reason: info.reason || ('命令命中危险关键词「' + info.hit + '」'),
+        scopes: ['once', 'session', 'always'],
+        timeoutMs: APPROVAL_TIMEOUT_MS,
+      });
+      setTimeout(() => {
+        if (pendingApprovals.has(aid)) { pendingApprovals.delete(aid); done(false); }
+      }, APPROVAL_TIMEOUT_MS);
+    });
+  }
   // 并发锁：同一会话同时只允许一条任务在跑，避免抢同一 codex 会话导致上下文错乱
   const runningConvs = new Set();
 
@@ -543,15 +606,7 @@ function startRun(ws, modelCfg, prompt, convId) {
       safeSend(ws, { type: 'tool_call', id: tc.id, tool: tc.tool, args: tc.args, output: tc.output || '', status: tc.status });
     };
     // 危险命令审批：命中时弹窗，用户确认返回 Promise<boolean>
-    const dangerHandler = info => new Promise(resolve => {
-      const aid = 'ac' + Date.now() + Math.floor(Math.random() * 999);
-      pendingApprovals.set(aid, { ws, prompt: info.args, model: modelCfg.id, convId, kind: 'command', resolve });
-      safeSend(ws, { type: 'approval', id: aid, prompt: info.args, reason: info.reason || ('命令命中危险关键词「' + info.hit + '」'), command: true, convId });
-      // 2 分钟未确认视为拒绝
-      setTimeout(() => {
-        if (pendingApprovals.has(aid)) { pendingApprovals.delete(aid); resolve(false); }
-      }, 120000);
-    });
+    const dangerHandler = makeApprovalHandler(ws, modelCfg, convId);
     const deltaCb = delta => { touchTask(convId); full += delta; liveText += delta; safeSend(ws, { type: 'delta', text: delta }); };
     const proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler);
     trackTask(convId, { model: modelCfg.id, type: 'agent', prompt: String(prompt).slice(0, 40) }, () => { try { proc && proc.cancel ? proc.cancel() : proc.kill('SIGTERM'); } catch {} });
@@ -583,12 +638,7 @@ function startRun(ws, modelCfg, prompt, convId) {
         if (mode === 'discuss' || mode === 'relay') safeSend(ws, { type: 'agent_done', model: modelCfg.id, rc: code, elapsed, skipped, silentSkip: !!opts.silentSkip });
         resolve({ code, full, skipped });
       };
-      const dangerHandler = info => new Promise(resolve => {
-        const aid = 'ac' + Date.now() + Math.floor(Math.random() * 999);
-        pendingApprovals.set(aid, { ws, prompt: info.args, model: modelCfg.id, convId, kind: 'command', resolve });
-        safeSend(ws, { type: 'approval', id: aid, prompt: info.args, reason: info.reason || ('命令命中危险关键词「' + info.hit + '」'), command: true, convId });
-        setTimeout(() => { if (pendingApprovals.has(aid)) { pendingApprovals.delete(aid); resolve(false); } }, 120000);
-      });
+      const dangerHandler = makeApprovalHandler(ws, modelCfg, convId);
       const p = opts.noContext ? prompt : buildContext(convId, prompt);
       dispatchRun(modelCfg, p, delta, tool, toolCall, done, convId, dangerHandler);
     });
@@ -720,5 +770,6 @@ dpp = `【群聊寒暄】用户向大家问好。请以「${mc.name || mc.id}」
     runCodex, runHermes, buildContext, buildDiscussPrompt, startRun,
     runOneRequest, runRelay, runDiscuss, stopDiscuss, pendingApprovals,
     stopTask, getRunning, projectDiff, dispatchRun, registerAgent,
+    approvalGrants: { list: readGrants, clear: () => writeGrants({ always: [], sessions: {} }), check: checkGrant },
   };
 };

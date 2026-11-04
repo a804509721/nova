@@ -21,6 +21,26 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
   }
   const wss = new WebSocketServer({ noServer: true });
 
+  // 把一次 chat 的用量写进事件流（UI 用量的唯一事实源），并回传给前端展示
+  function recordUsage(convId, modelCfg, rec) {
+    if (!rec) return null;
+    const inT = Number(rec.inTokens) || 0;
+    const outT = Number(rec.outTokens) || 0;
+    const u = {
+      inTokens: inT,
+      outTokens: outT,
+      totalTokens: inT + outT,
+      cost: Number(rec.cost) || 0,
+      latencyMs: Number(rec.latency) || 0,
+      model: rec.model || modelCfg.model || modelCfg.id,
+      source: rec.usageSource || 'approx',
+      estimated: !!rec.estimated,
+      runId: null,
+    };
+    try { store.emitEvent('usage', convId || null, u); } catch {}
+    return u;
+  }
+
   // 后台任务服务广播：向所有在线客户端推送一条消息
   const broadcast = obj => { wss.clients.forEach(ws => { try { safeSend(ws, obj); } catch {} }); };
 
@@ -66,11 +86,13 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         store.setConversationStatus(convId, 'running');
         safeSend(ws, { type: 'start', mode: 'chat', model: modelCfg.id, convId });
         let full = '';
+        let used = null;
         try {
-          await llm.streamOpenAIChat(modelCfg, messages, delta => { full += delta; safeSend(ws, { type: 'delta', text: delta }); });
+          await llm.streamOpenAIChat(modelCfg, messages, delta => { full += delta; safeSend(ws, { type: 'delta', text: delta }); },
+            rec => { used = recordUsage(convId, modelCfg, rec); });
           if (convId) store.appendMessage(convId, { role: 'assistant', content: full, at: Date.now(), model: modelCfg.id });
           store.setConversationStatus(convId, 'done');
-          safeSend(ws, { type: 'done', mode: 'chat', model: modelCfg.id, elapsed: '0' });
+          safeSend(ws, { type: 'done', mode: 'chat', model: modelCfg.id, elapsed: '0', usage: used });
         } catch (e) {
           store.setConversationStatus(convId, 'failed');
           safeSend(ws, { type: 'error', text: '模型调用失败: ' + e.message });
@@ -95,11 +117,13 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
             store.setConversationStatus(cid, 'running');
             safeSend(ws, { type: 'start', mode: 'chat', model: modelCfg.id, convId: cid });
             let full = '';
+            let usedR = null;
             try {
-              await llm.streamOpenAIChat(modelCfg, [{ role: 'user', content: rawPrompt }], d => { full += d; safeSend(ws, { type: 'delta', text: d }); });
+              await llm.streamOpenAIChat(modelCfg, [{ role: 'user', content: rawPrompt }], d => { full += d; safeSend(ws, { type: 'delta', text: d }); },
+                rec => { usedR = recordUsage(cid, modelCfg, rec); });
               store.appendMessage(cid, { role: 'assistant', content: full, at: Date.now(), model: modelCfg.id });
               store.setConversationStatus(cid, 'done');
-              safeSend(ws, { type: 'done', mode: 'chat', model: modelCfg.id, elapsed: '0' });
+              safeSend(ws, { type: 'done', mode: 'chat', model: modelCfg.id, elapsed: '0', usage: usedR });
             } catch (e) {
               store.setConversationStatus(cid, 'failed');
               safeSend(ws, { type: 'error', text: '模型调用失败: ' + e.message });
@@ -193,7 +217,7 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         agents.pendingApprovals.delete(msg.id);
         // 命令级审批（SIGSTOP 拦截的 codex 命令）：调用 resolve 继续/终止
         if (p.kind === 'command' && typeof p.resolve === 'function') {
-          p.resolve(!!msg.allow);
+          p.resolve({ allow: !!msg.allow, scope: msg.scope || 'once' });
           if (!msg.allow) {
             store.appendMessage(p.convId, { role: 'assistant', content: '（已拒绝执行命令：' + String(p.prompt || '').slice(0, 80) + '）', at: Date.now(), model: p.model, mode: 'agent', rc: -2, elapsed: '0' });
           }

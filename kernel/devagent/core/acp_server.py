@@ -40,6 +40,7 @@ import json
 import logging
 import re
 import sys
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator
@@ -498,8 +499,16 @@ class ACPServer:
                     await self.start()
 
                 async def _sink(kind: str, data: dict[str, Any]) -> None:
-                    method = "chat/toolCall" if kind == "tool_call" else "chat/toolResult"
-                    await self._send_notification(method, {"streamId": stream_id, **data})
+                    is_call = kind == "tool_call"
+                    method = "chat/toolCall" if is_call else "chat/toolResult"
+                    payload: dict[str, Any] = {
+                        "streamId": stream_id,
+                        "at": int(time.time() * 1000),
+                        **data,
+                    }
+                    if not is_call:
+                        payload["status"] = "error" if data.get("is_error") else "done"
+                    await self._send_notification(method, payload)
 
                 agent = self._build_agent(
                     model=model,
@@ -575,6 +584,41 @@ class ACPServer:
             task.cancel()
             return {"cancelled": True}
         return {"cancelled": False, "reason": "Stream not found or already finished"}
+
+    # ── Session / usage capabilities (暴露给外壳 WebUI) ──────────────
+
+    async def _handle_session_fork(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Fork a kernel session at a message index (会话树分支)."""
+        if not self._initialized:
+            await self.start()
+        sid = params.get("sessionId") or self._active_session_id
+        if not sid or not self._session_manager:
+            return {"sessionId": None, "forkedFrom": sid, "error": "no session"}
+        idx = int(params.get("messageIndex") or 0)
+        new_id = await self._session_manager.fork(sid, idx)
+        return {"sessionId": new_id, "forkedFrom": sid}
+
+    async def _handle_session_export(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Export a kernel session as markdown."""
+        if not self._initialized:
+            await self.start()
+        sid = params.get("sessionId") or self._active_session_id
+        md = await self._session_manager.export_markdown(sid) if self._session_manager else None
+        return {"markdown": md or "", "sessionId": sid}
+
+    async def _handle_session_info(self, params: dict[str, Any]) -> dict[str, Any]:
+        """List kernel sessions (bounded)."""
+        if not self._initialized:
+            await self.start()
+        sessions = await self._session_store.list_sessions() if self._session_store else []
+        return {"sessions": sessions[:50], "currentSessionId": self._active_session_id}
+
+    async def _handle_usage_summary(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Real token usage from AgentRunLoop — never estimate in the UI."""
+        if self._agent and hasattr(self._agent, "get_usage_summary"):
+            return self._agent.get_usage_summary()
+        return {"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0,
+                "total_tokens": 0, "estimated_cost": 0.0, "available": False}
 
     # ── Notification sender ───────────────────────────────────────────
 

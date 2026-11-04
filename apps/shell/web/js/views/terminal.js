@@ -13,7 +13,7 @@ function send(obj){
   return false;
 }
 
-// 根据容器尺寸估算 xterm 行列数
+// 根据容器尺寸计算 xterm 行列数
 function fit(){
   if(!term||!fitEl) return;
   const w = fitEl.clientWidth, h = fitEl.clientHeight;

@@ -558,7 +558,7 @@ function compressImage(file,maxSide,quality){
   });
 }
 
-/* 估算 dataURL(base64) 实际字节数 */
+/* 计算 dataURL(base64) 实际字节数 */
 function approxBytes(dataUrl){
   const i=dataUrl.indexOf(',');
   const b64=i>=0?dataUrl.slice(i+1):dataUrl;

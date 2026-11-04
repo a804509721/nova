@@ -63,7 +63,7 @@ function novelTab(idx){
     // 懒加载 iframe
     if(!f.innerHTML){
       f.innerHTML = '<div style="border-radius:12px;overflow:hidden;border:1px solid var(--border);background:#0d0d14">'+
-        '<iframe src="http://124.222.124.234:8888/" style="width:100%;height:74vh;border:0;background:#0d0d14" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>'+
+        '<iframe src="/novel/" style="width:100%;height:74vh;border:0;background:#0d0d14" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>'+
         '</div>';
     }
   }
@@ -110,10 +110,10 @@ function novelPageInit(){
     // 章节列表标题
     '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">'+
       '<div style="font-size:13px;font-weight:700">章节列表</div>'+
-      '<a href="http://124.222.124.234:8888/" target="_blank" style="font-size:11px;color:var(--accent);text-decoration:none;font-weight:600">打开完整面板 ↗</a>'+
+      '<a href="/novel/" target="_blank" style="font-size:11px;color:var(--accent);text-decoration:none;font-weight:600">打开完整面板 ↗</a>'+
     '</div>'+
     '<div id="chapterList" style="display:flex;flex-direction:column;gap:8px"></div>'+
-    '<div style="margin-top:14px;font-size:10px;color:var(--muted2);text-align:center">公网 <code>http://124.222.124.234:8888</code> · 局域网 <code>http://192.168.1.2:8888</code></div>';
+    '<div style="margin-top:14px;font-size:10px;color:var(--muted2);text-align:center">上游由 NOVA_NOVEL_UPSTREAM 配置；未配置时此面板显示「未配置」</div>';
   // 拉取章节数据
   novelLoadChapters();
 }

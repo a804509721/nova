@@ -21,8 +21,12 @@ const ttsService = require('./tts-service');
 const terminalService = require('./terminal-service');
 const store = require('../store');
 const { createPluginLoader } = require('./plugin-loader');
+const createStoreV2 = require('../store-v2');
+const createIntegrations = require('./integrations');
+const createMcpClient = require('./mcp-client');
+const createCommandRegistry = require('./command-registry');
 
-// 读取前端单页，注入运行时鉴权令牌（占位符 __ZHIXING_TOKEN__）
+// 读取前端单页，注入运行时鉴权令牌（模板标记 __ZHIXING_TOKEN__）
 // 每次启动生成一个版本号，注入到 CSS/JS 引用（?v=...）强制刷新 WebView 缓存。
 // 模板按请求实时读盘：改前端 HTML 即时生效，不必重启服务；读失败时沿用上一份可用模板。
 const buildVer = Date.now().toString(36);
@@ -46,7 +50,8 @@ const models = createModelsService(config);
 const skills = createSkillService({ config, utils });
 const llm = createLlm(config);
 const nodes = createNodeService({ config, store, models, utils });
-const agents = createAgentService({ config, store, models, skills, utils, nodeService: nodes, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} } });
+const storeV2 = createStoreV2({ store, config, models });
+const agents = createAgentService({ config, store, storeV2, models, skills, utils, nodeService: nodes, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} } });
 const terminal = terminalService(config);
 
 // wsHandler 需要 agents；tasks 插件需要 broadcast（wsHandler 提供）→ 先建 wsHandler，
@@ -66,8 +71,13 @@ const pluginsHub = createPluginLoader({
 });
 pluginsHub.loadAll();
 
+// 集成配置 / MCP 真连 / 命令注册表：命令面板里的后端动作都从这里出
+const integrations = createIntegrations({ config });
+const mcp = createMcpClient({ config, integrations });
+const commands = createCommandRegistry({ config, store, storeV2, plugins: pluginsHub, agents, integrations, mcp });
+
 // http-routes 需要 indexHtml + tts + nodes + pluginsHub
-const httpServer = createHttpRoutes({ config, store, models, skills, utils, getIndexHtml, tts: ttsService, nodes, llm, plugins: pluginsHub, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} } });
+const httpServer = createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, getIndexHtml, tts: ttsService, nodes, llm, plugins: pluginsHub, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} } });
 wsHandler.setPlugins && wsHandler.setPlugins(pluginsHub);
 
 wsHandler.attachWss(httpServer);

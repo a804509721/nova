@@ -3,18 +3,43 @@
     "name": "小说工作台",
     "prefix": "/novel",
     "mount": "/novel",
-    "upstream": "172.17.0.1:8888",
-    "apiMatch": ["project/info", "story-runtime/health", "chapters", "entities", "relationships", "relationship-events", "stats/chapter-trend", "commits", "contracts/summary", "env-status", "env-status/probe", "state-changes", "aliases", "overrides", "debts", "debt-events", "invalid-facts", "rag-queries", "scenes", "reading-power", "files/tree", "files/read"],
+    "upstream": "${NOVA_NOVEL_UPSTREAM}",
+    "apiMatch": [
+      "project/info",
+      "story-runtime/health",
+      "chapters",
+      "entities",
+      "relationships",
+      "relationship-events",
+      "stats/chapter-trend",
+      "commits",
+      "contracts/summary",
+      "env-status",
+      "env-status/probe",
+      "state-changes",
+      "aliases",
+      "overrides",
+      "debts",
+      "debt-events",
+      "invalid-facts",
+      "rag-queries",
+      "scenes",
+      "reading-power",
+      "files/tree",
+      "files/read"
+    ],
     "errorText": "小说工作台服务未启动（8888 端口）"
   },
   {
     "name": "dsh",
     "prefix": "/dsh",
     "mount": "/dsh",
-    "upstream": "172.18.0.1:33081",
+    "upstream": "${NOVA_DSH_UPSTREAM}",
     "rewriteHtml": true,
     "proxyWs": true,
-    "wsPaths": ["/api/events."],
+    "wsPaths": [
+      "/api/events."
+    ],
     "apiFallback": true,
     "errorText": "dsh 服务未启动（宿主机 3080 端口）"
   },
@@ -22,7 +47,7 @@
     "name": "书架",
     "prefix": "/api/library/",
     "mount": "/library",
-    "upstream": "172.17.0.1:53890",
+    "upstream": "${NOVA_BOOKSHELF_UPSTREAM}",
     "errorText": "书架服务未启动（53890）"
   }
 ]

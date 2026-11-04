@@ -12,11 +12,11 @@ const path = require('path');
 
 module.exports = function createLlm(config) {
   // 用量日志(悲观追加落盘)：gateway-usage.jsonl，每行一条调用记录，供「用量/价格统计」看板
-  const usageFile = path.join(config && config.dataDir ? config.dataDir : (__dirname + '/../data'), 'gateway-usage.jsonl');
+  const usageFile = path.join(config && config.dataDir ? config.dataDir : path.join(__dirname, '..', '..', '..', 'data'), 'gateway-usage.jsonl');
   function logUsage(rec) {
     try { fs.appendFileSync(usageFile, JSON.stringify(rec) + '\n'); } catch (e) { try { fs.appendFileSync(path.join('/tmp', 'gateway-usage.jsonl'), JSON.stringify(rec) + '\n'); } catch {} }
   }
-  // 估算 token 数：中文约占 0.5~0.7 token/字，统一按 chars/2 估算（近似）
+  // provider 未返回 usage 时的兜底推算；记录里会标 estimated:true，不冒充真实 token
   function approxTokens(s) {
     const n = String(s || '').length;
     return Math.round(n / 2);
@@ -27,11 +27,14 @@ module.exports = function createLlm(config) {
   function chatOnce(ch, modelId, messages, onDelta) {
     return new Promise((resolve, reject) => {
       const model = ch.model || modelId;
-      const body = JSON.stringify({ model, messages, stream: true });
+      // 显式索取真实 usage；不兼容的端点用 NOVA_LLM_INCLUDE_USAGE=0 关掉。
+      const bodyObj = { model, messages, stream: true };
+      if (process.env.NOVA_LLM_INCLUDE_USAGE !== '0') bodyObj.stream_options = { include_usage: true };
+      const body = JSON.stringify(bodyObj);
       const url = String(ch.baseUrl || '').replace(/\/$/, '') + '/chat/completions';
       const isHttps = url.startsWith('https:');
       const lib = isHttps ? https : http;
-      let outChars = 0, got = 0, tokensOut = 0;
+      let outChars = 0, got = 0, tokensOut = 0, providerUsage = null;
       const t0 = Date.now();
       let req;
       try {
@@ -69,12 +72,21 @@ module.exports = function createLlm(config) {
               if (payload === '[DONE]') break;
               try {
                 const j = JSON.parse(payload);
+                if (j.usage) providerUsage = j.usage;
                 const delta = j.choices && j.choices[0] && j.choices[0].delta;
                 if (delta && delta.content) { onDelta(delta.content); outChars += delta.content.length; }
               } catch {}
             }
           });
-          res.on('end', () => resolve({ in: approxTokens(messages.map(m => m.content).join('')), out: approxTokens(outChars), chars: outChars, latency: Date.now() - t0 }));
+          res.on('end', () => {
+            const real = !!(providerUsage && (providerUsage.prompt_tokens !== undefined || providerUsage.input_tokens !== undefined));
+            resolve({
+              in: real ? (providerUsage.prompt_tokens ?? providerUsage.input_tokens) : approxTokens(messages.map(m => m.content).join('')),
+              out: real ? (providerUsage.completion_tokens ?? providerUsage.output_tokens) : approxTokens(outChars),
+              chars: outChars, latency: Date.now() - t0,
+              estimated: !real, usageSource: real ? 'provider' : 'approx',
+            });
+          });
           res.on('error', err => { err.code = err.code || 'STREAM_ERR'; reject(err); });
         });
         req.setTimeout(120000, () => { const e = new Error('LLM 请求超时(120s)'); e.code = 'ETIMEDOUT'; req.destroy(e); });
@@ -120,7 +132,7 @@ module.exports = function createLlm(config) {
         chatOnce(ch, modelId, messages, onDelta).then(stat => {
           // 成功 → 记录用量并落盘
           const cost = ((stat.in / 1e6) * (ch.costPerM || 0)) + ((stat.out / 1e6) * (ch.costPerMOut || 0));
-          const rec = { ts: Date.now(), model: ch.model || modelId, stream: true, channelIdx: k, baseUrl: ch.baseUrl, bytes: stat.chars || 0, inTokens: stat.in, outTokens: stat.out, latency: stat.latency, fallback: k > 0, cost: +cost.toFixed(5), costPerM: ch.costPerM || 0, costPerMOut: ch.costPerMOut || 0 };
+          const rec = { ts: Date.now(), model: ch.model || modelId, stream: true, channelIdx: k, baseUrl: ch.baseUrl, bytes: stat.chars || 0, inTokens: stat.in, outTokens: stat.out, latency: stat.latency, fallback: k > 0, cost: +cost.toFixed(5), costPerM: ch.costPerM || 0, costPerMOut: ch.costPerMOut || 0, estimated: !!stat.estimated, usageSource: stat.usageSource || 'approx' };
           logUsage(rec);
           if (onUsage) onUsage(rec);
           resolve();

@@ -96,5 +96,8 @@ function editSkill(s){
 }
 
 export function initSkills(){
-  // 设置页「＋新增指令」按钮由 settings.js 绑定；这里只预加载
+  // 预加载两层技能，设置页与技能视图共用同一份 state；
+  // 设置页「＋新增指令」按钮由 settings.js 绑定。
+  loadSkills();
+  loadHermesSkills();
 }

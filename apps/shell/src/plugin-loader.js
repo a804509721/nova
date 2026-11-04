@@ -118,6 +118,23 @@ function createPluginLoader(core) {
     wsCtx = { ...core, broadcast: core.broadcast, plugins: registry };
   }
 
+  // 热重载：先 dispose 旧实例，清空路由/WS 表并失效 require 缓存，再 loadAll。
+  // 插件若持有定时器，应在 init 返回的 api 上暴露 dispose()。
+  function reloadAll() {
+    for (const p of plugins) {
+      try { if (p.api && typeof p.api.dispose === 'function') p.api.dispose(); } catch (e) { console.log(`[plugins] ${p.name} dispose 失败: ${e.message}`); }
+    }
+    for (const k of Object.keys(registry)) delete registry[k];
+    for (const k of Object.keys(wsTable)) delete wsTable[k];
+    plugins.length = 0; routeTable.length = 0; rawHandlers.length = 0; upgradeHandlers.length = 0;
+    const pluginDir = path.join(__dirname, '..', 'plugins');
+    for (const k of Object.keys(require.cache)) {
+      if (k.startsWith(pluginDir)) { try { delete require.cache[k]; } catch {} }
+    }
+    loadAll();
+    return { enabled: plugins.length, routes: routeTable.length };
+  }
+
   // 早期 raw 分发：先于核心 API 调用（反代类插件需要在核心路由前拦截，如 novel 的 /api/files/*）
   async function handleHttpEarly(req, res, kit) {
     for (const h of rawHandlers) {
@@ -203,7 +220,7 @@ function createPluginLoader(core) {
 
   function get(name) { return registry[name] || null; }
 
-  return { loadAll, handleHttp, handleHttpEarly, handleUpgrade, handleWs, list, get, isEnabled, setEnabled };
+  return { loadAll, reloadAll, handleHttp, handleHttpEarly, handleUpgrade, handleWs, list, get, isEnabled, setEnabled };
 }
 
 module.exports = { createPluginLoader };

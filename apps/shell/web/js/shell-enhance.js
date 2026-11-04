@@ -15,6 +15,94 @@
     Apps: '应用', Settings: '设置', Memory: '记忆 / 检索', Library: '书架', Term: '终端'
   };
 
+  /* ---------- 真实后端数据：所有数字都来自 /api/insights 与 /api/commands ----------
+     事件流里的 usage 是内核 AgentRunLoop 的真实计数；没有记录就显示「—」，
+     绝不按文本长度推算，也不写死窗口大小。 */
+  let INSIGHTS = null;
+  let SERVER_COMMANDS = [];
+  let insightsConv = undefined;
+  function currentConvId() {
+    const st = window.__novaState;
+    return (st && st.currentConv) || null;
+  }
+  async function apiGet(url) {
+    const r = await fetch(url, { headers: { 'x-nova-token': TOKEN } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }
+  async function apiPost(url, body) {
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { 'x-nova-token': TOKEN, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }
+  async function loadInsights() {
+    const cid = currentConvId();
+    if (cid !== insightsConv) { INSIGHTS = null; insightsConv = cid; renderInsights(); }
+    try {
+      INSIGHTS = await apiGet('/api/insights' + (cid ? '?convId=' + encodeURIComponent(cid) : ''));
+      renderInsights(); refreshActivity();
+    } catch (e) { /* 取不到就保留「暂无」，不伪造数据 */ }
+  }
+  async function loadCommands() {
+    try { const r = await apiGet('/api/commands'); SERVER_COMMANDS = r.commands || []; }
+    catch (e) { SERVER_COMMANDS = []; }
+  }
+  function toast(msg, isErr) {
+    let el = $('nxToast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'nxToast';
+      el.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:9999;max-width:440px;padding:12px 16px;border-radius:10px;border:1px solid #2a3a55;background:#101a2b;color:#e6edf7;font:13px/1.5 system-ui;box-shadow:0 8px 30px rgba(0,0,0,.38)';
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.style.borderColor = isErr ? '#ef4444' : '#2a3a55';
+    clearTimeout(el._t);
+    el._t = setTimeout(() => { try { el.remove(); } catch (_) {} }, 4500);
+  }
+  async function runServerCommand(c) {
+    try {
+      const r = await apiPost('/api/commands/run', { id: c.id, convId: currentConvId() });
+      if (!r.ok) { toast(c.name + '：' + (r.error || '失败'), true); return; }
+      toast(c.name + '：' + (r.message || '完成'));
+      const data = r.data || {};
+      if (data.filename && data.content) {
+        const blob = new Blob([data.content], { type: data.format === 'json' ? 'application/json' : 'text/markdown' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = data.filename; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+      }
+      if (r.reload) setTimeout(() => location.reload(), 600);
+      loadInsights();
+    } catch (e) { toast(c.name + '：' + e.message, true); }
+  }
+  function renderInsights() {
+    const d = INSIGHTS;
+    const has = !!(d && d.hasRealUsage);
+    const pct = has && d.contextPct !== null && d.contextPct !== undefined ? d.contextPct : null;
+    setText('nxCtxVal', pct === null ? '—' : pct + '%');
+    setText('nxRingVal', pct === null ? '—' : pct);
+    setText('nxRingBigVal', pct === null ? '—' : pct + '%');
+    setText('nxInsTokens', has
+      ? ('in ' + d.usage.inTokens.toLocaleString() + ' / out ' + d.usage.outTokens.toLocaleString() + ' tokens · 真实用量')
+      : '暂无真实用量记录');
+    const bar = $('nxCtxBar'); if (bar) bar.style.width = (pct === null ? 0 : pct) + '%';
+    const fg = $('nxRingFg'); if (fg) fg.style.strokeDashoffset = String(94.2478 * (1 - (pct || 0) / 100));
+    const big = $('nxRingBigFg'); if (big) big.style.strokeDashoffset = String(207.345 * (1 - (pct || 0) / 100));
+    if (d) {
+      setText('nxInsMsgs', d.messageCount);
+      setText('nxInsStatus', d.status || '—');
+      setText('nxInsModel', d.model || '—');
+      setText('nxActCount', d.activity ? d.activity.length : 0);
+    } else {
+      setText('nxInsMsgs', '—'); setText('nxInsStatus', '—'); setText('nxInsModel', '—');
+    }
+  }
+
   function init() {
     bindTopbar();
     bindInspector();
@@ -24,6 +112,9 @@
     bindDrawer();
     observeAll();
     loadWorkspace();
+    loadCommands();
+    loadInsights();
+    setInterval(loadInsights, 15000);
     refresh();
   }
 
@@ -155,7 +246,11 @@
         run: () => el.click()
       });
     });
-    return COMMANDS.concat(extra);
+    const server = SERVER_COMMANDS.map(c => ({
+      name: c.name, desc: c.desc || '', kind: c.kind || '后端', kw: c.kw || '',
+      run: () => runServerCommand(c),
+    }));
+    return COMMANDS.concat(server, extra);
   }
 
   function renderPalette(kw) {
@@ -281,11 +376,9 @@
     setText('nxPillModelName', model === '—' ? '选择模型' : model);
 
     const msgs = document.querySelectorAll('#msgs .msg');
-    setText('nxInsMsgs', msgs.length);
 
     const stat = $('stat');
     const status = stat ? (stat.textContent || '').trim() : '空闲';
-    setText('nxInsStatus', status || '空闲');
     const badge = $('nxAgentBadge');
     if (badge) {
       badge.classList.toggle('busy', /执行|运行|思考|生成/.test(status));
@@ -294,44 +387,30 @@
     const dot = $('dot');
     setText('nxChId', dot && dot.classList.contains('live') ? 'LIVE' : '—');
 
-    // 上下文占用：按当前会话文本量粗估（中文约 1.5 字/token，英文约 4 字/token → 取 2.6）
-    let chars = 0;
-    msgs.forEach((m) => { chars += (m.textContent || '').length; });
-    const tokens = Math.round(chars / 2.6);
-    const pct = Math.min(100, Math.round(tokens / 131072 * 1000) / 10);
-    setText('nxCtxVal', pct + '%');
-    setText('nxRingVal', pct);
-    setText('nxRingBigVal', pct + '%');
-    setText('nxInsTokens', '约 ' + tokens.toLocaleString() + ' / 128K tokens');
-    const bar = $('nxCtxBar');
-    if (bar) bar.style.width = pct + '%';
-    const circ = 94.2478;
-    const fg = $('nxRingFg');
-    if (fg) fg.style.strokeDashoffset = String(circ * (1 - pct / 100));
-    const big = $('nxRingBigFg');
-    if (big) big.style.strokeDashoffset = String(207.345 * (1 - pct / 100));
-
+    renderInsights();
     refreshActivity();
   }
 
   function refreshActivity() {
     const list = $('nxActList');
     if (!list) return;
-    const cards = Array.from(document.querySelectorAll('#msgs .msg.toolcard .tc-name'))
-      .map((e) => (e.textContent || '').trim()).filter(Boolean).slice(-8).reverse();
-    setText('nxActCount', cards.length);
-    if (!cards.length) {
-      if (!list.querySelector('.nx-ins-empty')) list.innerHTML = '<div class="nx-ins-empty">暂无工具调用</div>';
+    const items = (INSIGHTS && INSIGHTS.activity) || [];
+    setText('nxActCount', items.length);
+    if (!items.length) {
+      list.innerHTML = '<div class="nx-ins-empty">' + (INSIGHTS ? '暂无工具调用' : '读取事件流中…') + '</div>';
       return;
     }
     list.innerHTML = '';
-    cards.forEach((name) => {
+    items.forEach((a) => {
       const row = document.createElement('div');
       row.className = 'nx-act-item';
       const i = document.createElement('i');
       const s = document.createElement('span');
-      s.textContent = name.slice(0, 60);
-      s.title = name;
+      const meta = [];
+      if (a.status) meta.push(a.status);
+      if (a.durationMs !== null && a.durationMs !== undefined) meta.push(a.durationMs + 'ms');
+      s.textContent = (a.name || a.type || '事件') + (meta.length ? ' · ' + meta.join(' · ') : '');
+      s.title = a.at ? new Date(a.at).toLocaleString() : '';
       row.appendChild(i); row.appendChild(s);
       list.appendChild(row);
     });
