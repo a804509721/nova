@@ -460,7 +460,7 @@ function openEditModelModal(id){
 
 /* ---- 偏好 ---- */
 function themeOpt(t,label,color){
-  const cur=document.documentElement.getAttribute('data-theme')||'dark-purple';
+  const cur=document.documentElement.getAttribute('data-theme')||'light';
   return '<div class="theme-opt'+(cur===t?' on':'')+'" data-th="'+t+'"><div class="theme-dot" style="background:'+color+'"></div><div class="theme-nm">'+label+'</div></div>';
 }
 function brainOpts(){
@@ -475,9 +475,8 @@ function prefsPageHTML(){
     '<div class="card"><div class="row"><div><div class="lbl">任务完成通知</div><div class="sub">后台任务结束时提示</div></div><button class="switch'+(state.notifSwitch?' on':'')+'" id="swNotif"></button></div>'+
     '<div class="row"><div><div class="lbl">自动换行</div><div class="sub">长回复自动适应屏幕</div></div><button class="switch on" id="swWrap"></button></div></div>'+
     '<div class="card"><div class="lbl">主题</div><div class="sub">选择界面配色方案</div><div class="theme-row">'+
-      themeOpt('dark-purple','深紫','linear-gradient(135deg,#a78bfa,#7dd3fc)')+
+      themeOpt('light','浅色（默认）','linear-gradient(135deg,#ffffff,#eef2f8)')+
       themeOpt('dark-blue','深蓝','linear-gradient(135deg,#5b8cff,#7bd8a6)')+
-      themeOpt('light','淡色','#f4f5f7')+
     '</div></div>'+
     '<div class="card"><div class="lbl">编排大脑模型</div><div class="sub">🧠 编排模式拆解/派发/汇总用的模型</div>'+
       '<select id="brainSel" style="width:100%;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:9px 10px;color:var(--text);font-size:13px;margin-top:8px">'+brainOpts()+'</select>'+
@@ -506,7 +505,7 @@ function bindPrefsPage(){
   document.querySelectorAll('.theme-opt').forEach(o=>o.onclick=()=>{
     const t=o.dataset.th;
     document.documentElement.setAttribute('data-theme',t);
-    localStorage.setItem('zhx_theme',t);
+    try{ localStorage.setItem('nova-theme',t); localStorage.setItem('zhx_theme',t); }catch{}
     document.querySelectorAll('.theme-opt').forEach(x=>x.classList.toggle('on',x===o));
   });
   const bs=document.getElementById('brainSel');

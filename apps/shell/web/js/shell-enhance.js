@@ -141,15 +141,14 @@
   function bindTopbar() {
     const themeBtn = $('nxThemeBtn');
     if (themeBtn) {
-      const saved = localStorage.getItem('nova-theme');
-      if (saved === 'light' || saved === 'dark-blue') {
-        document.documentElement.setAttribute('data-theme', saved);
-      }
+      // 默认浅色；两个 key 都写，兼容设置页与旧版本
+      const saved = localStorage.getItem('nova-theme') || localStorage.getItem('zhx_theme') || 'light';
+      document.documentElement.setAttribute('data-theme', saved);
       themeBtn.onclick = () => {
         const cur = document.documentElement.getAttribute('data-theme');
         const next = cur === 'light' ? 'dark-blue' : 'light';
         document.documentElement.setAttribute('data-theme', next);
-        localStorage.setItem('nova-theme', next);
+        try { localStorage.setItem('nova-theme', next); localStorage.setItem('zhx_theme', next); } catch {}
       };
     }
 

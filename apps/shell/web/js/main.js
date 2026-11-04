@@ -43,8 +43,11 @@ function handleBack(){
 const _libBack = () => { if(window.libraryBack && window.libraryBack()) return true; return false; };
 
 function init(){
-  // 应用已保存的主题（默认深紫）——用 try/catch，绝不阻断后续初始化
-  try{ const st=localStorage.getItem('zhx_theme')||'dark-blue'; document.documentElement.setAttribute('data-theme',st); }catch(e){}
+  // 应用已保存的主题（默认浅色）——用 try/catch，绝不阻断后续初始化
+  try{
+    const st=localStorage.getItem('nova-theme')||localStorage.getItem('zhx_theme')||'light';
+    document.documentElement.setAttribute('data-theme',st);
+  }catch(e){}
   bindEls();
   // 返回键监听提前注册：确保任何后续错误都不会导致返回键失效（直接退出应用）
   history.pushState(null,'');
