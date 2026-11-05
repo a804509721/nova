@@ -20,7 +20,9 @@ function applySkill(s,type){
 }
 export { applySkill };
 
-export function openSkillPicker(onCloseOverride){
+let _spRender=null; // 当前 picker 的渲染函数，供外部实时过滤
+
+export function openSkillPicker(onCloseOverride, initialQuery){
   if(state.skillPickerOpen)return;
   state.skillPickerOpen=true;
   Promise.all([loadSkills(),loadHermesSkills()]).then(()=>{
@@ -31,7 +33,7 @@ export function openSkillPicker(onCloseOverride){
     state.spGroups.push({cat:'通用指令',items:state.skills.map(s=>({...s,_t:'custom'}))});
     openModal('技能 / 指令',
       '<div class="skillpicker"><div class="sp-search"><input id="spSearch" placeholder="搜索技能 / 指令…"><span class="sp-count" id="spCount"></span></div><div class="sp-list" id="spList"></div></div>',
-      '', ()=>{state.skillPickerOpen=false;if(onCloseOverride)onCloseOverride();});
+      '', ()=>{state.skillPickerOpen=false;_spRender=null;if(onCloseOverride)onCloseOverride();});
     const render=()=>{
       const q=(document.getElementById('spSearch').value||'').toLowerCase().trim();
       const total=state.spGroups.reduce((a,g)=>a+g.items.length,0);
@@ -60,8 +62,26 @@ export function openSkillPicker(onCloseOverride){
       });
     };
     render();
-    document.getElementById('spSearch').addEventListener('input',render);
+    const sb=document.getElementById('spSearch');
+    sb.addEventListener('input',render);
+    _spRender=render;
+    // 外部带初始过滤词打开（如输入框里已敲了 /xxx）
+    if(initialQuery){sb.value=initialQuery;render();}
   });
+}
+
+// 输入框继续敲字时，把 / 后面的词同步进 picker 过滤
+export function syncSkillPicker(q){
+  if(!state.skillPickerOpen||!_spRender)return;
+  const sb=document.getElementById('spSearch');
+  if(sb&&sb.value!==q){sb.value=q;_spRender();}
+}
+
+// 非 / 文本时收起 picker（恢复 onClose 逻辑，主输入框直接关，大编辑框重开）
+export function closeSkillPicker(){
+  if(!state.skillPickerOpen)return;
+  _spRender=null;
+  closeModal();
 }
 
 /* ===== 快捷指令管理（供设置页调用）===== */

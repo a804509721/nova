@@ -7,7 +7,7 @@ import { loadConvs, openConv, renderModelSel, buildSheet } from './conv.js';
 import { loadFiles } from './files.js';
 import { showSettingsMenu } from './settings.js';
 import { loadNotifs, renderNotifs } from './notif.js';
-import { loadSkills, loadHermesSkills, openSkillPicker } from './skills.js';
+import { loadSkills, loadHermesSkills, openSkillPicker, syncSkillPicker, closeSkillPicker } from './skills.js';
 import { loadTasks } from './tasks.js';
 import { loadMemory } from './memory.js';
 import { connect, enqueue, sendStop } from '../ws.js';
@@ -457,9 +457,12 @@ function openExpandModal(placeholder){
   const big=document.getElementById('bigEdit');
   if(big){
     big.focus();try{big.setSelectionRange(big.value.length,big.value.length)}catch(e){}
-    // 输入 / 调快捷指令（同主输入框）
+    // 输入 / 调快捷指令（同主输入框）：/ 前缀实时过滤，非 / 文本自动收起
     big.addEventListener('input',()=>{
-      if(big.value.trim().endsWith('/')&&!state.skillPickerOpen)openSkillPicker(()=>{if(expandDraft!==null)openExpandModal();});
+      const m=big.value.match(/^\/(\S*)$/);
+      if(m&&!state.skillPickerOpen)openSkillPicker(()=>{if(expandDraft!==null)openExpandModal();},m[1]);
+      else if(m&&state.skillPickerOpen)syncSkillPicker(m[1]);
+      else if(!m&&state.skillPickerOpen)closeSkillPicker();
     });
     // 回车发送（Shift+回车换行）
     big.addEventListener('keydown',e=>{
@@ -706,7 +709,12 @@ export function initChat(){
   if(expandBtn)expandBtn.onclick=expandInput;
   els.input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();submit()}});
   els.input.addEventListener('input',autoGrow);
-  els.input.addEventListener('input',()=>{ if(els.input.value.trim()==='/'&&!state.skillPickerOpen)openSkillPicker(); });
+  els.input.addEventListener('input',()=>{
+    const m=els.input.value.match(/^\/(\S*)$/);
+    if(m&&!state.skillPickerOpen)openSkillPicker(null,m[1]);
+    else if(m&&state.skillPickerOpen)syncSkillPicker(m[1]);
+    else if(!m&&state.skillPickerOpen)closeSkillPicker();
+  });
   els.input.addEventListener('input',()=>syncDiscussBar(els.input.value));
   const discussRounds=document.getElementById('discussRounds');
   if(discussRounds)discussRounds.addEventListener('click',e=>{

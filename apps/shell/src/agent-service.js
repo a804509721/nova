@@ -330,17 +330,23 @@ ${prompt}`;
 
   // ===== 群聊上下文：把会话历史注入 prompt，让每个 agent 能看到群里说了什么 =====
   function buildContext(convId, prompt) {
+    let out = prompt;
+    // 跨会话记忆：用户在记忆库里存的常驻信息，随每轮注入（上限 20 条，防 prompt 膨胀）
+    try {
+      const mems = (store.listMemory() || []).slice(0, 20).map(m => String(m.text || '').trim()).filter(Boolean);
+      if (mems.length) out = `【长期记忆】以下是用户长期保存的常驻信息，请始终遵守：\n${mems.map(t => '- ' + t.slice(0, 300)).join('\n')}\n\n${out}`;
+    } catch {}
     const c = store.getConversation(convId);
-    if (!c || !c.messages || !c.messages.length) return prompt;
+    if (!c || !c.messages || !c.messages.length) return out;
     const prior = c.messages.slice(0, -1); // 排除最后一条（本次用户输入，prompt 已含）
-    if (!prior.length) return prompt;
+    if (!prior.length) return out;
     const hist = prior.filter(m => (m.role === 'user' || m.role === 'assistant') && m.content).slice(-20);
-    if (!hist.length) return prompt;
+    if (!hist.length) return out;
     const ctx = hist.map(m => {
       const who = m.model || (m.role === 'user' ? '用户' : 'agent');
       return `【${who}】${String(m.content).slice(0, 1500)}`;
     }).join('\n\n');
-    return `【群聊上下文】以下是本会话之前的对话（含其他 agent 的产出，供参考，不要复述已完成内容）：\n${ctx}\n\n【本轮你的任务】\n${prompt}`;
+    return `【群聊上下文】以下是本会话之前的对话（含其他 agent 的产出，供参考，不要复述已完成内容）：\n${ctx}\n\n【本轮你的任务】\n${out}`;
   }
 
   // ===== 群聊判断 prompt（三档：寒暄 / 评论 / 明确任务）=====
