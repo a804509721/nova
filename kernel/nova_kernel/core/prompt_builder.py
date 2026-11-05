@@ -238,15 +238,6 @@ class PromptBuilder:
         # Working directory info
         parts.append(f"Working directory: `{workspace}`")
 
-        # 聊天记录检索引导：用户问「之前的对话/聊天记录」时用 chat_search，
-        # 不要拿 git/文件工具去猜（历史上模型会跑偏去查 git 状态）
-        parts.append(
-            "Chat history: the user's past Nova conversations are searchable via "
-            "the `chat_search` tool. When the user asks to find previous chats or "
-            "past discussions (e.g. 「找一下之前聊的…」), use `chat_search` — never "
-            "use git or workspace file tools for that."
-        )
-
         # Git status (cached for the session)
         git_info = self._get_git_info(workspace)
         if git_info:

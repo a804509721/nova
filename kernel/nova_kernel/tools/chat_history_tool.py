@@ -100,11 +100,10 @@ class ChatSearchTool(Tool):
 
     def description(self) -> str:
         return (
-            "Search the user's Nova chat history (past conversations stored by the "
-            "shell). Use this whenever the user asks about previous chats, past "
-            "discussions, or says things like 「找一下之前的对话/聊天记录」. Do NOT "
-            "use git or file tools for this. Returns the most relevant conversations "
-            "with matched message snippets."
+            "Search the user's past Nova chat conversations (titles + message "
+            "bodies), ranked by relevance and recency. Use it when the user refers "
+            "to previous chats or past discussions, e.g. 「之前聊过的 XX」「帮我找"
+            "上次那段对话」. Returns matched conversations with snippets."
         )
 
     def parameters_schema(self) -> dict:
