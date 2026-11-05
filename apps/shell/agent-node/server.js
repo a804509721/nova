@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ============================================================
-// 知行 — 远程 Agent 节点
-// 部署在任意一台机器上，通过 WebSocket 连回知行控制中心，
+// Nova — 远程 Agent 节点
+// 部署在任意一台机器上，通过 WebSocket 连回 Nova 控制中心，
 // 在本机执行 hermes / codex，并把每条流式输出实时回报。
 //
 // 用法：
@@ -10,8 +10,8 @@
 //   node server.js
 //
 // 环境变量：
-//   ZHIXING_URL      控制中心地址，默认 ws://127.0.0.1:53888/node-ws
-//   ZHIXING_TOKEN    知行令牌（必须与控制中心一致）
+//   NOVA_CENTER_URL      控制中心地址，默认 ws://127.0.0.1:53888/node-ws
+//   NOVA_TOKEN    Nova 令牌（必须与控制中心一致）
 //   NODE_ID          本节点唯一 id，默认 node-1
 //   NODE_NAME        显示名，默认 远程节点1
 //   HERMES_BIN       hermes 二进制路径
@@ -24,8 +24,8 @@ const { spawn, execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-const ZHIXING_URL = process.env.ZHIXING_URL || ('ws://127.0.0.1:' + (process.env.NOVA_PORT || '53888') + '/node-ws');
-const ZHIXING_TOKEN = process.env.ZHIXING_TOKEN || '';
+const NOVA_CENTER_URL = process.env.NOVA_CENTER_URL || ('ws://127.0.0.1:' + (process.env.NOVA_PORT || '53888') + '/node-ws');
+const NOVA_TOKEN = process.env.NOVA_TOKEN || '';
 const NODE_ID = process.env.NODE_ID || 'node-1';
 const NODE_NAME = process.env.NODE_NAME || '远程节点1';
 const HERMES_BIN = process.env.HERMES_BIN || 'hermes';
@@ -33,7 +33,7 @@ const CODEX_BIN = process.env.CODEX_BIN || 'codex';
 const OPENCLAW_BIN = process.env.OPENCLAW_BIN || 'openclaw';
 const WORKDIR = process.env.WORKDIR || process.cwd();
 
-// 本节点声明的可执行 agent 列表（会注册给知行，显示在模型选择器）
+// 本节点声明的可执行 agent 列表（会注册给 Nova，显示在模型选择器）
 // 注册时会自动过滤：只注册本机实际装了的二进制（见 availAgents）
 const NODE_AGENTS = [
   { id: 'hermes', name: 'Hermes', type: 'hermes', bin: HERMES_BIN },
@@ -60,7 +60,7 @@ function ensureWorkspace() {
   if (!fs.existsSync(WORKDIR)) fs.mkdirSync(WORKDIR, { recursive: true });
 }
 
-// ===== 本机执行 agent（与知行 runHermes/runCodex 同构）=====
+// ===== 本机执行 agent（与 Nova runHermes/runCodex 同构）=====
 function runHermes(prompt, onDelta, onTool, onDone) {
   ensureWorkspace();
   const started = Date.now();
@@ -140,7 +140,7 @@ function runOpenclaw(prompt, onDelta, onTool, onDone) {
 
 function send(obj) { if (ws && ws.readyState === 1) { try { ws.send(JSON.stringify(obj)); } catch {} } }
 
-// ===== 处理知行派发的任务 =====
+// ===== 处理 Nova 派发的任务 =====
 function handleRun(msg) {
   const { taskId, prompt, model } = msg;
   const agent = NODE_AGENTS.find(a => a.id === model) || NODE_AGENTS[0];
@@ -154,14 +154,14 @@ function handleRun(msg) {
   runningTasks.set(taskId, proc);
 }
 
-// ===== 连接知行控制中心 =====
+// ===== 连接 Nova 控制中心 =====
 function connect() {
-  const url = new URL(ZHIXING_URL);
-  url.searchParams.set('token', ZHIXING_TOKEN);
+  const url = new URL(NOVA_CENTER_URL);
+  url.searchParams.set('token', NOVA_TOKEN);
   ws = new WebSocketClass(url.toString());
   ws.onopen = () => {
     reconnectDelay = 1000;
-    console.log(`[node] 已连接知行: ${ZHIXING_URL}, 注册 ${NODE_ID} (${NODE_NAME})`);
+    console.log(`[node] 已连接 Nova: ${NOVA_CENTER_URL}, 注册 ${NODE_ID} (${NODE_NAME})`);
     const regs = availAgents();
     console.log(`[node] 可用 agent: ${regs.map(a => a.id).join(', ') || '(无)'}`);
     send({ type: 'register', node: { id: NODE_ID, name: NODE_NAME, kind: 'agent', models: regs } });
@@ -173,7 +173,7 @@ function connect() {
     else if (msg.type === 'ping') send({ type: 'pong' });
     else if (msg.type === 'registered') console.log('[node] 注册成功: ' + msg.nodeId);
   };
-  ws.onclose = () => { console.log('[node] 与知行断开，重连中…'); setReconnect(); };
+  ws.onclose = () => { console.log('[node] 与 Nova 断开，重连中…'); setReconnect(); };
   ws.onerror = e => { console.log('[node] 连接错误: ' + (e && e.message || e)); setReconnect(); };
 }
 

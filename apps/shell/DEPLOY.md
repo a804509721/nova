@@ -37,12 +37,12 @@ Windows 可双击 `start-nova.bat`。该脚本用 `%~dp0` 定位仓库、从 PAT
 ```bash
 # Linux / macOS
 export NOVA_PORT=53888
-export ZHIXING_TOKEN=<你自己生成的随机串>
+export NOVA_TOKEN=<你自己生成的随机串>
 node start.js --no-open
 
 # Windows (cmd)
 set NOVA_PORT=53888
-set ZHIXING_TOKEN=<你自己生成的随机串>
+set NOVA_TOKEN=<你自己生成的随机串>
 node start.js --no-open
 ```
 
@@ -51,8 +51,8 @@ node start.js --no-open
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `NOVA_PORT` | `53888` | 服务端口；远程节点用 `NOVA_PORT` 拼回连地址 |
-| `LISTEN_HOST` | `127.0.0.1` | 只在可信网络改成 `0.0.0.0`，务必同时设 `ZHIXING_TOKEN` |
-| `ZHIXING_TOKEN` | 每次启动随机 | 注入首页，REST/WS 都靠它鉴权；随机 token 重启后失效，旧标签页需刷新 |
+| `LISTEN_HOST` | `127.0.0.1` | 只在可信网络改成 `0.0.0.0`，务必同时设 `NOVA_TOKEN` |
+| `NOVA_TOKEN` | 每次启动随机 | 注入首页，REST/WS 都靠它鉴权；随机 token 重启后失效，旧标签页需刷新 |
 | `NOVA_DATA_DIR` | `<repo>/data` | 会话、事件流、用量日志、集成配置 |
 | `NOVA_WORKSPACE` | `<repo>/workspace` | 内核文件工具的工作区边界 |
 | `GATEWAY_ENABLED` / `GATEWAY_TOKEN` | 关闭 | 对外 LLM 网关，启用必须显式给独立令牌 |
@@ -105,7 +105,7 @@ npm test        # Node 测试 + Python 内核单测（自动找 python / python3
 
 ## 7. 安全边界
 
-- REST `/api/*` 与 WebSocket 都校验 `ZHIXING_TOKEN`；CORS 默认同源白名单。
+- REST `/api/*` 与 WebSocket 都校验 `NOVA_TOKEN`；CORS 默认同源白名单。
 - 内核文件工具用 `path_guard` 卡在工作区内，绝对路径 / `..` / `~` / 符号链接逃逸全拦。
 - 模型 API key 只在发请求时注入；`.env` 密钥默认只进内存表，不注入 `process.env`。
 - 审批分「仅本次 / 本会话 / 永久」三档，授权落盘，每条决定写入事件流做审计。

@@ -1,5 +1,5 @@
 // ============================================================
-// 知行 (Zhixing) — 配置模块
+// Nova — 配置模块
 // 集中管理：目录路径、二进制路径、数据文件路径、默认配置、鉴权令牌
 // 依赖注入：无（纯配置，被所有服务模块引用）
 // ============================================================
@@ -57,13 +57,13 @@ const config = {
   listenPort: Number(process.env.NOVA_PORT || process.env.PORT || 53888) || 53888,
   listenHost: process.env.LISTEN_HOST || '127.0.0.1',
 
-  // 远程 agent 节点 WS 路径（节点通过该路径连回知行，复用主端口）
+  // 远程 agent 节点 WS 路径（节点通过该路径连回 Nova，复用主端口）
   nodeWsPath: '/node-ws',
-  // 节点鉴权令牌：默认用主令牌；可用 ZHIXING_NODE_TOKEN 单独指定
-  nodeToken: process.env.ZHIXING_NODE_TOKEN || process.env.ZHIXING_TOKEN || '',
+  // 节点鉴权令牌：默认用主令牌；可用 NOVA_NODE_TOKEN 单独指定
+  nodeToken: process.env.NOVA_NODE_TOKEN || process.env.NOVA_TOKEN || '',
 
-  // 鉴权令牌：每次启动随机生成，注入前端 __ZHIXING_TOKEN__ 模板标记
-  authToken: process.env.ZHIXING_TOKEN || cryptoRandom(32),
+  // 鉴权令牌：每次启动随机生成，注入前端 __NOVA_TOKEN__ 模板标记
+  authToken: process.env.NOVA_TOKEN || cryptoRandom(32),
 
   // 对外 LLM 网关：默认关闭。启用必须显式给 GATEWAY_ENABLED=1 + GATEWAY_TOKEN，
   // 且不与网页 token 共用，避免打开页面的人顺手拿到网关凭证。

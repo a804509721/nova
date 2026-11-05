@@ -1,11 +1,11 @@
 // ============================================================
-// 知行 — 对外 LLM 网关端点（octopus 式协议转换，二期）
-// 在知行主 HTTP server 上开标准 OpenAI / Anthropic 接口，
-// 让 Hermes / codex / 任何 agent 把「知行模型池」当一个 LLM 网关用。
+// Nova — 对外 LLM 网关端点（octopus 式协议转换，二期）
+// 在 Nova 主 HTTP server 上开标准 OpenAI / Anthropic 接口，
+// 让 Hermes / codex / 任何 agent 把「Nova 模型池」当一个 LLM 网关用。
 //   POST /v1/chat/completions   — OpenAI 兼容
 //   POST /v1/messages           — Anthropic 兼容
 // 复用 llm.streamOpenAIChat（多渠道负载均衡 + 容灾 + 用量统计全部自动生效）
-// 鉴权：Authorization: Bearer <token>，token = GATEWAY_TOKEN || ZHIXING_TOKEN
+// 鉴权：Authorization: Bearer <token>，token = GATEWAY_TOKEN || NOVA_TOKEN
 // ============================================================
 const crypto = require('crypto');
 
@@ -25,7 +25,7 @@ module.exports = function createGatewayEndpoints({ config, models, llm }) {
     return t && t === token;
   }
 
-  // 外部请求的 model 名 → 知行模型配置
+  // 外部请求的 model 名 → Nova 模型配置
   // 匹配规则：①按 id 精确匹配 ②按任一渠道的 model 名匹配 ③兜底 canChat 第一个
   function resolveModel(modelName) {
     const name = String(modelName || '').trim();
@@ -98,7 +98,7 @@ module.exports = function createGatewayEndpoints({ config, models, llm }) {
           res.write('data: [DONE]\n\n');
           res.end();
           done = true;
-          console.log('[zhixing-gw] OpenAI 流式失败:', e.message);
+          console.log('[nova-gw] OpenAI 流式失败:', e.message);
         });
       // 客户端断开：尝试 abort（llm 请求仍会完成，无需强杀）
       req.on('close', () => { /* 保留连接完成写盘 */ });
@@ -152,7 +152,7 @@ module.exports = function createGatewayEndpoints({ config, models, llm }) {
         .catch(e => {
           if (res.writableEnded) return;
           try { res.end(); } catch {}
-          console.log('[zhixing-gw] Anthropic 流式失败:', e.message);
+          console.log('[nova-gw] Anthropic 流式失败:', e.message);
         });
       return;
     }

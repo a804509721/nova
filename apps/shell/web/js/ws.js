@@ -139,7 +139,7 @@ export function showRunning(){
 /* ===== 连接 ===== */
 export function connect(){
   if(state.ws){try{state.ws.onclose=null;state.ws.onerror=null;state.ws.close()}catch{}}
-  state.ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?token='+window.ZHIXING_TOKEN);
+  state.ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?token='+window.NOVA_TOKEN);
   state.ws.onopen=()=>{setStat('已连接','live');els.connbar.classList.remove('show');flushQueue();
     try{state.ws.send(JSON.stringify({type:'running'}));}catch{};
   };

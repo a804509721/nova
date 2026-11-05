@@ -4,7 +4,7 @@
  */
 function authHeaders(extra) {
   const h = Object.assign({}, extra || {});
-  const t = window.ZHIXING_TOKEN;
+  const t = window.NOVA_TOKEN;
   if (t) h['x-nova-token'] = t;
   return h;
 }

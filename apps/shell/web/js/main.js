@@ -45,15 +45,15 @@ const _libBack = () => { if(window.libraryBack && window.libraryBack()) return t
 function init(){
   // 应用已保存的主题（默认浅色）——用 try/catch，绝不阻断后续初始化
   try{
-    const st=localStorage.getItem('nova-theme')||localStorage.getItem('zhx_theme')||'light';
+    const st=localStorage.getItem('nova-theme')||'light';
     document.documentElement.setAttribute('data-theme',st);
   }catch(e){}
   bindEls();
   // 返回键监听提前注册：确保任何后续错误都不会导致返回键失效（直接退出应用）
   history.pushState(null,'');
   window.addEventListener('popstate',()=>{ if(handleBack())history.pushState(null,''); });
-  window.__zhx_state = state; // 调试用
-  window.__zhx_els = els;
+  window.__nova_state = state; // 调试用
+  window.__nova_els = els;
   // 原生层(APK)物理返回键转发入口：返回 true=已处理层级，false=聊天主页(到底)
   window.__zhxBackKey = ()=>handleBack();
   initModal();

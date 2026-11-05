@@ -1,7 +1,7 @@
 {
-  "name": "zhixing-agent-node",
+  "name": "nova-agent-node",
   "version": "0.1.0",
-  "description": "知行远程 Agent 节点 — 让知行指挥分布在不同机器的 agent",
+  "description": "Nova 远程 Agent 节点 — 让 Nova 指挥分布在不同机器的 agent",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

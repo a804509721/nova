@@ -1,5 +1,5 @@
 // ============================================================
-// 知行 — Agent 执行服务
+// Nova — Agent 执行服务
 // 封装 codex / hermes 两个真实 agent 的进程调用，以及
 // 任务调度（startRun/runOneRequest）、接力协作（runRelay）、
 // 群聊讨论（runDiscuss/stopDiscuss）、审批（pendingApprovals）
@@ -28,9 +28,9 @@ module.exports = function createAgentService({ config, store, models, skills, ut
     if (!fs.existsSync(path.join(proj, '.git'))) {
       try {
         execSync('git init -q', { cwd: proj, stdio: ['ignore', 'ignore', 'ignore'] });
-        execSync('git config user.email zhixing@localhost', { cwd: proj, stdio: ['ignore', 'ignore', 'ignore'] });
-        execSync('git config user.name zhixing', { cwd: proj, stdio: ['ignore', 'ignore', 'ignore'] });
-        fs.writeFileSync(path.join(proj, 'README.md'), '# 知行工作区\n');
+        execSync('git config user.email nova@localhost', { cwd: proj, stdio: ['ignore', 'ignore', 'ignore'] });
+        execSync('git config user.name nova', { cwd: proj, stdio: ['ignore', 'ignore', 'ignore'] });
+        fs.writeFileSync(path.join(proj, 'README.md'), '# Nova 工作区\n');
         execSync('git add .', { cwd: proj, stdio: ['ignore', 'ignore', 'ignore'] });
         execSync('git commit -qm init', { cwd: proj, stdio: ['ignore', 'ignore', 'ignore'] });
       } catch (e) {}
@@ -38,8 +38,8 @@ module.exports = function createAgentService({ config, store, models, skills, ut
   }
 
   // ===== Codex agent 执行（JSON 事件流，turn.completed 即完成）=====
-  // 定位：把 codex 当作"知行里持续陪伴用户的编程助手"，像飞书对话那样，既能日常问答、也能动手改项目。
-  // codex 真·多轮会话：会话 id 持久化在 conv 的 codexSession 字段{id,project}，跨知行重启也能 resume。
+  // 定位：把 codex 当作"Nova 里持续陪伴用户的编程助手"，像飞书对话那样，既能日常问答、也能动手改项目。
+  // codex 真·多轮会话：会话 id 持久化在 conv 的 codexSession 字段{id,project}，跨 Nova 重启也能 resume。
   // 首轮 exec 建会话抓 thread_id 写回 store；后续轮 exec resume 续聊。
   // 从 codex item 提取工具名 + 参数（command_execution / function_call / tool_call 三种形态兼容）
   function extractToolCall(item) {
@@ -67,7 +67,7 @@ module.exports = function createAgentService({ config, store, models, skills, ut
     const conv = convId ? store.getConversation(convId) : null;
     const sess = conv ? conv.codexSession : null;
     const existing = (sess && sess.id && sess.project === proj) ? sess : null;
-    // 首轮初始化注入：git 状态 + 知行已存的早期历史(升级前聊过也连贯)；后续轮 codex 自己有真记忆，不再注入
+    // 首轮初始化注入：git 状态 + Nova 已存的早期历史(升级前聊过也连贯)；后续轮 codex 自己有真记忆，不再注入
     let wsState = '';
     let initialHistory = '';
     if (!existing) {
@@ -92,7 +92,7 @@ module.exports = function createAgentService({ config, store, models, skills, ut
     // 首轮：带"持续编程助手"人设 + 项目状态；后续轮：直接续聊(codex 有真记忆)
     const effPrompt = existing
       ? String(prompt || '')
-      : `你是知行里用户在一个项目上长期配合的编程助手（代号 codex）。用自然语言和用户正常对话，就像飞书里的助手和用户聊天一样：
+      : `你是 Nova 里用户在一个项目上长期配合的编程助手（代号 codex）。用自然语言和用户正常对话，就像飞书里的助手和用户聊天一样：
 - 用户问问题，直接清楚、简洁地回答；
 - 用户让你改/写/建/调试/运行项目里的东西，就动手去做，改完后用一两句说明你改了什么、现在什么状态；
 - 保持连贯：后续每一轮都会基于本会话延续，不要把用户当陌生人重新介绍项目；
@@ -316,7 +316,7 @@ ${prompt}`;
   registerAgent('node',   (mc, p, d, t, tc, o) => runOnNode(mc, p, d, t, o));
 
   // ===== devagent 执行器（独立 Python 内核，走 ACP JSON-RPC over stdio）=====
-  // 不把内核代码搬进知行的进程：devagent 崩了只死一个执行器，还能部署到远程节点。
+  // 不把内核代码搬进 Nova 的进程：devagent 崩了只死一个执行器，还能部署到远程节点。
   const devagent = createDevAgentAdapter({ config, utils, getApprovals: () => skills.getApprovals(), storeV2, emitEvent: store.emitEvent });
   registerAgent('devagent', (mc, p, d, t, tc, o, conv, dh) =>
     devagent.run(mc, p, d, t, tc, o, conv, dh, currentProjectDir()));

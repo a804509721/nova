@@ -1,5 +1,5 @@
 // ============================================================
-// 知行 — HTTP 路由层
+// Nova — HTTP 路由层
 // 只做分发：解析请求 → 调用 store / models / skills 服务 → JSON 响应
 // 依赖注入：factory({ config, store, models, skills, utils, getIndexHtml }) → httpServer
 // ============================================================
@@ -294,8 +294,8 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
         if (!fs.existsSync(path.join(dir, '.git'))) {
           const { execSync } = require('child_process');
           execSync('git init -q', { cwd: dir });
-          execSync('git config user.email zhixing@localhost', { cwd: dir });
-          execSync('git config user.name zhixing', { cwd: dir });
+          execSync('git config user.email nova@localhost', { cwd: dir });
+          execSync('git config user.name nova', { cwd: dir });
           fs.writeFileSync(path.join(dir, 'README.md'), '# ' + name + '\n');
           execSync('git add .', { cwd: dir });
           execSync('git commit -qm init', { cwd: dir });

@@ -26,7 +26,7 @@ const createIntegrations = require('./integrations');
 const createMcpClient = require('./mcp-client');
 const createCommandRegistry = require('./command-registry');
 
-// 读取前端单页，注入运行时鉴权令牌（模板标记 __ZHIXING_TOKEN__）
+// 读取前端单页，注入运行时鉴权令牌（模板标记 __NOVA_TOKEN__）
 // 每次启动生成一个版本号，注入到 CSS/JS 引用（?v=...）强制刷新 WebView 缓存。
 // 模板按请求实时读盘：改前端 HTML 即时生效，不必重启服务；读失败时沿用上一份可用模板。
 const buildVer = Date.now().toString(36);
@@ -34,8 +34,8 @@ let cachedIndexHtml = '';
 function getIndexHtml() {
   try {
     cachedIndexHtml = fs.readFileSync(config.webDir + '/index.html', 'utf8')
-      .replace('__ZHIXING_TOKEN__', config.authToken)
-      .replace(/__ZHIXING_VER__/g, buildVer);
+      .replace('__NOVA_TOKEN__', config.authToken)
+      .replace(/__NOVA_VER__/g, buildVer);
   } catch (e) {
     if (!cachedIndexHtml) console.log('[nova] 读取 index.html 失败:', e.message);
   }

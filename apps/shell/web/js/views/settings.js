@@ -121,7 +121,7 @@ function novelPageInit(){
 async function novelLoadChapters(){
   const listEl = document.getElementById('chapterList');
   if(!listEl) return;
-  // 从 dashboard 项目文件树读章节（走知行反代 /novel）
+  // 从 dashboard 项目文件树读章节（走 Nova 反代 /novel）
   try{
     const r = await fetch('/novel/api/files/tree');
     const j = await r.json();
@@ -210,10 +210,10 @@ function renderNovelContent(md){
 /* ---- 远程节点 ---- */
 function nodesPageHTML(){
   return pageHead('远程节点')+
-    '<div class="setnote">这里显示所有连回知行的分布式 agent 节点（远程机器上跑 agent-node 并注册）。节点在线才能被选中执行任务。</div>'+
+    '<div class="setnote">这里显示所有连回 Nova 的分布式 agent 节点（远程机器上跑 agent-node 并注册）。节点在线才能被选中执行任务。</div>'+
     '<div class="sethead"><h3>在线节点</h3><button class="setadd" id="refreshNodesBtn">⟳ 刷新</button></div>'+
     '<div id="nodeCards"></div>'+
-    '<div class="setnote" style="margin-top:14px">部署节点：把 agent-node 目录拷到目标机器，配置 .env 的 ZHIXING_URL 指向知行 /node-ws，启动后自动注册到这里。</div>';
+    '<div class="setnote" style="margin-top:14px">部署节点：把 agent-node 目录拷到目标机器，配置 .env 的 NOVA_CENTER_URL 指向 Nova /node-ws，启动后自动注册到这里。</div>';
 }
 
 async function renderNodesPage(){
@@ -225,7 +225,7 @@ async function renderNodesPage(){
   let list=[];
   try{const r=await api.nodes();list=await r;}catch{}
   if(!list.length){
-    el.innerHTML='<div class="empty"><span class="eico">🖥</span>暂无在线节点<br><span style="font-size:12px;color:var(--muted);white-space:normal">在远程机器启动 agent-node 并连回知行后，会出现在这里</span></div>';
+    el.innerHTML='<div class="empty"><span class="eico">🖥</span>暂无在线节点<br><span style="font-size:12px;color:var(--muted);white-space:normal">在远程机器启动 agent-node 并连回 Nova 后，会出现在这里</span></div>';
     return;
   }
   el.innerHTML=list.map(n=>{
@@ -464,7 +464,7 @@ function themeOpt(t,label,color){
   return '<div class="theme-opt'+(cur===t?' on':'')+'" data-th="'+t+'"><div class="theme-dot" style="background:'+color+'"></div><div class="theme-nm">'+label+'</div></div>';
 }
 function brainOpts(){
-  const cur=(()=>{try{return localStorage.getItem('zhx_brain')||''}catch{return ''}})();
+  const cur=(()=>{try{return localStorage.getItem('nova-brain')||''}catch{return ''}})();
   const list=(state.models||[]).filter(m=>(m.canChat||m.canAgent));
   let o='<option value="">自动（默认 deepseek）</option>';
   list.forEach(m=>{ o+='<option value="'+escAttr(m.id)+'"'+(m.id===cur?' selected':'')+'>'+escAttr(m.name+' · '+m.group)+'</option>'; });
@@ -505,11 +505,11 @@ function bindPrefsPage(){
   document.querySelectorAll('.theme-opt').forEach(o=>o.onclick=()=>{
     const t=o.dataset.th;
     document.documentElement.setAttribute('data-theme',t);
-    try{ localStorage.setItem('nova-theme',t); localStorage.setItem('zhx_theme',t); }catch{}
+    try{ localStorage.setItem('nova-theme',t); }catch{}
     document.querySelectorAll('.theme-opt').forEach(x=>x.classList.toggle('on',x===o));
   });
   const bs=document.getElementById('brainSel');
-  if(bs){const cur=(()=>{try{return localStorage.getItem('zhx_brain')||''}catch{return ''}})();bs.value=cur;bs.onchange=()=>{try{localStorage.setItem('zhx_brain',bs.value==='自动（默认 deepseek）'?'':bs.value)}catch{}};}
+  if(bs){const cur=(()=>{try{return localStorage.getItem('nova-brain')||''}catch{return ''}})();bs.value=cur;bs.onchange=()=>{try{localStorage.setItem('nova-brain',bs.value==='自动（默认 deepseek）'?'':bs.value)}catch{}};}
 }
 
 /* ---- 审批 ---- */
@@ -644,7 +644,7 @@ function bindCronPage(){renderCronCards();document.getElementById('addCronBtn').
 /* ================= LLM 网关看板 ---------- */
 function gatewayPageHTML(){
   return pageHead('LLM 网关')+
-    '<div class="setnote">知行可作为一个 OpenAI / Anthropic 兼容 LLM 网关，供 Hermes、codex 等外部 agent 连入，自动享受多渠道负载均衡 + 容灾 + 用量统计。下方维护各对话模型的渠道（增删改 / 费率 / 连通性测试）。</div>'+
+    '<div class="setnote">Nova 可作为一个 OpenAI / Anthropic 兼容 LLM 网关，供 Hermes、codex 等外部 agent 连入，自动享受多渠道负载均衡 + 容灾 + 用量统计。下方维护各对话模型的渠道（增删改 / 费率 / 连通性测试）。</div>'+
     '<div class="sethead"><h3>🔑 网关令牌与端点</h3></div><div id="gwTokenInfo"></div>'+
     '<div class="sethead"><h3>🛠 模型与渠道</h3><button class="setadd" id="gwAddBtn">＋ 新增模型</button></div><div id="gwModelList"></div>'+
     '<div class="sethead"><h3>📊 用量统计</h3></div><div id="gwStats"><div class="card"><div style="padding:14px;color:#888">加载中…</div></div></div>'+

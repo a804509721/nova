@@ -1,5 +1,5 @@
 // ============================================================
-// 知行 — 终端服务
+// Nova — 终端服务
 // 用系统 `script` 命令创建伪终端(pseudo-terminal)，桥接 WebSocket
 // 零原生依赖：node-pty 需编译，内网装不了；script 是系统自带命令
 // 每个会话 = 一个交互式 shell（bash），stdin/stdout 走 pty

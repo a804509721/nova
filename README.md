@@ -198,7 +198,7 @@ Python 测试只用标准库，不需要装 pytest。
 | 变量 | 默认 | 作用 |
 |---|---|---|
 | `LISTEN_HOST` | `127.0.0.1` | 监听地址 |
-| `ZHIXING_TOKEN` | 随机 | 固定网页/接口令牌（不设则每次启动随机） |
+| `NOVA_TOKEN` | 随机 | 固定网页/接口令牌（不设则每次启动随机） |
 | `NOVA_ALLOWED_ORIGINS` | 空 | 允许跨站调用的 Origin，逗号分隔 |
 | `GATEWAY_ENABLED` | `0` | 设 `1` 才启用对外 LLM 网关 |
 | `GATEWAY_TOKEN` | 空 | 网关独立令牌，启用时必填 |

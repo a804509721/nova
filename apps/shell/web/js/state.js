@@ -19,7 +19,7 @@ export const state = {
   modelCfg: [],
   apprCfg: { enabled:false, requireConfirm:true, dangerousKeywords:[] },
   modalCloseCb: null,
-  skills: [],            // 知行自维护通用指令
+  skills: [],            // Nova 自维护通用指令
   hermesSkills: [],      // Hermes 原生技能
   pendingSkill: null,    // 待提交的 Hermes skill id
   skillPickerOpen: false,

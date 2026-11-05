@@ -255,7 +255,7 @@ module.exports = function createDevAgentAdapter({ config, utils, getApprovals, s
     return text.length > max ? text.slice(0, max) + '…' : text;
   }
 
-  // 知行 dispatchRun 的统一签名：
+  // Nova dispatchRun 的统一签名：
   // run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace)
   function run(mc, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace) {
     const started = Date.now();

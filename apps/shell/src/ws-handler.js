@@ -1,5 +1,5 @@
 // ============================================================
-// 知行 — WebSocket 协议层
+// Nova — WebSocket 协议层
 // 处理客户端的 chat / run(含auto智能路由) / relay / discuss / approval_resp / stop
 // 依赖注入：factory({ config, store, models, skills, planner, agents, utils }) → { attachWss }
 // 外挂服务 WS 升级转发已插件化（plugins/proxies 的 handleUpgrade，经 setPlugins 注入）
@@ -99,16 +99,16 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
           safeSend(ws, { type: 'done', mode: 'chat', elapsed: '0' });
         }
       } else if (msg.type === 'run') {
-        // 指挥 agent 干活（codex/hermes）；auto=true 时知行自主规划+智能路由
+        // 指挥 agent 干活（codex/hermes）；auto=true 时 Nova 自主规划+智能路由
         const rawPrompt = (msg.prompt || '').trim();
         if (!rawPrompt) return;
         let modelCfg = findModel(msg.model) || findModel('huoshan') || findModel('codex');
-        // 智能路由：知行读任务，自己判断该派给谁
+        // 智能路由：Nova 读任务，自己判断该派给谁
         if (msg.auto) {
           const route = planner.routeTask(rawPrompt) || await planner.classifyTask(rawPrompt);
           const t = findModel(route.doer);
           if (t && t.canChat) modelCfg = t;
-          safeSend(ws, { type: 'plan', text: `🤖 知行判断：${route.kind} → 交给 ${modelCfg.name}`, convId: msg.convId || null });
+          safeSend(ws, { type: 'plan', text: `🤖 Nova 判断：${route.kind} → 交给 ${modelCfg.name}`, convId: msg.convId || null });
           // 路由到纯对话模型（deepseek/minimax/ollama）→ 走对话流程，不走 agent
           if (!modelCfg.canAgent) {
             const cid = (msg.convId && store.getConversation(msg.convId)) ? msg.convId : store.createConversation().id;
@@ -190,7 +190,7 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         agents.runDiscuss(ws, agentsList, msg.prompt, convId, rounds);
         return;
       } else if (msg.type === 'orchestrate') {
-        // 编排内容：用户给大目标，知行大脑拆解成步骤，派多个 agent 依次执行后汇总
+        // 编排内容：用户给大目标，Nova 大脑拆解成步骤，派多个 agent 依次执行后汇总
         const brainId = msg.brain || findDefaultBrain();
         if (!findModel(brainId)) { safeSend(ws, { type: 'error', text: '大脑模型不存在' }); return; }
         const convId = (msg.convId && store.getConversation(msg.convId)) ? msg.convId : store.createConversation().id;

@@ -484,7 +484,7 @@ export async function submit(){
     setStat('编排中','busy');
     payload={
       type:'orchestrate',prompt:q+imgAttachText,convId:state.currentConv,
-      brain:(()=>{try{return localStorage.getItem('zhx_brain')||''}catch{return ''}})(),
+      brain:(()=>{try{return localStorage.getItem('nova-brain')||''}catch{return ''}})(),
       execs:state.models.filter(m=>m.canAgent).map(m=>m.id),
     };
   }else if(groupAct){
@@ -494,7 +494,7 @@ export async function submit(){
     payload={type:'discuss',agents:groupAct,prompt:deep?discussQ:q,rounds,convId:state.currentConv};
     hideDiscussBar();
   }else if(state.currentModel==='auto'){
-    setStat('知行规划中…','');
+    setStat('Nova 规划中…','');
     payload={type:'run',auto:true,prompt:q,convId:state.currentConv};
   }else{
     const m=state.models.find(mm=>mm.id===state.currentModel);

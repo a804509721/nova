@@ -1,5 +1,5 @@
 // ============================================================
-// 知行 — 技能 / 审批服务
+// Nova — 技能 / 审批服务
 // 1) 扫描 ~/.hermes/skills 下的原生技能（SKILL.md frontmatter）
 // 2) 读写自定义快捷指令 skills.json 与审批配置 approvals.json
 // 依赖注入：factory({ config, utils }) → skillService

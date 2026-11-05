@@ -1,5 +1,5 @@
 // ============================================================
-// 知行 — TTS 语音合成服务
+// Nova — TTS 语音合成服务
 // 后端用 edge-tts（微软免费 TTS，中文音色，无需 key）生成 mp3，
 // 前端 <audio> 播放。不依赖 WebView 的 speechSynthesis。
 // ============================================================
@@ -21,7 +21,7 @@ const CACHE_MAX = 200;
 // 通过 edge-tts CLI 生成（容器内已安装 edge-tts）
 function synthesizeViaCli(text, voiceName) {
   return new Promise((resolve, reject) => {
-    const tmpFile = '/tmp/zhx_tts_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8) + '.mp3';
+    const tmpFile = '/tmp/nova-tts-' + Date.now() + '_' + Math.random().toString(36).slice(2, 8) + '.mp3';
     const args = ['--voice', voiceName, '--text', text, '--write-media', tmpFile];
     execFile('edge-tts', args, { timeout: 25000 }, (err, stdout, stderr) => {
       if (err) {

@@ -1,16 +1,16 @@
 // ============================================================
-// 知行 — 远程 Agent 节点服务（路线B：分布式）
-// 让知行能指挥分布在不同机器上的 agent 节点。
-// 节点通过 WebSocket 连回知行（/node-ws），知行派发任务、
+// Nova — 远程 Agent 节点服务（路线B：分布式）
+// 让 Nova 能指挥分布在不同机器上的 agent 节点。
+// 节点通过 WebSocket 连回 Nova（/node-ws），Nova 派发任务、
 // 接收每条流式输出（delta/tool/done），与本地 spawn 无缝统一。
 //
-// 节点约定协议（节点 -> 知行）：
+// 节点约定协议（节点 -> Nova）：
 //   {type:'register', node:{id,name,kind,models:[{id,name,type}]}}
 //   {type:'delta', taskId, text}
 //   {type:'tool',  taskId, text}
 //   {type:'done',  taskId, rc, elapsed}
 //   {type:'pong'}
-// 知行 -> 节点：
+// Nova -> 节点：
 //   {type:'run', taskId, prompt, model}
 //   {type:'cancel', taskId}
 //   {type:'ping'}

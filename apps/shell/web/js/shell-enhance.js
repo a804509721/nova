@@ -9,7 +9,7 @@
   'use strict';
 
   const $ = (id) => document.getElementById(id);
-  const TOKEN = window.ZHIXING_TOKEN || '';
+  const TOKEN = window.NOVA_TOKEN || '';
   const VIEW_NAMES = {
     Chat: '会话', Tasks: '任务中心', Files: '文件', Skills: '技能', Mcp: 'MCP 服务',
     Apps: '应用', Settings: '设置', Memory: '记忆 / 检索', Library: '书架', Term: '终端'
@@ -142,13 +142,13 @@
     const themeBtn = $('nxThemeBtn');
     if (themeBtn) {
       // 默认浅色；两个 key 都写，兼容设置页与旧版本
-      const saved = localStorage.getItem('nova-theme') || localStorage.getItem('zhx_theme') || 'light';
+      const saved = localStorage.getItem('nova-theme') || 'light';
       document.documentElement.setAttribute('data-theme', saved);
       themeBtn.onclick = () => {
         const cur = document.documentElement.getAttribute('data-theme');
         const next = cur === 'light' ? 'dark-blue' : 'light';
         document.documentElement.setAttribute('data-theme', next);
-        try { localStorage.setItem('nova-theme', next); localStorage.setItem('zhx_theme', next); } catch {}
+        try { localStorage.setItem('nova-theme', next); } catch {}
       };
     }
 
