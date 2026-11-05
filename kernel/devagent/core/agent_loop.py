@@ -216,6 +216,20 @@ class AgentRunLoop:
         except Exception as e:  # 通知失败不能影响重试主链路
             logger.debug("tool_retry event failed: %s", e)
 
+    def set_iteration_callback(self, cb: Optional[Callable[[], Awaitable[None]]]) -> None:
+        """Set callback fired after each loop iteration (checkpoint hook)."""
+        self._on_iteration = cb
+
+    async def _checkpoint(self) -> None:
+        """Fire the per-iteration callback (best-effort, never breaks the loop)."""
+        cb = getattr(self, "_on_iteration", None)
+        if cb is None:
+            return
+        try:
+            await cb()
+        except Exception as e:
+            logger.debug("iteration checkpoint failed: %s", e)
+
     def set_compact_threshold(self, threshold: float) -> None:
         """Set the ratio of the context window at which auto-compression kicks in."""
         self._compact_threshold = max(0.1, min(0.99, float(threshold)))
@@ -601,6 +615,10 @@ class AgentRunLoop:
             # Context compression if needed
             await self._maybe_compress()
             full_messages = self.prompt_builder.build(self.messages, self.tools.list_tools())
+
+            # Checkpoint: persist progress so a crash mid-run can resume
+            # from the last completed iteration instead of starting over.
+            await self._checkpoint()
 
         # Done
         self._state = AgentState.DONE

@@ -379,7 +379,7 @@ export function endRun(ok,m){
     const line=document.createElement('div');line.className='runfail';
     line.innerHTML='✗ 本次任务失败'+(m.elapsed?'（'+esc(m.elapsed)+'s）':'')
       +(m.reason?'<span class="rf-reason">'+esc(String(m.reason).slice(0,160))+'</span>':'')
-      +' <button type="button" class="rf-retry">↻ 重试</button>';
+      +' <button type="button" class="rf-retry">↻ 重试/续跑</button>';
     line.querySelector('.rf-retry').onclick=()=>{
       line.remove();
       if(state.lastAgentPrompt){els.input.value=state.lastAgentPrompt;submit();}

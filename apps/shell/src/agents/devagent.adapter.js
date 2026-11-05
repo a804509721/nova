@@ -418,6 +418,13 @@ module.exports = function createDevAgentAdapter({ config, utils, getApprovals, s
         if (res && res.result && res.result.streamId) {
           handle.streamId = res.result.streamId;
           asksByStream.set(handle.streamId, askApproval);
+          // 断点续跑：sessionId 随 chat/stream 同步应答提前返回，立刻落库。
+          // 早先只在 streamDone 才记——run 崩溃后外壳不知道 sid，下一条
+          // 消息会开全新会话，内核里保存的检查点永远用不上。
+          if (res.result.sessionId && convId) {
+            sessions.set(convId, res.result.sessionId);
+            try { if (storeV2) storeV2.setSessionId(convId, res.result.sessionId); } catch {}
+          }
         }
       } catch (e) {
         finish(-1, '✗ ' + (e.message || e));

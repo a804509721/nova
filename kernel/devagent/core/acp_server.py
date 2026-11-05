@@ -493,6 +493,23 @@ class ACPServer:
 
         stream_id = str(uuid.uuid4())
 
+        # 断点续跑：sessionId 在 run 开始前就确定，并随同步应答返回给外壳。
+        # 早先只在 run 正常结束后才创建/保存会话——长任务中途崩溃，
+        # 几十轮工具进度全部丢失。现在：先建会话 → 每轮迭代做检查点保存
+        # （跳过 FTS 索引）→ 正常结束再做全量保存。
+        pre_sid = session_id
+        if self._session_store and not pre_sid:
+            try:
+                if self._session_manager:
+                    pre_sid = await self._session_manager.create(
+                        {"model": model, "workspace": self.workspace}
+                    )
+                else:
+                    pre_sid = "ck-" + stream_id[:12]
+            except Exception:
+                logger.warning("pre-create session failed", exc_info=True)
+                pre_sid = None
+
         async def _stream_worker() -> None:
             try:
                 if not self._initialized:
@@ -527,11 +544,22 @@ class ACPServer:
                 )
 
                 # Resume session
-                active_sid = session_id
+                active_sid = pre_sid
                 if active_sid and self._session_store:
                     loaded = await self._session_store.load(active_sid)
                     if loaded:
                         agent.set_messages(loaded[0])
+
+                # 每轮迭代做检查点保存（跳过 FTS 索引），崩溃后可从最近一轮续跑
+                if self._session_store and active_sid:
+                    async def _save_checkpoint() -> None:
+                        await self._session_store.save(
+                            active_sid,
+                            agent.get_messages(),
+                            {"model": model, "workspace": self.workspace},
+                            index=False,
+                        )
+                    agent.set_iteration_callback(_save_checkpoint)
 
                 # Stream chunks as notifications
                 full_text = ""
@@ -542,12 +570,8 @@ class ACPServer:
                         {"streamId": stream_id, "delta": chunk},
                     )
 
-                # Save session
-                if self._session_manager:
-                    if not active_sid:
-                        active_sid = await self._session_manager.create(
-                            {"model": model, "workspace": self.workspace}
-                        )
+                # Save session（正常结束：全量保存并重建 FTS 索引）
+                if self._session_store and active_sid:
                     await self._session_store.save(
                         active_sid,
                         agent.get_messages(),
@@ -577,7 +601,7 @@ class ACPServer:
         task = asyncio.create_task(_stream_worker())
         self._stream_tasks[stream_id] = task
 
-        return {"streamId": stream_id}
+        return {"streamId": stream_id, "sessionId": pre_sid}
 
     async def _handle_chat_cancel(self, params: dict[str, Any]) -> dict[str, Any]:
         """Cancel a running stream.

@@ -137,8 +137,14 @@ class SQLiteSessionStore(SessionStore):
     # CRUD operations
     # ------------------------------------------------------------------
 
-    async def save(self, session_id: str, messages: list[Message], metadata: dict) -> None:
-        """Save or update a session with full message serialization."""
+    async def save(self, session_id: str, messages: list[Message], metadata: dict, index: bool = True) -> None:
+        """Save or update a session with full message serialization.
+
+        Args:
+            index: build the FTS search index. Checkpoint saves (mid-run)
+                pass False to skip the O(n) full reindex on every iteration;
+                the final save at run end indexes normally.
+        """
         db = await self._ensure_db()
         now = time.time()
 
@@ -160,15 +166,16 @@ class SQLiteSessionStore(SessionStore):
             (session_id, msgs_json, meta_json, now, now),
         )
 
-        # Update FTS index — delete old entries and re-insert
-        await db.execute("DELETE FROM messages_fts WHERE session_id = ?", (session_id,))
-        for msg in messages:
-            if msg.role in (Role.USER, Role.ASSISTANT) and msg.content:
-                content = msg.content if isinstance(msg.content, str) else str(msg.content)
-                await db.execute(
-                    "INSERT INTO messages_fts (session_id, content, role) VALUES (?, ?, ?)",
-                    (session_id, content, msg.role.value),
-                )
+        if index:
+            # Update FTS index — delete old entries and re-insert
+            await db.execute("DELETE FROM messages_fts WHERE session_id = ?", (session_id,))
+            for msg in messages:
+                if msg.role in (Role.USER, Role.ASSISTANT) and msg.content:
+                    content = msg.content if isinstance(msg.content, str) else str(msg.content)
+                    await db.execute(
+                        "INSERT INTO messages_fts (session_id, content, role) VALUES (?, ?, ?)",
+                        (session_id, content, msg.role.value),
+                    )
 
         await db.commit()
 
