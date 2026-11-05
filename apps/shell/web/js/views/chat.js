@@ -323,6 +323,34 @@ export function addPlan(t){
   els.msgs.appendChild(d);scroll();
 }
 
+/* ===== update_plan：可勾选计划清单卡片（每会话一张，原地更新） ===== */
+let _planCard=null;
+let _planConv=null;
+const _planIcon={pending:'○',in_progress:'◐',completed:'●'};
+const _planCls={pending:'ps-pend',in_progress:'ps-run',completed:'ps-done'};
+export function showPlan(steps,convId){
+  if(!els.msgs)return;
+  // 换会话或旧卡片已被滚动出视口时重置
+  if(_planConv!==convId){_planCard=null;_planConv=convId;}
+  if(!_planCard||!_planCard.isConnected){
+    _planCard=document.createElement('div');_planCard.className='msg plancard';
+    _planCard.innerHTML='<div class="pc-head">📋 任务计划</div><div class="pc-steps"></div>';
+    els.msgs.appendChild(_planCard);
+  }
+  const box=_planCard.querySelector('.pc-steps');
+  box.innerHTML='';
+  (steps||[]).forEach(s=>{
+    const row=document.createElement('div');row.className='pc-step '+(_planCls[s.status]||'ps-pend');
+    row.innerHTML='<span class="pc-ico">'+(_planIcon[s.status]||'○')+'</span><span class="pc-t"></span>';
+    row.querySelector('.pc-t').textContent=s.title||'';
+    box.appendChild(row);
+  });
+  const doneN=(steps||[]).filter(s=>s.status==='completed').length;
+  _planCard.querySelector('.pc-head').textContent='📋 任务计划 '+doneN+'/'+(steps||[]).length;
+  scroll();
+}
+export function resetPlanCard(){_planCard=null;_planConv=null;}
+
 /* ===== Markdown 渲染（流结束后一次性渲染） ===== */
 let _mdRendererReady = false;
 function ensureMarkdownRenderer(){
@@ -502,6 +530,21 @@ export function currentModelCanImage(){
   return !!(m&&m.canImage);
 }
 
+function renderFilePreview(){
+  const box=document.getElementById('filePreview');
+  if(!box)return;
+  box.innerHTML='';
+  state.pendingFiles.forEach((f,i)=>{
+    const chip=document.createElement('span');chip.className='fchip';
+    chip.innerHTML='<span class="fname"></span><button class="fx" title="移除">×</button>';
+    chip.querySelector('.fname').textContent='📄 '+f.name+' ('+Math.max(1,Math.round(f.size/1024))+'KB)';
+    chip.querySelector('.fx').onclick=()=>{state.pendingFiles.splice(i,1);renderFilePreview()};
+    box.appendChild(chip);
+  });
+  box.style.display=state.pendingFiles.length?'flex':'none';
+}
+function clearPendingFiles(){state.pendingFiles=[];renderFilePreview();}
+
 function clearPendingImages(){
     state.pendingImages=[];
     renderImgPreview();
@@ -542,6 +585,27 @@ export async function submit(){
     }
   }
 
+  // 任意文件：文本类小文件直接读内容注入 prompt；其余上传后带绝对路径（内核 shell/view_image 可读）
+  let fileAttachText='';
+  if(state.pendingFiles.length){
+    if(groupAct){addErr('群聊暂不支持文件附件，请用普通对话');clearPendingFiles();return;}
+    for(const f of state.pendingFiles){
+      const isTexty=/\.(txt|md|json|csv|tsv|log|ya?ml|xml|html?|css|js|mjs|cjs|ts|jsx|tsx|py|java|kt|go|rs|c|h|cpp|hpp|cs|php|rb|sh|bat|cmd|ps1|sql|ini|conf|toml|env|vue|svelte)$/i.test(f.name)||f.file.type.startsWith('text/');
+      try{
+        if(isTexty&&f.size<256*1024){
+          const text=await f.file.text();
+          fileAttachText+='\n[附件文件: '+f.name+"]\n```\n"+text.slice(0,60000)+"\n```";
+        }else{
+          const dataB64=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result.split(',')[1]);r.onerror=rej;r.readAsDataURL(f.file)});
+          const r=await api.upload(f.name,dataB64,f.file.type||'application/octet-stream');
+          if(r&&r.url)fileAttachText+='\n[附件文件已上传: '+r.url+' · '+f.name+' · '+(f.size?Math.round(f.size/1024):'?')+'KB — 需要内容时用 shell 或 view_image 按该路径读取]';
+          else addErr('文件上传失败：'+f.name);
+        }
+      }catch(err){addErr('文件处理出错 '+f.name+'：'+(err&&err.message||err));}
+    }
+    clearPendingFiles();
+  }
+
   addUser((hasImg||hasVideo)?{text:q,hasImage:hasImg,images:state.pendingImages.map(i=>i.dataUrl),videos:state.pendingVideos.map(v=>v.url)}:q);
   els.input.value='';autoGrow();
   state.running=true;els.send.innerHTML='…';
@@ -563,7 +627,7 @@ export async function submit(){
     hideDiscussBar();
   }else if(state.currentModel==='auto'){
     setStat('Nova 规划中…','');
-    payload={type:'run',auto:true,prompt:q,convId:state.currentConv};
+    payload={type:'run',auto:true,prompt:q+fileAttachText,convId:state.currentConv};
   }else{
     const m=state.models.find(mm=>mm.id===state.currentModel);
     const type=m&&m.canAgent?'run':'chat';
@@ -584,7 +648,12 @@ export async function submit(){
     if(payload.content&&Array.isArray(payload.content))payload.content.push({type:'text',text:vtxt});
     else payload.prompt=(payload.prompt||'')+vtxt;
   }
+  if(fileAttachText){
+    if(payload.content&&Array.isArray(payload.content))payload.content.push({type:'text',text:fileAttachText});
+    else payload.prompt=(payload.prompt||'')+fileAttachText;
+  }
   if(hasImg)clearPendingImages();
+  clearPendingFiles();
   clearPendingVideos();
   if(state.ws&&state.ws.readyState===1){state.ws.send(JSON.stringify(payload))}
   else{enqueue(payload);}
@@ -758,11 +827,14 @@ export function initChat(){
             state.pendingImages.push(item);
           }catch(err){addErr('图片处理失败：'+(err&&err.message||err));}
         }else{
-          addErr('不支持的文件类型：'+file.name);
+          // 任意文件：文本类小文件直接注入内容，其余上传后带路径（内核可 shell/view_image 读取）
+          if(file.size>15*1024*1024){addErr('文件过大（>15MB）：'+file.name);continue;}
+          state.pendingFiles.push({file,name:file.name,size:file.size});
         }
       }
       renderImgPreview();
       renderVidPreview();
+      renderFilePreview();
       e.target.value='';
     };
   }

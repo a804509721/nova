@@ -238,6 +238,34 @@ class PromptBuilder:
         # Working directory info
         parts.append(f"Working directory: `{workspace}`")
 
+        # Project memory file (AGENTS.md preferred, CLAUDE.md compat) — 项目约定随 git 走
+        for _mem_name in ("AGENTS.md", "CLAUDE.md"):
+            _mem_path = os.path.join(workspace, _mem_name)
+            if os.path.isfile(_mem_path):
+                try:
+                    with open(_mem_path, encoding="utf-8") as _f:
+                        _mem_txt = _f.read().strip()
+                    if _mem_txt:
+                        parts.append(
+                            f"## Project Instructions ({_mem_name})\n\n"
+                            + (_mem_txt[:6000] + ("\n... (truncated)" if len(_mem_txt) > 6000 else ""))
+                        )
+                except OSError:
+                    pass
+                break
+
+        # Shell environment fact: which interpreter the terminal tool actually uses
+        if os.name == "nt":
+            from nova_kernel.tools.shell_tool import _windows_shell
+            sh = _windows_shell()
+            shell_name = os.path.basename(sh) if sh else "cmd.exe"
+            parts.append(
+                f"Shell: `{shell_name}` — terminal commands run here. "
+                + ("Write commands in PowerShell syntax." if sh else "Write commands in CMD syntax.")
+            )
+        else:
+            parts.append("Shell: `/bin/sh` — terminal commands run in POSIX sh.")
+
         # Git status (cached for the session)
         git_info = self._get_git_info(workspace)
         if git_info:

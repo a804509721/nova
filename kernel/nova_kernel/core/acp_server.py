@@ -127,6 +127,9 @@ def _build_tool_registry() -> ToolRegistry:
         GitTool,
         TaskReportTool,
         ChatSearchTool,
+        AskUserTool,
+        UpdatePlanTool,
+        ViewImageTool,
     )
 
     bus = EventBus()
@@ -142,6 +145,9 @@ def _build_tool_registry() -> ToolRegistry:
         GitTool,
         TaskReportTool,
         ChatSearchTool,
+        AskUserTool,
+        UpdatePlanTool,
+        ViewImageTool,
     ]:
         registry.register(tool_cls())
     return registry
@@ -240,6 +246,8 @@ class ACPServer:
 
         # 双向 RPC：server→client 请求（交互审批）的待响应表
         self._pending_approvals: dict[int, asyncio.Future[bool]] = {}
+        # 双向 RPC：ask_user 阻塞提问的待回答表（rid -> Future[str|None]）
+        self._pending_inputs: dict[int, asyncio.Future] = {}
         self._rpc_seq = 0
         self._client_rpc_ok = False  # initialize 时由客户端声明
 
@@ -316,6 +324,23 @@ class ACPServer:
         elif deny_patterns:
             # 兼容旧调用：只传了 denyPatterns → 命中即拒绝（原 deny guard 行为）
             agent.set_approval_callback(_make_approval_guard(self, "deny", deny_patterns))
+        # ask_user 阻塞提问通道：无条件注册（工具自身判断环境是否支持）
+        async def _ask_user_via_rpc(question: str, options: list[str]):
+            return await self._ask_client_input(question, options, approval_stream)
+        agent.set_user_input_callback(_ask_user_via_rpc)
+        # update_plan：计划清单实时推送前端
+        async def _push_plan(steps):
+            await self._send_notification("chat/plan", {"streamId": approval_stream, "steps": steps})
+        agent.set_plan_callback(_push_plan)
+        # view_image：把图片作为多模态 user 消息追加进对话（provider 已支持 msg.images）
+        from nova_kernel.core.interfaces import Message, Role
+        async def _append_image(path: str, data_url: str):
+            agent.messages.append(Message(
+                role=Role.USER,
+                content=f"[用户提供的图片：{path}]",
+                images=[data_url],
+            ))
+        agent.set_tool_context_extra({"append_image": _append_image})
         return agent
 
     # ── Request dispatch ──────────────────────────────────────────────
@@ -695,6 +720,41 @@ class ACPServer:
         finally:
             self._pending_approvals.pop(rid, None)
 
+    async def _ask_client_input(
+        self, question: str, options: list[str], stream_id: str | None = None
+    ):
+        """向客户端发起阻塞式提问（ask_user 工具），等待文本回答。
+
+        超时 300s 或客户端不支持 → 返回 None（工具层降级为"用户未回答"）。
+        """
+        if not getattr(self, "_client_rpc_ok", False):
+            return None
+        loop = asyncio.get_event_loop()
+        self._rpc_seq += 1
+        rid = self._rpc_seq
+        fut: asyncio.Future = loop.create_future()
+        self._pending_inputs[rid] = fut
+        try:
+            await self._write_message({
+                "jsonrpc": "2.0",
+                "id": rid,
+                "method": "chat/userInputRequest",
+                "params": {
+                    "question": question,
+                    "options": options or [],
+                    "streamId": stream_id,
+                },
+            })
+            return await asyncio.wait_for(fut, timeout=300)
+        except asyncio.TimeoutError:
+            logger.warning("User input request %s timed out", rid)
+            return None
+        except Exception:
+            logger.exception("User input request failed")
+            return None
+        finally:
+            self._pending_inputs.pop(rid, None)
+
     # ── Transport: stdio ──────────────────────────────────────────────
 
     async def _read_message(self) -> JSONRPCRequest | None:
@@ -741,14 +801,19 @@ class ACPServer:
                     break
                 continue
 
-            # client→server 的响应（无 method、有 id）：是审批请求的答复
+            # client→server 的响应（无 method、有 id）：审批答复或 ask_user 回答
             if not req.method and req.id is not None:
+                raw = getattr(req, "raw_data", {}) or {}
+                result = raw.get("result") or {}
                 fut = self._pending_approvals.get(req.id)
                 if fut and not fut.done():
-                    raw = getattr(req, "raw_data", {}) or {}
-                    result = raw.get("result") or {}
                     fut.set_result(bool(result.get("approved")))
-                continue
+                    continue
+                input_fut = self._pending_inputs.get(req.id)
+                if input_fut and not input_fut.done():
+                    ans = result.get("answer")
+                    input_fut.set_result(None if ans is None else str(ans))
+                    continue
 
             resp = await self.handle_request(req)
             if resp is not None:

@@ -26,6 +26,7 @@ export const state = {
   spGroups: [],
   pendingImages: [],     // 待发送图片：[{ dataUrl, name, w, h }]
   pendingVideos: [],     // 待发送视频：[{ url, name }]（已上传到服务器后得到的 URL）
+  pendingFiles: [],      // 待发送任意文件：[{ file, name, size }]（文本直接注入，其余上传取路径）
   approvalId: null,
   rcTimer: null,
   lastPongAt: Date.now(),

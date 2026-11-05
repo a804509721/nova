@@ -26,6 +26,9 @@ from nova_kernel.tools.approval import (
 from nova_kernel.tools.sub_agent_tool import DelegateTaskTool, DelegateBatchTool
 from nova_kernel.tools.task_report import TaskReportTool
 from nova_kernel.tools.chat_history_tool import ChatSearchTool
+from nova_kernel.tools.ask_user_tool import AskUserTool
+from nova_kernel.tools.plan_tool import UpdatePlanTool
+from nova_kernel.tools.view_image_tool import ViewImageTool
 
 __all__ = [
     # File tools
@@ -43,6 +46,12 @@ __all__ = [
     "TaskReportTool",
     # Chat history
     "ChatSearchTool",
+    # Interactive
+    "AskUserTool",
+    # Planning
+    "UpdatePlanTool",
+    # Vision
+    "ViewImageTool",
     # Web
     "WebSearchTool",
     "WebFetchTool",

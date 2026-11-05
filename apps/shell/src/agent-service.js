@@ -318,15 +318,15 @@ ${prompt}`;
   // ===== nova-kernel 执行器（独立 Python 内核，走 ACP JSON-RPC over stdio）=====
   // 不把内核代码搬进 Nova 的进程：nova-kernel 崩了只死一个执行器，还能部署到远程节点。
   const novaKernel = createNovaKernelAdapter({ config, utils, getApprovals: () => skills.getApprovals(), storeV2, emitEvent: store.emitEvent });
-  registerAgent('nova-kernel', (mc, p, d, t, tc, o, conv, dh) =>
-    novaKernel.run(mc, p, d, t, tc, o, conv, dh, currentProjectDir()));
+  registerAgent('nova-kernel', (mc, p, d, t, tc, o, conv, dh, ws, au) =>
+    novaKernel.run(mc, p, d, t, tc, o, conv, dh, ws, au));
 
   // 统一执行：查注册表，未知 type 回退默认 agent
-  function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler) {
+  function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, askUserHandler) {
     let type = (modelCfg && modelCfg.type) || '';
     if (type === 'devagent') type = 'nova-kernel'; // 兼容旧 models.json 里的历史类型名
     const run = AGENTS.get(type) || AGENTS.get(DEFAULT_AGENT);
-    return run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler);
+    return run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, undefined, askUserHandler);
   }
 
   // ===== 群聊上下文：把会话历史注入 prompt，让每个 agent 能看到群里说了什么 =====
@@ -548,6 +548,41 @@ ${prompt}`;
   // 并发锁：同一会话同时只允许一条任务在跑，避免抢同一 codex 会话导致上下文错乱
   const runningConvs = new Set();
 
+  // ===== ask_user 阻塞提问（内核 ask_user 工具 → 前端输入卡片）=====
+  const pendingAskUsers = new Map(); // aid -> { ws, resolve }
+  const ASKUSER_TIMEOUT_MS = 5 * 60 * 1000;
+  function makeAskUserHandler(ws, convId) {
+    return info => new Promise(resolve => {
+      const aid = 'au' + Date.now() + Math.floor(Math.random() * 999);
+      pendingAskUsers.set(aid, { ws, resolve });
+      safeSend(ws, {
+        type: 'askUser', id: aid, convId,
+        question: info.question || '', options: info.options || [],
+        timeoutMs: ASKUSER_TIMEOUT_MS,
+      });
+      setTimeout(() => {
+        if (pendingAskUsers.has(aid)) { pendingAskUsers.delete(aid); resolve(null); }
+      }, ASKUSER_TIMEOUT_MS);
+    });
+  }
+
+  // 外壳启动清理：上次运行被打断（重启/崩溃）的 running/waiting 会话落定状态，
+  // 否则会话永远显示"运行中"、最后几条消息永远没有 rc（用户视角：说到一半没下文）
+  try {
+    let n = 0;
+    for (const c of store.listConversations()) {
+      if (c.status === 'running' || c.status === 'waiting') {
+        store.setConversationStatus(c.id, 'failed');
+        store.appendMessage(c.id, {
+          role: 'assistant', model: 'system', mode: 'system', rc: -1, at: Date.now(),
+          content: '⚠ 工作台重启，上次任务已中断并标记为失败。需要继续请重发消息（内核会从最近检查点续跑）。',
+        });
+        n++;
+      }
+    }
+    if (n) console.log('[agent] 启动清理：' + n + ' 个中断会话已标记 failed');
+  } catch {}
+
   // ===== run 生命周期统一入账 =====
   // 一次 run（单个 agent / 接力 / 群聊）的成败是事件流的一等公民：
   // run.start 开账、run.end 结账（rc/耗时/失败原因），时间线一眼可见。
@@ -621,6 +656,11 @@ function startRun(ws, modelCfg, prompt, convId) {
     const toolCb = tool => {
       touchTask(convId);
       const s = String(tool);
+      if (s.startsWith('__plan__')) {
+        // update_plan 清单快照：推前端卡片渲染，不进 runLog / 不显示原始行
+        try { safeSend(ws, { type: 'planUpdate', convId, steps: JSON.parse(s.slice(8)) }); } catch {}
+        return;
+      }
       if (s.startsWith('✗') || s.startsWith('⚠')) lastErr = s.slice(0, 300); // 记录失败原因，run.end / done 消息随行
       store.appendRunLog(convId, { at: Date.now(), kind: 'tool', text: s.slice(0, 300) }); console.log('[tool]', s.slice(0, 200)); safeSend(ws, { type: 'tool', text: tool });
     };
@@ -639,7 +679,7 @@ function startRun(ws, modelCfg, prompt, convId) {
     // 危险命令审批：命中时弹窗，用户确认返回 Promise<boolean>
     const dangerHandler = makeApprovalHandler(ws, modelCfg, convId);
     const deltaCb = delta => { touchTask(convId); full += delta; liveText += delta; safeSend(ws, { type: 'delta', text: delta }); };
-    const proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler);
+    const proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler, makeAskUserHandler(ws, convId));
     trackTask(convId, { model: modelCfg.id, type: 'agent', prompt: String(prompt).slice(0, 40) }, () => { try { proc && proc.cancel ? proc.cancel() : proc.kill('SIGTERM'); } catch {} });
     return proc;
   }
@@ -671,7 +711,7 @@ function startRun(ws, modelCfg, prompt, convId) {
       };
       const dangerHandler = makeApprovalHandler(ws, modelCfg, convId);
       const p = opts.noContext ? prompt : buildContext(convId, prompt);
-      dispatchRun(modelCfg, p, delta, tool, toolCall, done, convId, dangerHandler);
+      dispatchRun(modelCfg, p, delta, tool, toolCall, done, convId, dangerHandler, makeAskUserHandler(ws, convId));
     });
   }
 
@@ -805,7 +845,7 @@ dpp = `【群聊寒暄】用户向大家问好。请以「${mc.name || mc.id}」
 
   return {
     runCodex, runHermes, buildContext, buildDiscussPrompt, startRun,
-    runOneRequest, runRelay, runDiscuss, stopDiscuss, pendingApprovals,
+    runOneRequest, runRelay, runDiscuss, stopDiscuss, pendingApprovals, pendingAskUsers,
     stopTask, getRunning, projectDiff, dispatchRun, registerAgent,
     approvalGrants: { list: readGrants, clear: () => writeGrants({ always: [], sessions: {} }), check: checkGrant },
   };

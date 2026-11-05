@@ -150,6 +150,20 @@ class AgentRunLoop:
         # Approval callback
         self._approval_callback: ApprovalCallback | None = None
 
+        # Blocking user-question callback (ask_user tool; async (question, options) -> str|None)
+        self._user_input_callback = None
+
+        # Plan callback (update_plan tool; async (steps) -> None)
+        self._plan_callback = None
+
+        # Extra per-tool context entries injected by the host (e.g. append_image)
+        self._tool_context_extra: dict = {}
+
+        # Tool lifecycle hooks (PreToolUse/PostToolUse). pre: async (name, args) -> None|str
+        #   return str = deny with reason; post: async (name, args, result) -> None (observe only)
+        self._pre_tool_hooks: list = []
+        self._post_tool_hooks: list = []
+
         # State tracking
         self._state: str = AgentState.IDLE
         self._consecutive_errors: int = 0
@@ -193,6 +207,49 @@ class AgentRunLoop:
     def set_approval_callback(self, callback: ApprovalCallback) -> None:
         """Set callback for tool approval (TUI/CLI/Web can override)."""
         self._approval_callback = callback
+
+    def set_user_input_callback(self, callback) -> None:
+        """Set callback for blocking user questions (used by ask_user tool).
+
+        callback: async (question: str, options: list[str]) -> str | None
+        """
+        self._user_input_callback = callback
+
+    def set_tool_context_extra(self, extra: dict) -> None:
+        """Merge extra entries into every tool execution context."""
+        self._tool_context_extra.update(extra or {})
+
+    def register_pre_tool_hook(self, fn) -> None:
+        """PreToolUse hook: async (tool_name, args) -> None | str (str = deny with reason)."""
+        self._pre_tool_hooks.append(fn)
+
+    def register_post_tool_hook(self, fn) -> None:
+        """PostToolUse hook: async (tool_name, args, tool_result) -> None (observe only)."""
+        self._post_tool_hooks.append(fn)
+
+    async def _run_pre_tool_hooks(self, name: str, args: dict):
+        for fn in self._pre_tool_hooks:
+            try:
+                verdict = await fn(name, args)
+                if isinstance(verdict, str) and verdict:
+                    return verdict  # deny with reason
+            except Exception as e:
+                logger.warning("pre_tool hook error (ignored): %s", e)
+        return None
+
+    async def _run_post_tool_hooks(self, name: str, args: dict, result) -> None:
+        for fn in self._post_tool_hooks:
+            try:
+                await fn(name, args, result)
+            except Exception as e:
+                logger.warning("post_tool hook error (ignored): %s", e)
+
+    def set_plan_callback(self, callback) -> None:
+        """Set callback for plan updates (used by update_plan tool).
+
+        callback: async (steps: list[dict]) -> None
+        """
+        self._plan_callback = callback
 
     def set_event_callback(
         self, callback: Optional[Callable[[str, dict], Awaitable[None]]]
@@ -562,11 +619,34 @@ class AgentRunLoop:
                         except Exception:
                             pass
 
+                    # PreToolUse hooks（返回字符串 = 带理由拒绝）
+                    deny_reason = await self._run_pre_tool_hooks(tc.name, tc.arguments)
+                    if deny_reason:
+                        self.messages.append(Message(
+                            role=Role.TOOL, content=f"Blocked by hook: {deny_reason}",
+                            tool_call_id=tc.id, name=tc.name,
+                        ))
+                        if self._on_event:
+                            await self._on_event("tool_result", {
+                                "id": tc.id, "name": tc.name,
+                                "content": f"Blocked by hook: {deny_reason}", "is_error": True,
+                            })
+                        continue
+
+                    # Per-tool execution context: interactive ask_user channel etc.
+                    tool_ctx: dict = dict(self._tool_context_extra)
+                    tool_ctx.setdefault("workspace", getattr(self.config, "workspace", None))
+                    if self._user_input_callback is not None:
+                        tool_ctx["ask_user"] = self._user_input_callback
+                    if self._plan_callback is not None:
+                        tool_ctx["on_plan"] = self._plan_callback
+
                     result, was_recovered = await self._healer.execute_with_healing(
                         name=tc.name,
                         args=tc.arguments,
                         execute_fn=self.tools.execute,
                         schema=tool_schema,
+                        context=tool_ctx,
                     )
 
                     # If execute_with_healing returned a string (error message), wrap it
@@ -592,6 +672,9 @@ class AgentRunLoop:
                 content = result.content
                 if verify_note:
                     content = f"{content}\n\n{verify_note}"
+
+                # PostToolUse hooks（观察者，不可改结果）
+                await self._run_post_tool_hooks(tc.name, tc.arguments, result)
 
                 self.messages.append(Message(
                     role=Role.TOOL,

@@ -289,14 +289,16 @@ class SelfHealer:
         args: dict[str, Any],
         execute_fn: Callable[[str, dict], Awaitable[Any]],
         schema: dict[str, Any] | None = None,
+        context: dict[str, Any] | None = None,
     ) -> tuple[Any, bool]:
         """Execute a tool with automatic error recovery.
 
         Args:
             name: Tool name
             args: Tool arguments
-            execute_fn: async function(name, args) -> result
+            execute_fn: async function(name, args[, context]) -> result
             schema: Optional JSON schema for argument repair
+            context: Optional execution context forwarded to every attempt
 
         Returns:
             (result, was_recovered)
@@ -315,7 +317,11 @@ class SelfHealer:
         last_error = None
         for attempt in range(1, self.max_retries + 1):
             try:
-                result = await execute_fn(name, repaired_args)
+                try:
+                    result = await execute_fn(name, repaired_args, context or {})
+                except TypeError:
+                    # Legacy execute_fn without a context parameter
+                    result = await execute_fn(name, repaired_args)
 
                 # Check if result is an error
                 if hasattr(result, 'is_error') and result.is_error:

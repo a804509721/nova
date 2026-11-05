@@ -149,6 +149,7 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
   const sessions = new Map();      // convId -> nova-kernel sessionId
   const cancels = new Map();       // convId -> () => void
   const asksByStream = new Map();  // streamId -> ask(params)->Promise<bool>（内核交互审批回调）
+  const inputsByStream = new Map(); // streamId -> (params)->Promise<string|null>（ask_user 阻塞提问回调）
   const toolStarts = new Map();    // toolCall id -> 起始时间，用于真实耗时
   const E = (type, convId, data) => { try { if (typeof emitEvent === 'function') emitEvent(type, convId, data); } catch {} };
 
@@ -222,6 +223,14 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
     };
     // 内核交互审批：chat/approvalRequest → 按 streamId 找到发起 run 的 ask 回调
     client.onServerRequest = (msg) => {
+      if (msg.method === 'chat/userInputRequest') {
+        // ask_user 阻塞提问：按 streamId 找到本 run 的提问回调，等待用户文本回答
+        const h = inputsByStream.get((msg.params || {}).streamId);
+        if (!h) return Promise.resolve({ answer: null });
+        return Promise.resolve(h(msg.params || {}))
+          .then((answer) => ({ answer: answer == null ? null : String(answer) }))
+          .catch(() => ({ answer: null }));
+      }
       if (msg.method !== 'chat/approvalRequest') {
         return Promise.resolve().then(() => { throw new Error('method not found: ' + msg.method); });
       }
@@ -258,8 +267,8 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
   }
 
   // Nova dispatchRun 的统一签名：
-  // run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace)
-  function run(mc, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace) {
+  // run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler)
+  function run(mc, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler) {
     const started = Date.now();
     const elapsed = () => ((Date.now() - started) / 1000).toFixed(1);
     const cwd = workspace || process.cwd();
@@ -270,7 +279,7 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
       if (finished) return;
       finished = true;
       try { off(); } catch {}
-      if (handle.streamId) asksByStream.delete(handle.streamId);
+      if (handle.streamId) { asksByStream.delete(handle.streamId); inputsByStream.delete(handle.streamId); }
       cancels.delete(convId);
       if (note) { try { onTool(note); } catch {} }
       try { onDone(code, elapsed()); } catch {}
@@ -356,6 +365,12 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
             E('tool.retry', convId, { tool: p.name, attempt: p.attempt, maxRetries: p.max_retries, error: brief, runId: handle.streamId || null });
             break;
           }
+          case 'chat/plan': {
+            // update_plan：计划清单快照 → 事件流留痕 + onTool 结构化标记（agent-service 识别后推前端卡片）
+            E('plan.update', convId, { steps: p.steps, runId: handle.streamId || null });
+            try { onTool('__plan__' + JSON.stringify(p.steps || [])); } catch {}
+            break;
+          }
           case 'chat/streamDone':
             if (p.sessionId && convId) {
               sessions.set(convId, p.sessionId);
@@ -420,6 +435,7 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
         if (res && res.result && res.result.streamId) {
           handle.streamId = res.result.streamId;
           asksByStream.set(handle.streamId, askApproval);
+          if (typeof askUserHandler === 'function') inputsByStream.set(handle.streamId, askUserHandler);
           // 断点续跑：sessionId 随 chat/stream 同步应答提前返回，立刻落库。
           // 早先只在 streamDone 才记——run 崩溃后外壳不知道 sid，下一条
           // 消息会开全新会话，内核里保存的检查点永远用不上。

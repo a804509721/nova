@@ -1,7 +1,7 @@
 /* ===== WebSocket 连接 + 消息分发 + 弱网队列 + 审批 ===== */
 import { state, els } from './state.js';
 import { openModal, closeModal } from './modal.js';
-import { addPlan, addAsst, addTool, addToolCall, addErr, showThinking, hideThinking, endRun, renderMarkdown, setStat, scroll } from './views/chat.js';
+import { addPlan, addAsst, addTool, addToolCall, addErr, showThinking, hideThinking, endRun, renderMarkdown, setStat, scroll, showPlan, resetPlanCard } from './views/chat.js';
 import { renderNotifs } from './views/notif.js';
 import { loadTasks, renderTasks } from './views/tasks.js';
 import { esc, modelName } from './utils.js';
@@ -47,6 +47,27 @@ function showApproval(m){
   document.getElementById('apprAlways').onclick=()=>done(true,'always');
 }
 function sendApproval(id,allow,scope){if(state.ws&&state.ws.readyState===1)state.ws.send(JSON.stringify({type:'approval_resp',id,allow,scope:scope||'once'}))}
+
+/* ===== ask_user：模型在对话中阻塞式提问 ===== */
+function showAskUser(m){
+  const opts=(m.options||[]).map(o=>'<button class="btn askopt" data-v="'+esc(o)+'">'+esc(o)+'</button>').join('');
+  openModal('💬 Nova 有问题要问你',
+    '<div class="appr-prompt" style="margin-bottom:12px">'+esc(m.question||'')+'</div>'+
+    (opts?'<div class="askopts" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">'+opts+'</div>':'')+
+    '<textarea id="askInput" class="askinput" rows="2" placeholder="输入回答，或点上面的选项…（留空提交=跳过）"></textarea>',
+    '<button class="btn" id="askSkip">跳过</button>'+
+    '<button class="btn-primary" id="askSubmit">回答</button>');
+  const input=document.getElementById('askInput');
+  setTimeout(()=>input&&input.focus(),50);
+  const done=(answer)=>{
+    if(state.ws&&state.ws.readyState===1)state.ws.send(JSON.stringify({type:'askUser_resp',id:m.id,answer:answer||null}));
+    closeModal();
+  };
+  document.querySelectorAll('.askopt').forEach(b=>b.onclick=()=>{input.value=b.dataset.v;done(input.value)});
+  document.getElementById('askSkip').onclick=()=>done(null);
+  document.getElementById('askSubmit').onclick=()=>done(input.value.trim()||null);
+  input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();done(input.value.trim()||null)}};
+}
 
 function ensureAssistant(model){
   if(state.cur)return;
@@ -151,6 +172,8 @@ export function connect(){
     if(m.type==='orchestrate'){handleOrchestrate(m);return;}
     if(m.type==='plan'){addPlan(m.text);return;}
     if(m.type==='approval'){showApproval(m);return;}
+    if(m.type==='askUser'){showAskUser(m);return;}
+    if(m.type==='planUpdate'){showPlan(m.steps,m.convId);return;}
     if(m.type && m.type.startsWith('term_')){ if(window.__novaTermHandler) window.__novaTermHandler(m); return; }
     if(m.type==='start'){
       state.running=true;

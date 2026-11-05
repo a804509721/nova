@@ -218,6 +218,14 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         }
         safeSend(ws, { type: 'group_members', convId, groupAgents: newAgentIds });
         return;
+      } else if (msg.type === 'askUser_resp') {
+        // ask_user 回答：把用户输入回传给挂起的 handler（resolve(null)=超时/跳过）
+        const p = agents.pendingAskUsers && agents.pendingAskUsers.get(msg.id);
+        if (!p) return;
+        agents.pendingAskUsers.delete(msg.id);
+        const ans = msg.answer == null ? null : String(msg.answer).slice(0, 4000);
+        if (typeof p.resolve === 'function') p.resolve(ans);
+        return;
       } else if (msg.type === 'approval_resp') {
         const p = agents.pendingApprovals.get(msg.id);
         if (!p) return;

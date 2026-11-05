@@ -826,3 +826,31 @@ pre{background:var(--bg3);color:var(--text)}
   background:var(--bg,#fff);border:1px solid var(--border,#e3e8ee);border-radius:8px;font-family:inherit;resize:vertical;
 }
 .sc-row input:focus,.sc-row textarea:focus{outline:none;border-color:var(--accent,#2563c9)}
+
+/* ===== ask_user 提问卡片 ===== */
+.askinput{width:100%;min-height:64px;resize:vertical;background:var(--bg3);border:var(--hair);
+  border-radius:var(--r-sm);color:var(--text);padding:10px 12px;font-size:12.5px;line-height:1.6;
+  font-family:inherit;outline:none;margin-bottom:4px}
+.askinput:focus{border-color:rgba(var(--accentRGB),.5)}
+.askopt{cursor:pointer}
+
+/* ===== update_plan 计划清单卡片 ===== */
+.plancard{background:rgba(var(--accentRGB),.04);border:1px solid rgba(var(--accentRGB),.14);
+  border-radius:var(--r-sm);padding:10px 14px;max-width:78%;font-size:12px}
+.pc-head{font-size:11px;font-weight:600;color:var(--text);opacity:.85;margin-bottom:6px}
+.pc-step{display:flex;align-items:flex-start;gap:8px;padding:3px 0;line-height:1.5}
+.pc-ico{flex:0 0 auto;font-size:11px}
+.pc-t{word-break:break-all}
+.ps-pend{opacity:.55}
+.ps-run .pc-ico{color:var(--accent);animation:pcPulse 1.4s ease-in-out infinite}
+.ps-run{color:var(--text)}
+.ps-done .pc-ico{color:#3fb96f}
+.ps-done .pc-t{opacity:.55;text-decoration:line-through}
+@keyframes pcPulse{0%,100%{opacity:1}50%{opacity:.35}}
+
+/* ===== 文件附件 chips ===== */
+.filepreview{display:flex;gap:8px;flex-wrap:wrap;padding:6px 4px}
+.fchip{display:inline-flex;align-items:center;gap:6px;background:var(--bg3);border:var(--hair);
+  border-radius:999px;padding:4px 10px;font-size:11px;color:var(--text)}
+.fchip .fx{cursor:pointer;border:none;background:none;color:var(--text);opacity:.6;font-size:13px;line-height:1}
+.fchip .fx:hover{opacity:1}

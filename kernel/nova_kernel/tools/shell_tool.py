@@ -24,6 +24,34 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from nova_kernel.core.interfaces import Tool, ToolResult
+import shutil
+
+_WINDOWS_SHELL_CACHE: list = []
+
+def _windows_shell():
+    """Windows: prefer pwsh v7, fall back to built-in PS; None = COMSPEC cmd."""
+    if _WINDOWS_SHELL_CACHE:
+        return _WINDOWS_SHELL_CACHE[0]
+    candidates = [
+        shutil.which("pwsh.exe"),
+        shutil.which("powershell.exe"),
+        r"C:\Program Files\PowerShell\7\pwsh.exe",
+        os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
+                     r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+    ]
+    found = next((c for c in candidates if c and os.path.isfile(c)), None)
+    _WINDOWS_SHELL_CACHE.append(found)
+    return found
+
+def _build_shell_argv(command: str):
+    """Returns (argv_list|None, shell_name|None). Windows uses PS argv; POSIX / no-PS uses shell=True."""
+    if os.name != "nt":
+        return None, None
+    sh = _windows_shell()
+    if not sh:
+        return None, "cmd"
+    return [sh, "-NoProfile", "-NonInteractive", "-Command", command], os.path.basename(sh)
+
 from nova_kernel.tools.approval import (
     SafetyLevel,
     detect_dangerous_command,
@@ -134,6 +162,8 @@ class ProcessRegistry:
         # PTY 仅 POSIX 可用，Windows 降级为管道
         use_pty = use_pty and is_posix
 
+        argv, _ = (None, None) if use_pty else _build_shell_argv(command)
+
         try:
             if use_pty:
                 # PTY mode for interactive tools
@@ -153,8 +183,8 @@ class ProcessRegistry:
                 self._read_pty_output(session, master_fd)
             else:
                 session.process = subprocess.Popen(
-                    command,
-                    shell=True,
+                    argv if argv else command,
+                    shell=argv is None,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     stdin=subprocess.DEVNULL,
@@ -405,10 +435,12 @@ class ShellTool(Tool):
         env = os.environ.copy()
         env.update(extra_env)
 
+        argv, shell_name = _build_shell_argv(command)
+
         def _sync_run() -> "subprocess.CompletedProcess":
             return subprocess.run(
-                command,
-                shell=True,
+                argv if argv else command,
+                shell=argv is None,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL,
@@ -445,10 +477,13 @@ class ShellTool(Tool):
                 output = output[:MAX_OUTPUT_CHARS] + f"\n... (truncated at {MAX_OUTPUT_CHARS} chars)"
 
             if proc.returncode != 0:
+                # Label the actual shell on errors so a wrong-dialect command self-corrects
+                if shell_name:
+                    output = f"[Shell: {shell_name}]\n" + output
                 return ToolResult(
                     content=f"Exit code {proc.returncode}:\n{output}",
                     is_error=True,
-                    metadata={"exit_code": proc.returncode},
+                    metadata={"exit_code": proc.returncode, "shell": shell_name},
                 )
 
             return ToolResult(content=output, metadata={"exit_code": 0})
