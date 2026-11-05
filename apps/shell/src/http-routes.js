@@ -544,7 +544,8 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
 
     if (urlPath === '/api/changes' && method === 'GET') {
       try {
-        const por = gitInProj(['status', '--porcelain']).trim();
+        // -uall：未跟踪目录展开为具体文件列表（否则卡片里会出现 notes/ 这种目录条目，diff 直接 500）
+        const por = gitInProj(['status', '--porcelain', '-uall']).trim();
         const files = por.split('\n').filter(Boolean)
           .map(line => ({ status: line.slice(0, 2).trim() || 'M', path: line.slice(3).trim().replace(/^"|"$/g, '') }))
           .filter(f => !INTERNAL_FILE_RE.test(f.path));
@@ -558,6 +559,20 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       const abs = projectResolve(rel);
       if (!abs || !rel) { json(res, 403, { error: '路径越界' }); return; }
       try {
+        // 目录：逐个列出目录内变更文件做合并预览（git diff 不能直接对目录用）
+        if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) {
+          const inner = gitInProj(['status', '--porcelain', '-uall', '--', rel]).trim().split('\n').filter(Boolean)
+            .map(line => line.slice(3).trim().replace(/^"|"$/g, ''));
+          let merged = '目录（含 ' + inner.length + ' 个变更文件）：\n';
+          for (const f of inner.slice(0, 20)) {
+            merged += '\n───── ' + f + ' ─────\n';
+            try {
+              merged += fs.readFileSync(path.join(currentProjectRoot(), f), 'utf8').split('\n').slice(0, 80).join('\n') + '\n';
+            } catch { merged += '（无法读取）\n'; }
+          }
+          json(res, 200, { path: rel, diff: merged.slice(0, 100000) });
+          return;
+        }
         const st = gitInProj(['status', '--porcelain', '--', rel]).trim();
         let diff;
         if (st.startsWith('??')) {
