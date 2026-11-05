@@ -9,7 +9,9 @@
     "kernel:install": "node start.js --reinstall --no-open",
     "check": "node scripts/check-syntax.js",
     "test": "node --test tests/*.test.js && node scripts/run-python-tests.js",
-    "migrate": "node scripts/migrate-conversations.js"
+    "migrate": "node scripts/migrate-conversations.js",
+    "backup": "node scripts/backup-data.mjs",
+    "restore": "node scripts/restore-data.mjs"
   },
   "engines": {
     "node": ">=18"
