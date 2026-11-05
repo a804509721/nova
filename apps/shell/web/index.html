@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="dark-blue">
+<html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#070c15">
+<meta name="theme-color" content="#ffffff">
 <title>Nova · 自托管编码 Agent 工作台</title>
 <link rel="stylesheet" href="css/app.css?v=__NOVA_VER__">
 <link rel="stylesheet" href="css/desktop.css?v=__NOVA_VER__">
@@ -20,68 +20,18 @@
 <body>
 <script>if(window.innerWidth<=900)document.body.classList.add('panel-hidden');</script>
 
-<!-- 环境光层：新工作台设计已停用，保留 DOM 避免旧脚本依赖 -->
-<div class="ambient" aria-hidden="true">
-  <span class="amb-glow amb-glow-a"></span>
-  <span class="amb-glow amb-glow-b"></span>
-  <span class="amb-glow amb-glow-c"></span>
-  <span class="amb-grid"></span>
-</div>
-
 <div class="connbanner" id="connbar">已断开，重连中…</div>
 <div class="nx-scrim" id="nxScrim" aria-hidden="true"></div>
 
-<!-- ===== 全局顶栏：品牌 / 面包屑 / 命令入口 / 状态 ===== -->
-<header class="nx-topbar">
-  <div class="nx-tb-left">
-    <div class="nx-mark" title="Nova">N</div>
-    <span class="nx-wordmark">NOVA</span>
-    <span class="nx-ver">WORKBENCH</span>
-    <nav class="nx-crumbs" aria-label="当前位置">
-      <span class="nx-crumb-root">nova</span>
-      <span class="nx-sep">/</span>
-      <span class="nx-crumb-view" id="nxCrumbView">会话</span>
-      <span class="nx-sep" id="nxCrumbSep">/</span>
-      <span class="nx-crumb-leaf" id="nxCrumbLeaf">未命名会话</span>
-    </nav>
-  </div>
-  <button class="nx-search" id="nxSearchBtn" type="button" title="打开命令面板">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
-    <span>搜索视图、动作、会话…</span>
-    <kbd>Ctrl K</kbd>
-  </button>
-  <div class="nx-tb-right">
-    <span class="nx-badge" id="nxAgentBadge"><i></i>本地执行</span>
-    <button class="nx-tb-icon" id="nxThemeBtn" type="button" title="切换明暗主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg></button>
-    <button class="nx-tb-icon on" id="nxInspectorBtn" type="button" title="显示/隐藏上下文面板"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M7 9h4M7 13h4"/></svg></button>
-    <button class="nx-tb-icon" id="nxSettingsBtn" type="button" title="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1-2.8 2.8-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21h-4v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1-2.8-2.8.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3v-4h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1 2.8-2.8.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3h4v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1 2.8 2.8-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21v4h-.2a1.6 1.6 0 0 0-1.4 1z"/></svg></button>
-  </div>
-</header>
-
 <div class="app">
-  <!-- ===== 左侧主导航 ===== -->
-  <nav class="rail glass-rail">
-    <div class="rail-brand">
-      <div class="rail-logo" title="Nova">N<span class="logo-pulse"></span></div>
-    </div>
-    <div class="rail-label">工作区</div>
-    <button class="tabitem on" data-v="Chat" id="tabChat" title="会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/></svg><span>会话</span></button>
-    <button class="tabitem" data-v="Tasks" id="tabTasks" title="任务中心"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="7" height="7" rx="1.5"/><rect x="14" y="6" width="7" height="7" rx="1.5"/><rect x="3" y="17" width="7" height="7" rx="1.5"/><path d="M14 17h7M17.5 17v4"/></svg><span>任务</span></button>
-    <button class="tabitem" data-v="Files" id="tabFiles" title="文件"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4a2 2 0 0 1 2-2h5l5 5h4a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>文件</span></button>
-
-    <div class="rail-label">能力</div>
-    <button class="tabitem" data-v="Skills" id="tabSkills" title="技能"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.3L19.5 10.5l-5.3 2.2L12 18l-2.2-5.3L4.5 10.5l5.3-2.2z"/><path d="M19 16.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"/></svg><span>技能</span></button>
-    <button class="tabitem" data-v="Mcp" id="tabMcp" title="MCP"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v5M15 2v5M6 7h12v3a6 6 0 0 1-12 0z"/><path d="M12 16v6"/></svg><span>MCP</span></button>
-    <button class="tabitem" data-v="Apps" id="tabApps" title="应用"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M17.5 14v7M14 17.5h7"/></svg><span>应用</span></button>
-
-    <div class="rail-spacer"></div>
-    <button class="railitem" id="btnRunning" title="运行中任务"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 3 14h6l-2 8L21 9h-6l2-7z"/></svg><span class="badge runbadge" id="runBadge" style="display:none"></span></button>
-    <button class="railitem" id="btnNotif" title="通知"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-9-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="notifBadge" style="display:none"></span></button>
-    <button class="tabitem" data-v="Settings" id="tabSettings" title="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4v5M12 13h.01M16 13h.01M12 17h.01M16 17h.01"/></svg><span>设置</span></button>
-  </nav>
-
-  <!-- ===== 会话列表 ===== -->
+  <!-- ===== 唯一侧栏：品牌 / 模型 / 会话 / 导航 / 全局动作 ===== -->
   <aside class="convpanel glass-panel" id="convPanel">
+    <div class="cp-head">
+      <div class="cp-brand">
+        <span class="cp-mark">N</span><span class="cp-name">Nova</span>
+      </div>
+      <button class="iconbtn" id="btnSide" title="收起/展开侧栏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
+    </div>
     <div class="cp-model">
       <div class="sel" id="modelSel">
         <span class="sec" id="selSec">模型</span>
@@ -99,6 +49,22 @@
     <div class="sidelist" id="convList">
       <div class="empty">暂无会话</div>
     </div>
+    <nav class="cp-nav">
+      <button class="tabitem on" data-v="Chat" id="tabChat" title="会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/></svg><span>会话</span></button>
+      <button class="tabitem" data-v="Tasks" id="tabTasks" title="任务中心"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="7" height="7" rx="1.5"/><rect x="14" y="6" width="7" height="7" rx="1.5"/><rect x="3" y="17" width="7" height="7" rx="1.5"/><path d="M14 17h7M17.5 17v4"/></svg><span>任务</span></button>
+      <button class="tabitem" data-v="Files" id="tabFiles" title="文件"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4a2 2 0 0 1 2-2h5l5 5h4a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>文件</span></button>
+      <button class="tabitem" data-v="Skills" id="tabSkills" title="技能"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.3L19.5 10.5l-5.3 2.2L12 18l-2.2-5.3L4.5 10.5l5.3-2.2z"/><path d="M19 16.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"/></svg><span>技能</span></button>
+      <button class="tabitem" data-v="Mcp" id="tabMcp" title="MCP"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v5M15 2v5M6 7h12v3a6 6 0 0 1-12 0z"/><path d="M12 16v6"/></svg><span>MCP</span></button>
+      <button class="tabitem" data-v="Apps" id="tabApps" title="应用"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M17.5 14v7M14 17.5h7"/></svg><span>应用</span></button>
+      <button class="tabitem" data-v="Settings" id="tabSettings" title="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4v5M12 13h.01M16 13h.01M12 17h.01M16 17h.01"/></svg><span>设置</span></button>
+    </nav>
+    <div class="cp-foot">
+      <button class="railitem" id="btnRunning" title="运行中任务"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 3 14h6l-2 8L21 9h-6l2-7z"/></svg><span class="badge runbadge" id="runBadge" style="display:none"></span></button>
+      <button class="railitem" id="btnNotif" title="通知"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-9-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="notifBadge" style="display:none"></span></button>
+      <div class="flexsp"></div>
+      <button id="nxInspectorBtn" class="nx-tb-icon" type="button" title="显示/隐藏上下文面板"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M7 9h4M7 13h4"/></svg></button>
+      <button id="nxThemeBtn" class="nx-tb-icon" type="button" title="切换明暗主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg></button>
+    </div>
   </aside>
 
   <!-- ===== 主工作区 ===== -->
@@ -106,7 +72,7 @@
     <!-- 聊天视图 -->
     <div class="view active" id="viewChat">
       <div class="chathead glass-head">
-        <button class="iconbtn ch-side" id="btnSide" title="收起/展开会话面板"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
+        <button class="iconbtn ch-side" id="btnSideM" title="打开侧栏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
         <button class="iconbtn ch-side" id="btnTermToggle" title="终端（显示/隐藏）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3M13 15h5"/></svg></button>
         <div class="nx-ch-title" id="nxChTitle">未命名会话</div>
         <div class="flexsp"></div>

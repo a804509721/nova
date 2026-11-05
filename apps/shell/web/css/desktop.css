@@ -22,25 +22,7 @@
 .view{display:none;position:absolute;inset:0;bottom:0;flex-direction:column;background:var(--bg)}
 .view.active{display:flex}
 
-/* ---- 左侧图标导航栏 ---- */
-.rail{width:64px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;gap:4px;
-  padding:10px 0 12px;background:var(--bg2);border-right:1px solid var(--border)}
-.rail-logo{width:36px;height:36px;border-radius:11px;display:flex;align-items:center;justify-content:center;
-  font-weight:800;font-size:17px;color:#fff;background:var(--grad);margin-bottom:10px;
-  box-shadow:0 4px 14px rgba(var(--accentRGB),.35);cursor:default;user-select:none}
-.rail-spacer{flex:1}
-.rail .tabitem,.railitem{width:48px;height:48px;border-radius:12px;display:flex;flex-direction:column;
-  align-items:center;justify-content:center;gap:2px;color:var(--muted);background:transparent;
-  border:1px solid transparent;cursor:pointer;transition:.15s;position:relative;flex-shrink:0}
-.rail .tabitem svg,.railitem svg{width:20px;height:20px}
-.rail .tabitem span{font-size:9px;line-height:1;font-weight:600}
-.rail .tabitem:hover,.railitem:hover{color:var(--text);background:var(--panel2)}
-.rail .tabitem.on{color:var(--accent);background:rgba(var(--accentRGB),.12);border-color:rgba(var(--accentRGB),.25)}
-.railitem{height:44px}
-.rail .badge{position:absolute;top:5px;right:6px;min-width:15px;height:15px;padding:0 4px;border-radius:8px;
-  background:var(--danger);color:#fff;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center}
-
-/* ---- 会话面板 ---- */
+/* ---- 会话面板（唯一侧栏，视图导航/全局动作见 theme.css） ---- */
 .convpanel{width:264px;flex-shrink:0;display:flex;flex-direction:column;background:var(--bg2);
   border-right:1px solid var(--border);min-height:0}
 body.panel-hidden .convpanel{display:none}
@@ -95,7 +77,7 @@ body.panel-hidden .convpanel{display:none}
   border-bottom:1px solid var(--border);box-shadow:0 24px 60px rgba(0,0,0,.5);display:flex;flex-direction:column}
 .modal{align-items:center}
 .modalpanel{border-radius:16px;border:1px solid var(--border);box-shadow:0 24px 60px rgba(0,0,0,.5)}
-.notifpanel{position:fixed;top:14px;left:80px;right:auto;width:340px;z-index:200;
+.notifpanel{position:fixed;top:14px;left:20px;right:auto;width:340px;z-index:200;
   border-radius:14px;border:1px solid var(--border);box-shadow:0 16px 44px rgba(0,0,0,.45)}
 
 /* ---- 其余视图内边距 ---- */
@@ -225,11 +207,8 @@ body.panel-hidden .convpanel{display:none}
 .inputwrap{border-radius:12px}
 #send{border-radius:12px}
 
-/* 窄屏回落：隐藏会话面板与文字标签 */
+/* 窄屏回落：隐藏会话面板 */
 @media (max-width:860px){
   .convpanel{display:none}
-  .rail{width:56px}
-  .rail .tabitem span{display:none}
-  .rail .tabitem,.railitem{width:42px;height:42px}
   #msgs,.inputbar{padding-left:14px;padding-right:14px}
 }

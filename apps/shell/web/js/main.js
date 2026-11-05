@@ -64,7 +64,10 @@ function init(){
   initSettings();
   initHeartbeat();
   // 左侧导航
-  document.getElementById('btnSide').onclick=()=>document.body.classList.toggle('panel-hidden');
+  // 侧栏开合：桌面用侧栏内按钮，窄屏抽屉用聊天头汉堡按钮
+  const togglePanel=()=>document.body.classList.toggle('panel-hidden');
+  const _bs=document.getElementById('btnSide');if(_bs)_bs.onclick=togglePanel;
+  const _bsm=document.getElementById('btnSideM');if(_bsm)_bsm.onclick=togglePanel;
   document.getElementById('tabSettings').onclick=()=>switchView('Settings');
   document.getElementById('tabFiles').onclick=()=>switchView('Files');
   document.getElementById('tabTasks').onclick=()=>switchView('Tasks');

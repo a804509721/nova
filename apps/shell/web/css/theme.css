@@ -7,8 +7,8 @@
    ============================================================ */
 
 :root{
-  --nx-top-h:52px;
-  --nx-rail-w:66px;
+  --nx-top-h:0px;
+  --nx-rail-w:0px;
   --nx-side-w:276px;
   --nx-ins-w:300px;
   --nx-tabbar-h:0px;
@@ -124,50 +124,67 @@ kbd{font-family:var(--mono);font-size:9.5px;color:var(--muted2);border:1px solid
   font-size:11.5px;font-weight:600;letter-spacing:.2px;padding:5px 14px;box-shadow:none}
 
 /* ============================================================
-   全局顶栏
+   侧栏（唯一导航层：品牌 / 模型 / 会话 / 视图导航 / 全局动作）
    ============================================================ */
-.nx-topbar{
-  position:fixed;top:0;left:0;right:0;height:var(--nx-top-h);z-index:150;
-  display:flex;align-items:center;gap:18px;padding:0 18px;
-  background:var(--bg2);border-bottom:var(--hair);box-shadow:none;
+.cp-head{
+  display:flex;align-items:center;gap:10px;padding:14px 14px 12px;
+  border-bottom:1px solid var(--border-soft);
 }
-.nx-topbar::after{display:none}
-.nx-tb-left{display:flex;align-items:center;gap:12px;min-width:0;flex-shrink:0}
-.nx-mark{
+.cp-brand{display:flex;align-items:center;gap:9px;min-width:0;flex:1}
+.cp-mark{
   width:28px;height:28px;border-radius:9px;display:grid;place-items:center;flex-shrink:0;
   background:linear-gradient(160deg,#3f7ae0,#1d54b4);color:#fff;font-size:14px;font-weight:800;
   letter-spacing:-.6px;box-shadow:0 2px 6px rgba(37,99,201,.28);
 }
-.nx-wordmark{
-  font-size:12.5px;font-weight:700;letter-spacing:1.8px;color:var(--text);
-  font-family:var(--mono);padding-right:12px;border-right:1px solid var(--border);
+.cp-name{font-size:14.5px;font-weight:700;letter-spacing:.2px;color:var(--text)}
+.cp-head .iconbtn{width:30px;height:30px;border-radius:8px;flex-shrink:0}
+.cp-head .iconbtn svg{width:15px;height:15px}
+
+.cp-nav{
+  display:flex;flex-direction:column;gap:1px;padding:8px 8px 6px;
+  border-top:1px solid var(--border-soft);flex-shrink:0;
 }
-.nx-ver{font-family:var(--mono);font-size:9px;color:var(--accent);letter-spacing:.3px;
-  border:1px solid rgba(var(--accentRGB),.2);background:rgba(var(--accentRGB),.06);
-  border-radius:4px;padding:1px 5px;margin-left:-6px}
-.nx-crumbs{display:flex;align-items:center;gap:8px;font-size:12px;white-space:nowrap;overflow:hidden}
-.nx-crumb-root{font-family:var(--mono);color:var(--muted2);font-size:10.5px;letter-spacing:.3px}
-.nx-sep{color:var(--border-lit);font-size:12px;font-weight:300}
-.nx-crumb-view{color:var(--text);font-weight:620}
-.nx-crumb-leaf{color:var(--muted);max-width:230px;overflow:hidden;text-overflow:ellipsis}
-.nx-search{
-  flex:1;max-width:440px;margin:0 auto;height:32px;display:flex;align-items:center;gap:9px;
-  padding:0 12px;border:1px solid transparent;border-radius:99px;background:var(--bg3);color:var(--muted2);
-  font-size:11.5px;text-align:left;box-shadow:none;
+.cp-nav .tabitem{
+  display:flex;flex-direction:row;flex:none;align-items:center;gap:10px;height:34px;padding:0 10px;
+  border-radius:var(--r-sm);border:1px solid transparent;background:transparent;
+  color:var(--muted);cursor:pointer;transition:.13s;position:relative;flex-shrink:0;
 }
-.nx-search:hover{border-color:var(--border);color:var(--muted);background:var(--bg2)}
-.nx-search svg{width:14px;height:14px;flex-shrink:0}
-.nx-search span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.nx-tb-right{display:flex;align-items:center;gap:4px;flex-shrink:0}
-.nx-badge{
-  display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 11px;margin-right:6px;
-  border:var(--hair);border-radius:99px;background:var(--bg2);
-  font-family:var(--mono);font-size:9.5px;color:var(--muted);letter-spacing:.3px;
+.cp-nav .tabitem svg{width:16px;height:16px;stroke-width:1.7;flex-shrink:0}
+.cp-nav .tabitem span{font-size:12.5px;font-weight:600}
+.cp-nav .tabitem:hover{color:var(--text);background:var(--bg3)}
+.cp-nav .tabitem.on{color:var(--accent);background:rgba(var(--accentRGB),.07)}
+.cp-nav .tabitem.on::after{content:none}
+.cp-nav .tabitem.on svg{filter:none}
+.cp-nav .tabitem.on::before{
+  content:'';position:absolute;left:-8px;top:50%;transform:translateY(-50%);
+  width:2px;height:16px;border-radius:0 2px 2px 0;background:var(--accent);
 }
-.nx-badge i{width:6px;height:6px;border-radius:50%;background:var(--accent2);
-  box-shadow:0 0 0 3px rgba(var(--accent2RGB),.12)}
-.nx-badge.busy i{background:var(--warn);box-shadow:0 0 0 3px rgba(169,116,26,.12)}
-.nx-badge.err i{background:var(--danger);box-shadow:0 0 0 3px rgba(200,64,76,.12)}
+
+.cp-foot{
+  display:flex;align-items:center;gap:2px;padding:8px 12px;
+  border-top:1px solid var(--border-soft);flex-shrink:0;
+}
+.cp-foot .railitem{
+  width:32px;height:32px;border-radius:8px;display:grid;place-items:center;
+  color:var(--muted);background:transparent;border:1px solid transparent;cursor:pointer;
+  transition:.13s;position:relative;flex-shrink:0;
+}
+.cp-foot .railitem svg{width:16px;height:16px}
+.cp-foot .railitem:hover{color:var(--text);background:var(--bg3)}
+.cp-foot .railitem.active{color:var(--accent);background:rgba(var(--accentRGB),.08)}
+.cp-foot .railitem .badge{
+  position:absolute;top:2px;right:2px;min-width:14px;height:14px;padding:0 4px;border-radius:8px;
+  background:var(--danger);color:#fff;font-size:9px;font-weight:700;
+  display:flex;align-items:center;justify-content:center;
+}
+.cp-foot .nx-tb-icon{
+  width:32px;height:32px;display:grid;place-items:center;border-radius:8px;
+  color:var(--muted);border:1px solid transparent;background:transparent;
+}
+.cp-foot .nx-tb-icon svg{width:16px;height:16px}
+.cp-foot .nx-tb-icon:hover{color:var(--text);background:var(--bg3)}
+.cp-foot .nx-tb-icon.on{color:var(--accent);background:rgba(var(--accentRGB),.08)}
+
 .nx-tb-icon{
   width:32px;height:32px;display:grid;place-items:center;border-radius:var(--r-sm);
   color:var(--muted);border:1px solid transparent;background:transparent;
@@ -198,40 +215,6 @@ body.nx-no-inspector .nx-inspector{display:none}
   background:rgba(17,24,39,.32);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px)}
 
 /* ============================================================
-   左侧导航
-   ============================================================ */
-.rail.glass-rail{
-  width:var(--nx-rail-w);flex-shrink:0;display:flex;flex-direction:column;align-items:center;gap:2px;
-  padding:14px 0 12px;background:var(--bg2);border-right:var(--hair);
-  backdrop-filter:none;box-shadow:none;z-index:10;
-}
-.rail-brand{display:none}
-.rail-label{
-  width:46px;text-align:center;font-family:var(--mono);font-size:8px;letter-spacing:1px;
-  color:var(--muted2);text-transform:uppercase;margin:14px 0 6px;padding-top:12px;
-  border-top:1px solid var(--border-soft);user-select:none;
-}
-.rail-label:first-of-type{border-top:0;padding-top:0;margin-top:2px}
-.rail .tabitem,.rail .railitem{
-  width:46px;min-height:46px;border-radius:var(--r-md);border:1px solid transparent;
-  background:transparent;color:var(--muted);gap:4px;position:relative;
-}
-.rail .tabitem svg,.rail .railitem svg{width:18px;height:18px;stroke-width:1.7}
-.rail .tabitem span:not(.badge){font-size:8.5px;font-weight:600;letter-spacing:.1px}
-.rail .tabitem:hover,.rail .railitem:hover{color:var(--text);background:var(--bg3);border-color:var(--border-soft)}
-.rail .tabitem.on{
-  color:var(--accent);background:rgba(var(--accentRGB),.07);
-  border-color:rgba(var(--accentRGB),.16);
-}
-.rail .tabitem.on::before{
-  content:'';position:absolute;left:-10px;top:50%;transform:translateY(-50%);
-  width:2px;height:18px;border-radius:0 2px 2px 0;background:var(--accent);
-}
-.rail .railitem{min-height:38px}
-.rail .badge{background:var(--danger);font-size:9px;box-shadow:0 0 0 2px var(--bg2)}
-.logo-pulse{display:none}
-
-/* ============================================================
    会话面板
    ============================================================ */
 .convpanel.glass-panel{
@@ -239,15 +222,6 @@ body.nx-no-inspector .nx-inspector{display:none}
   background:#fbfcfd;border-right:var(--hair);backdrop-filter:none;z-index:12;
 }
 body.panel-hidden .convpanel.glass-panel{display:none}
-.cp-head{
-  padding:16px 16px 14px;border-bottom:1px solid var(--border-soft);
-  display:flex;align-items:flex-end;justify-content:space-between;gap:8px;
-}
-.cp-kicker{font-family:var(--mono);font-size:9px;letter-spacing:1.4px;color:var(--muted2);
-  font-weight:700;text-transform:uppercase;margin-bottom:5px}
-.cp-h1{font-size:15px;font-weight:700;letter-spacing:.2px;line-height:1.2}
-.cp-h1-chip{font-family:var(--mono);font-size:9px;color:var(--muted2);
-  border:1px solid var(--border);border-radius:99px;padding:2px 7px;white-space:nowrap;background:var(--bg2)}
 .cp-model{display:flex;align-items:center;gap:7px;padding:11px 12px;border-bottom:1px solid var(--border-soft)}
 .cp-model .sel{
   flex:1;min-width:0;height:34px;display:flex;align-items:center;gap:8px;padding:0 10px;
@@ -721,8 +695,6 @@ input::placeholder{color:var(--muted2)}
 }
 @media (max-width:1000px){
   :root{--nx-side-w:244px}
-  .nx-search{max-width:280px}
-  .nx-crumb-leaf,#nxCrumbSep{display:none}
 }
 @media (max-width:900px){
   .convpanel.glass-panel{
@@ -737,33 +709,18 @@ input::placeholder{color:var(--muted2)}
   .main > .view{right:0!important}
   .nx-side-foot{display:none}
 }
+/* 汉堡按钮：仅窄屏抽屉模式显示（桌面用侧栏内的收起按钮） */
+#btnSideM{display:none}
+@media (max-width:900px){
+  #btnSideM{display:grid}
+}
 @media (max-width:640px){
-  :root{--nx-top-h:48px;--nx-tabbar-h:60px;--tabbar-h:60px}
-  .nx-topbar{gap:9px;padding:0 11px}
-  .nx-wordmark,.nx-ver,.nx-tb-left .nx-crumbs{display:none}
-  .nx-search{max-width:none;flex:1;height:30px}
-  .nx-search kbd,.nx-badge,#nxThemeBtn{display:none}
-  .nx-tb-icon{width:29px;height:29px}
-  .rail.glass-rail{
-    position:fixed;left:0;right:0;bottom:0;top:auto;width:100%;height:var(--nx-tabbar-h);
-    flex-direction:row;justify-content:space-around;align-items:center;gap:0;padding:4px 3px;
-    border-right:0;border-top:var(--hair);z-index:170;background:var(--bg2);
-    box-shadow:0 -2px 12px rgba(16,24,40,.05);
-  }
-  .rail-brand,.rail-label,.rail-spacer,.rail .railitem{display:none}
-  .rail .tabitem{width:auto;min-width:44px;min-height:48px;flex:1;gap:2px}
-  .rail .tabitem span:not(.badge){font-size:8px}
-  .rail .tabitem svg{width:18px;height:18px}
-  .rail .tabitem.on::before{
-    left:50%;top:-4px;transform:translateX(-50%);width:20px;height:2px;
-    border-radius:0 0 2px 2px;
-  }
-  .convpanel.glass-panel{top:var(--nx-top-h);bottom:var(--nx-tabbar-h);width:min(290px,86vw)}
+  :root{--nx-tabbar-h:0px;--tabbar-h:0px}
+  .convpanel.glass-panel{width:min(290px,86vw)}
   .main{padding-bottom:0}
-  .main > .view{bottom:var(--nx-tabbar-h)!important;right:0!important}
+  .main > .view{right:0!important}
   .nx-inspector{display:none}
   .chathead.glass-head{padding:0 12px;height:44px;gap:7px}
-  .nx-ctx,.nx-ch-id{display:none}
   .nx-ch-title{max-width:150px;font-size:12.5px}
   .status{font-size:10px;padding:4px 8px}
   #msgs{padding:18px 14px 16px;gap:14px}
