@@ -33,6 +33,7 @@ async function del(url) {
 export const api = {
   conversations: () => getJSON('/api/conversations'),
   conversation: (id) => getJSON('/api/conversations/' + id),
+  setConvModel: (id, model) => sendJSON('/api/conversations/' + id + '/model', 'PUT', { model }),
   delConversation: (id) => del('/api/conversations/' + id),
   delMessage: (id, mid) => del('/api/conversations/' + id + '/messages/' + mid),
   upload: (name, dataB64, mime) => sendJSON('/api/upload', 'POST', { name, data: dataB64, mime }),

@@ -126,6 +126,7 @@ def _build_tool_registry() -> ToolRegistry:
         ProcessManagementTool,
         GitTool,
         TaskReportTool,
+        ChatSearchTool,
     )
 
     bus = EventBus()
@@ -140,6 +141,7 @@ def _build_tool_registry() -> ToolRegistry:
         ProcessManagementTool,
         GitTool,
         TaskReportTool,
+        ChatSearchTool,
     ]:
         registry.register(tool_cls())
     return registry

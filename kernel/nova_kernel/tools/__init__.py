@@ -25,6 +25,7 @@ from nova_kernel.tools.approval import (
 )
 from nova_kernel.tools.sub_agent_tool import DelegateTaskTool, DelegateBatchTool
 from nova_kernel.tools.task_report import TaskReportTool
+from nova_kernel.tools.chat_history_tool import ChatSearchTool
 
 __all__ = [
     # File tools
@@ -40,6 +41,8 @@ __all__ = [
     "GitTool",
     # Longrun
     "TaskReportTool",
+    # Chat history
+    "ChatSearchTool",
     # Web
     "WebSearchTool",
     "WebFetchTool",

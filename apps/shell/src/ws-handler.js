@@ -9,6 +9,8 @@ const { WebSocketServer } = require('ws');
 module.exports = function createWsHandler({ config, store, models, skills, planner, agents, llm, utils, terminal, orchestrator }) {
   const { safeSend, findDanger, readJson } = utils;
   const findModel = models.findModel;
+  // auto 路由去重：convId -> 上次路由签名（同会话同路由不再重复发 plan 胶囊）
+  const _lastPlan = new Map();
   let pluginsHub = null; // 插件加载器（index.js 里 setPlugins 注入），WS 消息先给插件试
   // 默认编排大脑：优先找可对话的便宜模型作拆解/汇总大脑
   function findDefaultBrain() {
@@ -108,7 +110,12 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
           const route = planner.routeTask(rawPrompt) || await planner.classifyTask(rawPrompt);
           const t = findModel(route.doer);
           if (t && t.canChat) modelCfg = t;
-          safeSend(ws, { type: 'plan', text: `🤖 Nova 判断：${route.kind} → 交给 ${modelCfg.name}`, convId: msg.convId || null });
+          // 路由结果去重：同一会话连续同路由不再刷「Nova 判断」胶囊（每条都发太吵）
+          const routeSig = route.kind + '→' + modelCfg.id;
+          if (!msg.convId || _lastPlan.get(msg.convId) !== routeSig) {
+            if (msg.convId) _lastPlan.set(msg.convId, routeSig);
+            safeSend(ws, { type: 'plan', text: `🤖 Nova 判断：${route.kind} → 交给 ${modelCfg.name}`, convId: msg.convId || null });
+          }
           // 路由到纯对话模型（deepseek/minimax/ollama）→ 走对话流程，不走 agent
           if (!modelCfg.canAgent) {
             const cid = (msg.convId && store.getConversation(msg.convId)) ? msg.convId : store.createConversation().id;

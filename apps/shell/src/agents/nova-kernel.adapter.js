@@ -186,6 +186,8 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
     }
     if (mc && mc.apiKey) env.OPENAI_API_KEY = mc.apiKey;
     if (mc && mc.baseUrl) env.OPENAI_BASE_URL = mc.baseUrl;
+    // 内核 chat_search 工具靠它定位外壳的会话历史（data/conversations.json）
+    try { env.NOVA_DATA_DIR = config.dataDir; } catch {}
     if (mc && mc.model) env.OPENAI_MODEL = mc.model;
     // 内核文件工具的工作区边界以这个为准（不依赖 cwd）
     if (workspace) env.NOVA_WORKSPACE = workspace;

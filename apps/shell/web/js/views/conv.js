@@ -93,18 +93,46 @@ export async function openConv(id){
   updateImgBtnState();
 }
 
+/* ===== 聊天头模型快速切换 ===== */
+let _chModelWired=false;
+export function syncChModel(){
+  const sel=document.getElementById('chModel');
+  if(!sel)return;
+  if(state.groupMode){sel.style.display='none';return}
+  sel.style.display='';
+  if(sel.options.length!==state.models.length+1){
+    sel.innerHTML='<option value="auto">🤖 智能路由</option>'+
+      state.models.filter(m=>m.canChat).map(m=>'<option value="'+esc(m.id)+'">'+esc(m.name||m.id)+'</option>').join('');
+  }
+  const cur=state.currentModel||'auto';
+  sel.value=cur;
+  if(sel.value!==cur)sel.value='auto'; // 当前模型不在列表（已删/不可对话）时回退
+  if(!_chModelWired){
+    _chModelWired=true;
+    sel.onchange=async()=>{
+      const v=sel.value||'auto';
+      state.currentModel=v;
+      renderModelSel();
+      updateImgBtnState();
+      if(state.currentConv){try{await api.setConvModel(state.currentConv,v)}catch{}}
+    };
+  }
+}
+
 /* ===== 模型选择器 ===== */
 export function renderModelSel(){
   if(state.groupMode){
     els.selName.textContent='💬 群聊';
     els.selSec.textContent='多人';
     els.selGrp.textContent=state.curGroupAgents?state.curGroupAgents.length+'人':'';
+    syncChModel();
     return;
   }
   const m=state.models.find(mm=>mm.id===state.currentModel)||{};
   els.selName.textContent=state.currentModel==='auto'?'🤖 智能路由':(m.name||'选择模型');
   els.selSec.textContent=state.currentModel==='auto'?'路由':(m.canAgent?'Agent':'模型');
   els.selGrp.textContent=state.currentModel==='auto'?'自动':(m.group||'');
+  syncChModel();
 }
 
 function groupModels(list){
