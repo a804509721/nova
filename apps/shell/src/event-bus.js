@@ -91,4 +91,48 @@ function groupByRun(convId) {
   return [...runs.values()];
 }
 
-module.exports = { append, query, readAll, replay, groupByRun, setAutoEmit, isAutoEmit, filePath, DATA_DIR };
+// 用量聚合：usage 事件 → 按天（近 14 天）+ 按模型 + 总计。
+// estimated:true 的是字符推算的旧数据，单列不计入真实用量。
+function getUsageSummary() {
+  const DAY = 86400000;
+  const days = new Map();   // yyyy-mm-dd → {in,out,calls,estimatedCalls}
+  const models = new Map(); // model → {in,out,calls,estimatedCalls,latencyMs}
+  let tIn = 0, tOut = 0, tCalls = 0, tEst = 0, tLat = 0;
+  const since = Date.now() - 14 * DAY;
+  for (const ev of query({ types: ['usage'], since })) {
+    const d = ev.data || {};
+    const est = !!d.estimated;
+    const inTok = Number(d.inTokens) || 0;
+    const outTok = Number(d.outTokens) || 0;
+    const lat = Number(d.latencyMs) || 0;
+    const key = new Date(ev.at).toISOString().slice(0, 10);
+    const day = days.get(key) || { in: 0, out: 0, calls: 0, estimatedCalls: 0 };
+    if (est) day.estimatedCalls++; else day.calls++;
+    day.in += inTok; day.out += outTok;
+    days.set(key, day);
+    const mk = d.model || 'unknown';
+    const m = models.get(mk) || { in: 0, out: 0, calls: 0, estimatedCalls: 0, latencyMs: 0 };
+    if (est) m.estimatedCalls++; else m.calls++;
+    m.in += inTok; m.out += outTok; m.latencyMs += lat;
+    models.set(mk, m);
+    tIn += inTok; tOut += outTok; tLat += lat;
+    if (est) tEst++; else tCalls++;
+  }
+  const dayList = [];
+  for (let i = 13; i >= 0; i--) {
+    const key = new Date(Date.now() - i * DAY).toISOString().slice(0, 10);
+    const d = days.get(key) || { in: 0, out: 0, calls: 0, estimatedCalls: 0 };
+    dayList.push({ date: key, ...d, total: d.in + d.out });
+  }
+  const modelList = [...models.entries()]
+    .map(([model, m]) => ({ model, ...m, avgLatencyMs: m.calls ? Math.round(m.latencyMs / m.calls) : 0 }))
+    .sort((a, b) => (b.in + b.out) - (a.in + a.out));
+  return {
+    since,
+    totals: { in: tIn, out: tOut, total: tIn + tOut, calls: tCalls, estimatedCalls: tEst, avgLatencyMs: tCalls ? Math.round(tLat / tCalls) : 0 },
+    byDay: dayList,
+    byModel: modelList,
+  };
+}
+
+module.exports = { append, query, readAll, replay, groupByRun, getUsageSummary, setAutoEmit, isAutoEmit, filePath, DATA_DIR };

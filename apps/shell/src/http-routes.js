@@ -116,6 +116,9 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       if (q.until) opts.until = Number(q.until);
       json(res, 200, { events: storeV2.getTimeline(q.convId || null, opts) }); return;
     }
+    if (urlPath === '/api/usage/summary' && method === 'GET') {
+      json(res, 200, storeV2.eventBus.getUsageSummary()); return;
+    }
     if (urlPath.startsWith('/api/conversations/') && urlPath.endsWith('/fork') && method === 'POST') {
       const id = urlPath.split('/')[3];
       const b = await readBody(req);

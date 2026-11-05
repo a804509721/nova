@@ -20,6 +20,7 @@ export function showSettingsPage(name){
   else if(name==='nodes'){P.innerHTML=nodesPageHTML();renderNodesPage();}
   else if(name==='prefs'){P.innerHTML=prefsPageHTML();bindPrefsPage();}
   else if(name==='memory'){switchView('Memory');return;}
+  else if(name==='usage'){P.innerHTML=usagePageHTML();bindUsagePage();}
   else if(name==='appr'){P.innerHTML=apprPageHTML();bindApprPage();}
   else if(name==='skills'){P.innerHTML=skillsPageHTML();bindSkillsPage();}
   else if(name==='cron'){P.innerHTML=cronPageHTML();bindCronPage();}
@@ -30,6 +31,45 @@ export function showSettingsPage(name){
 }
 
 function pageHead(title){return '<div class="setback"><button class="backbtn" onclick="showSettingsMenu()">‹</button><h3>'+title+'</h3></div>';}
+
+/* ---- 用量统计：近 14 天 token 消耗，按天 + 按模型 ---- */
+function fmtTok(n){
+  if(n>=1e6)return (n/1e6).toFixed(1)+'M';
+  if(n>=1e3)return (n/1e3).toFixed(1)+'k';
+  return String(n||0);
+}
+function usagePageHTML(){
+  return pageHead('用量统计')+
+    '<div class="usage-wrap" id="usageWrap"><div class="empty" style="padding:40px 0;text-align:center;color:var(--muted)">加载中…</div></div>';
+}
+function bindUsagePage(){
+  const W=document.getElementById('usageWrap');
+  api.usageSummary().then(s=>{
+    const t=s.totals||{};
+    const maxDay=Math.max(1,...(s.byDay||[]).map(d=>d.total));
+    let h='<div class="usage-cards">'+
+      '<div class="ucard"><div class="ucl">总 tokens（14 天）</div><div class="ucv">'+fmtTok(t.total)+'</div></div>'+
+      '<div class="ucard"><div class="ucl">真实调用</div><div class="ucv">'+(t.calls||0)+'</div>'+(t.estimatedCalls?'<div class="ucs">另有 '+t.estimatedCalls+' 次估算（不计入）</div>':'')+'</div>'+
+      '<div class="ucard"><div class="ucl">平均延迟</div><div class="ucv">'+(t.avgLatencyMs?(t.avgLatencyMs/1000).toFixed(1)+'s':'—')+'</div></div>'+
+    '</div>';
+    h+='<div class="card" style="padding:14px;margin-bottom:12px"><div class="lbl" style="margin-bottom:10px">按天（近 14 天）</div>'+
+      '<div class="usage-bars">'+(s.byDay||[]).map(d=>{
+        const hh=Math.round(d.total/maxDay*100);
+        return '<div class="ubar" title="'+d.date+' · in '+fmtTok(d.in)+' / out '+fmtTok(d.out)+'">'+
+          '<div class="ubar-in" style="height:'+Math.round(d.in/maxDay*100)+'%"></div>'+
+          '<div class="ubar-out" style="height:'+Math.round(d.out/maxDay*100)+'%"></div>'+
+          '<span class="ubar-d">'+d.date.slice(5)+'</span></div>';
+      }).join('')+'</div>'+
+      '<div class="usage-legend"><span><i class="lg-in"></i>输入</span><span><i class="lg-out"></i>输出</span></div></div>';
+    h+='<div class="card" style="padding:14px"><div class="lbl" style="margin-bottom:8px">按模型</div>'+
+      ((s.byModel&&s.byModel.length)?'<table class="utable"><thead><tr><th>模型</th><th>输入</th><th>输出</th><th>调用</th><th>均延迟</th></tr></thead><tbody>'+
+        s.byModel.map(m=>'<tr><td class="um">'+esc(m.model)+'</td><td>'+fmtTok(m.in)+'</td><td>'+fmtTok(m.out)+'</td><td>'+(m.calls+(m.estimatedCalls?'+e':''))+'</td><td>'+(m.avgLatencyMs?(m.avgLatencyMs/1000).toFixed(1)+'s':'—')+'</td></tr>').join('')+
+      '</tbody></table>':'<div class="empty">暂无用量记录，跑一次任务即会入账</div>')+'</div>';
+    W.innerHTML=h;
+  }).catch(e=>{
+    W.innerHTML='<div class="empty" style="padding:30px;text-align:center;color:var(--muted)">加载失败：'+esc(String(e.message||e))+'</div>';
+  });
+}
 
 /* ---- DeepSeek Harness (dsh) ---- */
 function dshPageHTML(){

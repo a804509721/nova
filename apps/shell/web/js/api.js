@@ -80,6 +80,7 @@ export const api = {
   delTemplate: (id) => del('/api/templates/' + id),
   runTemplate: (id, values, convId) => sendJSON('/api/templates/run', 'POST', { id, values, convId }),
   insights: (convId) => getJSON('/api/insights' + (convId ? '?convId=' + encodeURIComponent(convId) : '')),
+  usageSummary: () => getJSON('/api/usage/summary'),
   events: (convId, opts) => getJSON('/api/events?convId=' + encodeURIComponent(convId || '') +
     (opts && opts.limit ? '&limit=' + opts.limit : '') + (opts && opts.type ? '&type=' + encodeURIComponent(opts.type) : '')),
   commands: () => getJSON('/api/commands'),
