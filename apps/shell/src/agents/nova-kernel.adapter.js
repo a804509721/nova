@@ -151,6 +151,7 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
   const asksByStream = new Map();  // streamId -> ask(params)->Promise<bool>（内核交互审批回调）
   const inputsByStream = new Map(); // streamId -> (params)->Promise<string|null>（ask_user 阻塞提问回调）
   const toolStarts = new Map();    // toolCall id -> 起始时间，用于真实耗时
+  const toolArgsById = new Map();  // toolCall id -> 入参摘要（结果回来时随卡片更新，历史回放才有参数）
   const E = (type, convId, data) => { try { if (typeof emitEvent === 'function') emitEvent(type, convId, data); } catch {} };
 
   // 审批模式：mode 优先；旧数据兼容 enabled+requireConfirm
@@ -331,9 +332,11 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
             const brief = preview(p.arguments);
             const tid = p.id || p.name;
             toolStarts.set(tid, Date.now());
+            toolArgsById.set(tid, brief);
             E('tool_call', convId, { tcId: tid, tool: p.name, at: p.at || Date.now(), status: 'running', runId: handle.streamId || null });
             try { onTool(`▸ ${p.name}${brief ? ' ' + brief : ''}`); } catch {}
-            if (onToolCall) { try { onToolCall({ tool: p.name, args: brief }); } catch {} }
+            // 带上 id/status：壳按 id 幂等落库，否则所有工具会塌缩成同一条空记录
+            if (onToolCall) { try { onToolCall({ id: tid, tool: p.name, args: brief, status: 'running', at: p.at || Date.now() }); } catch {} }
             break;
           }
           case 'chat/toolResult': {
@@ -348,13 +351,26 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
             const tid = p.id || p.name;
             const t0 = toolStarts.get(tid);
             toolStarts.delete(tid);
+            const tcStatus = p.status || (p.is_error ? 'error' : 'done');
             E('tool_result', convId, {
               tcId: tid, tool: p.name, at: p.at || Date.now(),
-              status: p.status || (p.is_error ? 'error' : 'done'),
+              status: tcStatus,
               durationMs: t0 ? Date.now() - t0 : null,
               diff: checks.filter(l => l.startsWith('[影响面]')).join(' | ') || null,
               isError: !!p.is_error, runId: handle.streamId || null,
             });
+            // 结果回填到同一条卡片（按 id 幂等更新），否则历史回放里只剩一个永远"执行中"的空卡片
+            if (onToolCall) {
+              try {
+                onToolCall({
+                  id: tid, tool: p.name, args: toolArgsById.get(tid) || '',
+                  output: String(p.content == null ? '' : p.content).slice(0, 4000),
+                  status: tcStatus, durationMs: t0 ? Date.now() - t0 : null,
+                  at: p.at || Date.now(),
+                });
+              } catch {}
+            }
+            toolArgsById.delete(tid);
             break;
           }
           case 'chat/toolRetry': {
@@ -363,6 +379,15 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
             const brief = preview(p.error, 160);
             try { onTool(`⚠ ${p.name} 失败，自动重试 (${p.attempt}/${p.max_retries})${brief ? '：' + brief : ''}`); } catch {}
             E('tool.retry', convId, { tool: p.name, attempt: p.attempt, maxRetries: p.max_retries, error: brief, runId: handle.streamId || null });
+            break;
+          }
+          case 'chat/notice': {
+            // 运行级提示（模型请求失败后重试等）：只进运行日志，不进回答正文
+            const text = String(p.text || '').trim();
+            if (text) {
+              try { onTool('⚠ ' + text); } catch {}
+              E('run.notice', convId, { text: preview(text, 300), runId: handle.streamId || null });
+            }
             break;
           }
           case 'chat/plan': {

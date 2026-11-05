@@ -143,6 +143,13 @@ class AgentRunLoop:
         # Retry settings
         self.max_retries: int = 3
         self.retry_base_delay: float = 1.0
+        # 单次流"静默"上限：超过这么久没有任何 chunk 就判定连接已死。
+        # httpx 的 read timeout 对 SSE 是逐 chunk 计时，供应商发心跳（注释行）时
+        # 永远不触发——之前一次 run 就这样挂到 15 分钟看门狗才收尾。
+        try:
+            self.stream_idle_timeout: float = float(os.environ.get("NOVA_STREAM_IDLE_TIMEOUT", "120"))
+        except ValueError:
+            self.stream_idle_timeout = 120.0
 
         # Max token budget (0 = unlimited)
         self.max_total_tokens: int = 0
@@ -272,6 +279,18 @@ class AgentRunLoop:
             })
         except Exception as e:  # 通知失败不能影响重试主链路
             logger.debug("tool_retry event failed: %s", e)
+
+    async def _emit_notice(self, text: str) -> None:
+        """Forward a transient run notice (model retry / backoff) to the UI.
+
+        Never raises: a notice failure must not break the retry path.
+        """
+        if self._on_event is None:
+            return
+        try:
+            await self._on_event("notice", {"text": str(text)[:300]})
+        except Exception as e:
+            logger.debug("notice event failed: %s", e)
 
     def set_iteration_callback(self, cb: Optional[Callable[[], Awaitable[None]]]) -> None:
         """Set callback fired after each loop iteration (checkpoint hook)."""
@@ -849,13 +868,32 @@ class AgentRunLoop:
         last_error: Exception | None = None
 
         for attempt in range(self.max_retries):
+            stream_iter = None
             try:
-                async for chunk in self.provider.stream(messages, tool_schemas, self.config):
+                stream_iter = self.provider.stream(messages, tool_schemas, self.config).__aiter__()
+                while True:
+                    try:
+                        chunk = await asyncio.wait_for(
+                            stream_iter.__anext__(), timeout=self.stream_idle_timeout
+                        )
+                    except StopAsyncIteration:
+                        return  # Success
                     yield chunk
-                return  # Success
+                return  # unreachable, kept for clarity
 
             except Exception as e:
                 last_error = e
+                # 先把死掉的流关掉，避免连接池里留半开的 httpx 响应
+                if stream_iter is not None:
+                    try:
+                        await stream_iter.aclose()
+                    except Exception:
+                        pass
+                if isinstance(e, asyncio.TimeoutError):
+                    e = TimeoutError(
+                        f"模型 {self.stream_idle_timeout:.0f}s 无任何输出（流已静默超时）"
+                    )
+                    last_error = e
                 error_str = str(e).lower()
 
                 # Non-transient errors — don't retry
@@ -874,8 +912,10 @@ class AgentRunLoop:
                         "API failed (attempt %d/%d): %s. Retrying in %.1fs...",
                         attempt + 1, self.max_retries, e, delay,
                     )
-                    yield StreamChunk(
-                        delta=f"\n[Retry {attempt + 1}/{self.max_retries}: {e}]\n"
+                    # 重试是运行状态，不是答案内容：走事件通道给前端一句话即可。
+                    # 早先直接 yield 成 delta，错误原文会被持久化进对话正文。
+                    await self._emit_notice(
+                        f"模型请求失败（{attempt + 1}/{self.max_retries}），{delay:g}s 后重试：{e}"
                     )
                     await asyncio.sleep(delay)
                 else:

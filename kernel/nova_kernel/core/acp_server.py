@@ -550,6 +550,8 @@ class ACPServer:
                         method = "chat/toolCall"
                     elif kind == "tool_retry":
                         method = "chat/toolRetry"
+                    elif kind == "notice":
+                        method = "chat/notice"
                     else:
                         method = "chat/toolResult"
                     payload: dict[str, Any] = {

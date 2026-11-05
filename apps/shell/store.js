@@ -188,7 +188,7 @@ function upsertToolCall(convId, tc) {
   const c = convs.find(x => x.id === convId);
   if (!c) return;
   c.messages = c.messages || [];
-  const existing = c.messages.find(m => m.role === 'tool' && m.tcId === tc.id);
+  const existing = tc.id ? c.messages.find(m => m.role === 'tool' && m.tcId && m.tcId === tc.id) : null;
   if (existing) {
     existing.tool = tc.tool;
     existing.args = tc.args;

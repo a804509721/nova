@@ -7,6 +7,7 @@
 // ============================================================
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { spawn, execSync, execFileSync } = require('child_process');
 const createNovaKernelAdapter = require('./agents/nova-kernel.adapter');
 
@@ -455,27 +456,63 @@ ${prompt}`;
   // ===== 项目改动摘要（git diff），任务结束后把改了什么发给用户 =====
   // 过滤内核内部状态文件（.nova/：longrun 报告、会话记忆等）——agent 每跑
   // 一轮都会写这些，不该当成"项目改动"反复报给用户。
-  const INTERNAL_FILE_RE = /^["']?\.{1,2}\/?\.nova\//;
-  function projectDiff(projDir) {
+  const INTERNAL_FILE_RE = /^["']?\.{1,2}[\\/]+\.nova[\\/]/;
+  function stripQuotes(p) { return String(p || '').trim().replace(/^"|"$/g, ''); }
+  function fileSig(abs) {
     try {
-      const por = execSync('git status --porcelain', { cwd: projDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
-      if (!por) return null;
-      // porcelain 格式：XY <path>，路径在第三列开始；untracked 目录显示为 "?? .nova/"
-      const realFiles = por.split('\n').filter(Boolean)
-        .filter(line => !INTERNAL_FILE_RE.test(line.slice(3).trim().replace(/^"|"$/g, '')))
-        .map(line => line.slice(3).trim().replace(/^"|"$/g, ''));
-      if (!realFiles.length) return null;
-      // 用参数数组而非拼命令行：Windows cmd 下反斜杠转义不适用，文件名里的
-      // & | ^ 也会被当成命令分隔符。execFileSync 不经过 shell，彻底消除注入。
-      const stat = execFileSync('git', ['diff', 'HEAD', '--stat', '--', ...realFiles],
-        { cwd: projDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
-      const files = realFiles.length;
-      const text = stat
-        ? ('📝 **本次改动（未提交）**（' + files + ' 个文件）\n\n' + stat)
-        : ('📝 **本次改动（未提交）**：共 ' + files + ' 个文件有变动，建议 review 后提交');
+      const st = fs.statSync(abs);
+      if (st.isDirectory()) return 'dir:' + st.mtimeMs;
+      if (st.size > 2 * 1024 * 1024) return 'big:' + st.size + ':' + st.mtimeMs;
+      return crypto.createHash('md5').update(fs.readFileSync(abs)).digest('hex');
+    } catch { return 'gone'; }
+  }
+  // 当前脏文件快照：path -> { code, sig }。sig 用内容哈希，能识别"改了又改回"之外的任何变化。
+  function gitSnapshot(dir) {
+    try {
+      const por = execSync('git status --porcelain -uall', { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+      const map = new Map();
+      for (const line of por.split('\n')) {
+        if (!line.trim()) continue;
+        const code = line.slice(0, 2).trim();
+        const rel = stripQuotes(line.slice(3));
+        if (!rel || INTERNAL_FILE_RE.test(rel)) continue;
+        map.set(rel, { code, sig: fileSig(path.join(dir, rel)) });
+      }
+      return map;
+    } catch { return null; } // 不是 git 仓库 / git 不可用
+  }
+  // 只报"相对 run 开始发生变化"的文件：之前是把全仓库脏文件整份报一遍，
+  // 用户自己/别的工具改的东西会被算成 Nova 的改动。
+  function projectDiff(projDir, baseSnap) {
+    try {
+      if (!baseSnap) return null;
+      const now = gitSnapshot(projDir);
+      if (!now) return null;
+      const changed = [];
+      for (const [p, v] of now) {
+        const b = baseSnap.get(p);
+        if (!b || b.sig !== v.sig) changed.push({ path: p, code: v.code });
+      }
+      const deleted = [...baseSnap.keys()].filter(p => !now.has(p));
+      if (!changed.length && !deleted.length) return null; // 本次 run 没动过工作区
+      const tracked = changed.filter(e => e.code !== '??').map(e => e.path);
+      const untracked = changed.filter(e => e.code === '??').map(e => e.path);
+      const parts = [];
+      if (tracked.length) {
+        const stat = execFileSync('git', ['diff', 'HEAD', '--stat', '--', ...tracked],
+          { cwd: projDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+        if (stat) parts.push(stat);
+      }
+      if (untracked.length) parts.push('新增：' + untracked.join('、'));
+      if (deleted.length) parts.push('删除：' + deleted.join('、'));
+      const files = changed.length + deleted.length;
+      const text = '📝 **本次改动（未提交）**（' + files + ' 个文件）'
+        + (parts.length ? '\n\n' + parts.join('\n') : '\n\n建议 review 后提交');
       return { text, files };
     } catch (e) { return null; }
   }
+  // 能改动工作区的工具：只有这类工具跑过，才可能产生"本次改动"
+  const MUTATING_TOOL_RE = /^(write_file|edit_file|multi_edit|apply_patch|patch|create_file|delete_file|move_file|copy_file|rename|terminal|shell|bash|powershell|run_command)/i;
 
   // ===== 待审批任务：id -> { ws, prompt, model, convId } =====
   const pendingApprovals = new Map();
@@ -601,6 +638,12 @@ function startRun(ws, modelCfg, prompt, convId) {
     }
     runningConvs.add(convId);
     const runId = newRunId();
+    // 改动卡片基线：开跑前记一次工作区指纹，收尾时只有真的变了才报。
+    // 目录必须是 agent 真正干活的目录——dispatchRun 传的是 undefined workspace，
+    // 适配器回退到 process.cwd()，所以这里也用 cwd，别用 currentProjectDir()（那是另一个仓库）。
+    const diffDir = process.cwd();
+    const diffBase = gitSnapshot(diffDir);
+    let wroteFiles = false;
     emitRun('run.start', convId, { runId, model: modelCfg.id, mode: 'agent', prompt: String(prompt || '').slice(0, 120) });
     // codex 走"真会话记忆"(runCodex 内部用 codex session resume 续聊)，不用静态 buildContext 拼历史
     // 其它 agent(hermes 等)仍走静态历史注入
@@ -638,7 +681,7 @@ function startRun(ws, modelCfg, prompt, convId) {
           reason: code === 0 ? null : (lastErr || ('exit=' + code)),
         });
         if (code === 0) {
-          const d = projectDiff(currentProjectDir());
+          const d = wroteFiles ? projectDiff(diffDir, diffBase) : null;
           if (d) {
             store.appendMessage(convId, { role: 'assistant', content: d.text, at: Date.now(), model: modelCfg.id, mode: 'diff', rc: 0 });
             safeSend(ws, { type: 'diff', convId });
@@ -656,6 +699,11 @@ function startRun(ws, modelCfg, prompt, convId) {
     const toolCb = tool => {
       touchTask(convId);
       const s = String(tool);
+      // 记录本 run 有没有动过工作区（决定收尾要不要出"本次改动"卡片）
+      if (!wroteFiles) {
+        const m = /^(?:▸\s*)?([A-Za-z_][\w.-]*)/.exec(s.replace(/^\s+/, ''));
+        if (m && MUTATING_TOOL_RE.test(m[1])) wroteFiles = true;
+      }
       if (s.startsWith('__plan__')) {
         // update_plan 清单快照：推前端卡片渲染，不进 runLog / 不显示原始行
         try { safeSend(ws, { type: 'planUpdate', convId, steps: JSON.parse(s.slice(8)) }); } catch {}
@@ -666,12 +714,15 @@ function startRun(ws, modelCfg, prompt, convId) {
     };
     const toolCallCb = tc => {
       touchTask(convId);
+      if (!tc || !tc.id) tc = Object.assign({}, tc, { id: 'tc_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
+      const isEnd = tc.status && tc.status !== 'running';
       if (liveText) {
         store.appendMessage(convId, { role: 'assistant', content: liveText, at: Date.now(), model: modelCfg.id, mode: 'agent' });
         liveText = '';
         safeSend(ws, { type: 'assistant_flush', convId });
       }
-      store.appendRunLog(convId, { at: Date.now(), kind: 'tool_call', text: (tc.tool || '') + (tc.args ? ' ' + tc.args : '') });
+      // 工具"开始"才记一条调用流水；结果回填只更新卡片，不再重复记账
+      if (!isEnd) store.appendRunLog(convId, { at: Date.now(), kind: 'tool_call', text: (tc.tool || '') + (tc.args ? ' ' + tc.args : '') });
       if (tc.status === 'error' || tc.isError) lastErr = ((tc.tool || '') + ' ' + String(tc.output || '')).slice(0, 300);
       store.upsertToolCall(convId, tc); // 持久化为会话消息，历史回放可恢复成卡片
       safeSend(ws, { type: 'tool_call', id: tc.id, tool: tc.tool, args: tc.args, output: tc.output || '', status: tc.status });
