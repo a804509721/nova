@@ -90,7 +90,7 @@ function listConversations() {
     id: c.id, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt,
     status: c.status || 'idle',
     messageCount: (c.messages || []).length,
-    model: (c.messages && c.messages[0] && c.messages[0].model) || 'chat',
+    model: c.model || (c.messages && c.messages[0] && c.messages[0].model) || 'chat',
     groupAgents: c.groupAgents || null,
     groupRounds: c.groupRounds || null,
     lastMsg: (c.messages && c.messages.length && c.messages[c.messages.length-1].content) || '',
@@ -98,7 +98,8 @@ function listConversations() {
 }
 function getConversation(id) {
   const c = read(CONV_FILE).find(c => c.id === id) || null;
-  if (c) c.model = (c.messages && c.messages[0] && c.messages[0].model) || 'chat';
+  // 显式绑定的模型（聊天头下拉切换）优先；未绑定时从首条消息推导
+  if (c && !c.model) c.model = (c.messages && c.messages[0] && c.messages[0].model) || 'chat';
   return c;
 }
 function createConversation(title, cfg) {

@@ -194,7 +194,7 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       }
       if (method === 'PUT' && urlPath.endsWith('/model')) {
         // 会话内切换模型：绑定到会话元数据，下次打开该会话自动恢复
-        const body = await readJson(req).catch(() => ({}));
+        const body = await readBody(req) || {};
         const model = String(body.model || '');
         const ok = store.setConversationMeta(id, { model });
         json(res, ok ? 200 : 404, ok ? { ok: true } : { error: 'not found' });
