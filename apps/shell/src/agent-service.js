@@ -541,6 +541,14 @@ ${prompt}`;
   // 并发锁：同一会话同时只允许一条任务在跑，避免抢同一 codex 会话导致上下文错乱
   const runningConvs = new Set();
 
+  // ===== run 生命周期统一入账 =====
+  // 一次 run（单个 agent / 接力 / 群聊）的成败是事件流的一等公民：
+  // run.start 开账、run.end 结账（rc/耗时/失败原因），时间线一眼可见。
+  const newRunId = () => 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  function emitRun(type, convId, data) {
+    try { store.emitEvent(type, convId || null, data); } catch {}
+  }
+
   // ===== 单个 agent 任务执行（发出 start、跑 agent、落库+通知）=====
 function startRun(ws, modelCfg, prompt, convId) {
     // 并发锁：同会话已完成上一条任务前，忽略新消息(避免抢同一 codex 会话)
@@ -550,6 +558,8 @@ function startRun(ws, modelCfg, prompt, convId) {
       return { rejected: true, cancel() {} }; // 显式标记被拒，调度方（如 longrun）可识别重试
     }
     runningConvs.add(convId);
+    const runId = newRunId();
+    emitRun('run.start', convId, { runId, model: modelCfg.id, mode: 'agent', prompt: String(prompt || '').slice(0, 120) });
     // codex 走"真会话记忆"(runCodex 内部用 codex session resume 续聊)，不用静态 buildContext 拼历史
     // 其它 agent(hermes 等)仍走静态历史注入
     const sendPrompt = (modelCfg.type === 'codex') ? prompt : buildContext(convId, prompt);
@@ -557,6 +567,7 @@ function startRun(ws, modelCfg, prompt, convId) {
     safeSend(ws, { type: 'start', mode: 'agent', model: modelCfg.id, convId });
     let full = '';
     let liveText = '';
+    let lastErr = ''; // 本次 run 最后一条错误（工具失败/异常退出），run.end 随行入账
     const flushAssistant = (code = 0, elapsed = '') => {
       const hasLiveText = !!liveText;
       const needsFailureNote = code !== 0 && !full;
@@ -579,6 +590,11 @@ function startRun(ws, modelCfg, prompt, convId) {
         untrackTask(convId);
         flushAssistant(code, elapsed);
         store.setConversationStatus(convId, code === 0 ? 'done' : 'failed');
+        emitRun('run.end', convId, {
+          runId, model: modelCfg.id, mode: 'agent',
+          rc: code, elapsed, ok: code === 0,
+          reason: code === 0 ? null : (lastErr || ('exit=' + code)),
+        });
         if (code === 0) {
           const d = projectDiff(currentProjectDir());
           if (d) {
@@ -587,7 +603,7 @@ function startRun(ws, modelCfg, prompt, convId) {
           }
         }
         const notif = store.addNotification('task', code === 0 ? '任务完成' : '任务失败', String(prompt || '').slice(0, 30) + (code === 0 ? ' ✓' : ' ✗'), convId);
-        safeSend(ws, { type: 'done', mode: 'agent', rc: code, elapsed, convId });
+        safeSend(ws, { type: 'done', mode: 'agent', rc: code, elapsed, convId, reason: code === 0 ? undefined : (lastErr || undefined) });
         console.log('[agent] doneCb sent done');
         safeSend(ws, { type: 'notify', notif });
       } catch (e) {
@@ -595,7 +611,12 @@ function startRun(ws, modelCfg, prompt, convId) {
         try { safeSend(ws, { type: 'done', mode: 'agent', rc: code, elapsed, convId }); } catch {}
       }
     };
-    const toolCb = tool => { touchTask(convId); const s = String(tool); store.appendRunLog(convId, { at: Date.now(), kind: 'tool', text: s.slice(0, 300) }); console.log('[tool]', s.slice(0, 200)); safeSend(ws, { type: 'tool', text: tool }); };
+    const toolCb = tool => {
+      touchTask(convId);
+      const s = String(tool);
+      if (s.startsWith('✗') || s.startsWith('⚠')) lastErr = s.slice(0, 300); // 记录失败原因，run.end / done 消息随行
+      store.appendRunLog(convId, { at: Date.now(), kind: 'tool', text: s.slice(0, 300) }); console.log('[tool]', s.slice(0, 200)); safeSend(ws, { type: 'tool', text: tool });
+    };
     const toolCallCb = tc => {
       touchTask(convId);
       if (liveText) {
@@ -604,6 +625,7 @@ function startRun(ws, modelCfg, prompt, convId) {
         safeSend(ws, { type: 'assistant_flush', convId });
       }
       store.appendRunLog(convId, { at: Date.now(), kind: 'tool_call', text: (tc.tool || '') + (tc.args ? ' ' + tc.args : '') });
+      if (tc.status === 'error' || tc.isError) lastErr = ((tc.tool || '') + ' ' + String(tc.output || '')).slice(0, 300);
       store.upsertToolCall(convId, tc); // 持久化为会话消息，历史回放可恢复成卡片
       safeSend(ws, { type: 'tool_call', id: tc.id, tool: tc.tool, args: tc.args, output: tc.output || '', status: tc.status });
     };
@@ -649,6 +671,8 @@ function startRun(ws, modelCfg, prompt, convId) {
   // ===== 接力协作：依次派给多个 agent，每个基于历史+原始任务执行 =====
   function runRelay(ws, agents, prompt, convId) {
     store.setConversationStatus(convId, 'running');
+    const runId = newRunId();
+    emitRun('run.start', convId, { runId, model: agents.join('+'), mode: 'relay', prompt: String(prompt || '').slice(0, 120) });
     safeSend(ws, { type: 'start', mode: 'relay', agents, convId });
     const rflag = { stop: false };
     trackTask(convId, { model: agents.join('+'), type: 'relay', prompt: String(prompt).slice(0, 40) }, () => { rflag.stop = true; });
@@ -663,8 +687,9 @@ function startRun(ws, modelCfg, prompt, convId) {
       }
       untrackTask(convId);
       store.setConversationStatus(convId, failed ? 'failed' : 'done');
+      emitRun('run.end', convId, { runId, model: agents.join('+'), mode: 'relay', rc: failed ? -1 : 0, ok: !failed, reason: failed ? (failed + ' 环节出错') : null });
       const notif = store.addNotification('task', failed ? '接力失败' : '接力完成', failed ? `${failed} 环节出错` : `${agents.length} 个 agent 协作完成 ✓`, convId);
-      safeSend(ws, { type: 'done', mode: 'relay', rc: failed ? -1 : 0, convId });
+      safeSend(ws, { type: 'done', mode: 'relay', rc: failed ? -1 : 0, convId, reason: failed ? (failed + ' 环节出错') : undefined });
       safeSend(ws, { type: 'notify', notif });
     })();
   }
@@ -673,6 +698,8 @@ function startRun(ws, modelCfg, prompt, convId) {
   const runningDiscusses = new Map(); // convId -> {stop}
   function runDiscuss(ws, agents, prompt, convId, rounds) {
     store.setConversationStatus(convId, 'running');
+    const runId = newRunId();
+    emitRun('run.start', convId, { runId, model: agents.join('+'), mode: 'discuss', prompt: String(prompt || '').slice(0, 120) });
     safeSend(ws, { type: 'start', mode: 'discuss', agents, rounds, convId });
     const flag = { stop: false };
     runningDiscusses.set(convId, flag);
@@ -760,6 +787,7 @@ dpp = `【群聊寒暄】用户向大家问好。请以「${mc.name || mc.id}」
       runningDiscusses.delete(convId);
       untrackTask(convId);
       store.setConversationStatus(convId, 'done');
+      emitRun('run.end', convId, { runId, model: agents.join('+'), mode: 'discuss', rc: 0, ok: true, spoke });
       const notif = store.addNotification('task', '群聊结束', `共 ${spoke} 次发言 ✓`, convId);
       safeSend(ws, { type: 'done', mode: 'discuss', rc: 0, convId, spoke });
       safeSend(ws, { type: 'notify', notif });

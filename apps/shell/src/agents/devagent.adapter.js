@@ -285,7 +285,8 @@ module.exports = function createDevAgentAdapter({ config, utils, getApprovals, s
         try { off(); } catch {}
         if (client && client.activeRuns) client.activeRuns.delete(handle);
         cancels.delete(convId);
-        E('run.cancelled', convId, { reason: reason || '⏹ 已停止', streamId: handle.streamId || null });
+        // run 生命周期事件统一由 agent-service 入账（run.start/run.end），
+        // 这里不再重复发 run.cancelled，避免同一 run 出现两条生命周期记录。
         finish(-1, reason || '⏹ 已停止');
       },
       kill: () => handle.cancel(),
@@ -345,6 +346,14 @@ module.exports = function createDevAgentAdapter({ config, utils, getApprovals, s
             });
             break;
           }
+          case 'chat/toolRetry': {
+            // 内核自愈重试：第 attempt/max_retries 次。原先只进 Python 日志，
+            // 用户完全看不到"工具在自动重试"，还以为卡死了。
+            const brief = preview(p.error, 160);
+            try { onTool(`⚠ ${p.name} 失败，自动重试 (${p.attempt}/${p.max_retries})${brief ? '：' + brief : ''}`); } catch {}
+            E('tool.retry', convId, { tool: p.name, attempt: p.attempt, maxRetries: p.max_retries, error: brief, runId: handle.streamId || null });
+            break;
+          }
           case 'chat/streamDone':
             if (p.sessionId && convId) {
               sessions.set(convId, p.sessionId);
@@ -362,7 +371,7 @@ module.exports = function createDevAgentAdapter({ config, utils, getApprovals, s
                 source: 'kernel', runId: handle.streamId || null,
               });
             }
-            E('run.done', convId, { rc: 0, elapsedMs: Date.now() - started, runId: handle.streamId || null });
+            // run.done 事件已收敛到 agent-service 统一入账，这里只负责收尾回调
             finish(0);
             break;
           case 'chat/streamError':
@@ -391,7 +400,8 @@ module.exports = function createDevAgentAdapter({ config, utils, getApprovals, s
         try { resumeSid = storeV2.getSessionId(convId); } catch {}
         if (resumeSid) sessions.set(convId, resumeSid);
       }
-      E('run.start', convId, { model: (mc && mc.model) || null, workspace: cwd });
+      // run.start 事件已收敛到 agent-service 统一入账（原来 devagent 路径独有，
+      // codex/hermes 路径没有；现在所有 agent 的 run 生命周期都在一处记录）
       try {
         const res = await client.request('chat/stream', {
           message: prompt,

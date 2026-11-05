@@ -796,3 +796,18 @@ pre{background:var(--bg3);color:var(--text)}
 .msg.asst .at pre code.hljs,.at pre code.hljs{background:transparent!important;color:inherit}
 .mtag.online,.mtag.localok{background:var(--accent2);color:#fff}
 .devchip,.apphint,.setnote{color:var(--muted2)}
+
+/* ===== run 失败收尾条：成败一眼可见，一键重试 ===== */
+.runfail{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  margin:2px 12px 10px;padding:8px 12px;
+  background:var(--bg3,#f4f6f9);
+  border:1px solid rgba(196,74,58,.28);border-left:3px solid #c44a3a;border-radius:9px;
+  font-size:12.5px;color:var(--text,#1c2733);
+}
+.runfail .rf-reason{color:var(--muted2,#5c6b7a);font-family:var(--mono,monospace);font-size:11.5px;word-break:break-all}
+.runfail .rf-retry{
+  margin-left:auto;border:1px solid var(--border,#e3e8ee);background:var(--bg2,#fff);
+  color:var(--accent,#2563c9);border-radius:7px;padding:3px 10px;font-size:12px;cursor:pointer;font-weight:600;
+}
+.runfail .rf-retry:hover{background:var(--accent-soft,#e8f0fc);border-color:var(--accent,#2563c9)}

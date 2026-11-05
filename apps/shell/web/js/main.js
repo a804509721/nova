@@ -55,7 +55,7 @@ function init(){
   window.__nova_state = state; // 调试用
   window.__nova_els = els;
   // 原生层(APK)物理返回键转发入口：返回 true=已处理层级，false=聊天主页(到底)
-  window.__zhxBackKey = ()=>handleBack();
+  window.__novaBackKey = ()=>handleBack();
   initModal();
   initChat();
   initModels();

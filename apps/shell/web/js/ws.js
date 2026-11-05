@@ -14,7 +14,7 @@ function scheduleReconnect(delay){
 }
 
 /* ===== 弱网待发队列 ===== */
-export function saveQueue(){try{localStorage.setItem('zx_pq',JSON.stringify(state.pendingQueue))}catch{}}
+export function saveQueue(){try{localStorage.setItem('nova_pq',JSON.stringify(state.pendingQueue))}catch{}}
 
 export function enqueue(payload){
   state.pendingQueue.push(payload);saveQueue();
@@ -151,7 +151,7 @@ export function connect(){
     if(m.type==='orchestrate'){handleOrchestrate(m);return;}
     if(m.type==='plan'){addPlan(m.text);return;}
     if(m.type==='approval'){showApproval(m);return;}
-    if(m.type && m.type.startsWith('term_')){ if(window.__zhxTermHandler) window.__zhxTermHandler(m); return; }
+    if(m.type && m.type.startsWith('term_')){ if(window.__novaTermHandler) window.__novaTermHandler(m); return; }
     if(m.type==='start'){
       state.running=true;
       state.multiMode=(m.mode==='discuss'||m.mode==='relay');

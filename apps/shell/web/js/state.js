@@ -35,7 +35,8 @@ export const state = {
   runLogs: [],           // 当前会话运行过程（落盘回放缓存）
   tasks: [],             // 后台任务列表
   schedules: [],         // 定时任务
-  pendingQueue: (()=>{try{return JSON.parse(localStorage.getItem('zx_pq')||'[]')}catch{return []}})(),
+  lastAgentPrompt: '',   // 最近一次 agent 任务的 prompt（失败重试条复用）
+  pendingQueue: (()=>{try{return JSON.parse(localStorage.getItem('nova_pq')||'[]')}catch{return []}})(),
 };
 
 /* DOM 引用缓存（main.js 初始化时填充） */

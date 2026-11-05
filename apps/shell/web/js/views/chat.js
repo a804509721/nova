@@ -218,7 +218,7 @@ export function addToolCall(tc){
 }
 
 /* ===== 语音朗读（TTS）：后端 /api/tts 生成 mp3 + audio 播放 ===== */
-let _zhxAudio = null; // 当前播放的 Audio（单例，同一时刻只播一条）
+let _novaAudio = null; // 当前播放的 Audio（单例，同一时刻只播一条）
 
 function ttsReset(btn){
   if(btn){ btn.classList.remove('playing'); btn.textContent='🔊'; btn.setAttribute('aria-label','朗读'); btn.title='朗读/停止'; }
@@ -228,7 +228,7 @@ function toggleTts(btn){
   const at = btn._at;
   // 正在播放 → 停止
   if(btn.classList.contains('playing')){
-    if(_zhxAudio){ try{ _zhxAudio.pause(); }catch(e){} _zhxAudio = null; }
+    if(_novaAudio){ try{ _novaAudio.pause(); }catch(e){} _novaAudio = null; }
     ttsReset(btn);
     return;
   }
@@ -248,9 +248,9 @@ function toggleTts(btn){
   }).then(blob=>{
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
-    _zhxAudio = audio;
-    audio.onended = ()=>{ URL.revokeObjectURL(url); if(_zhxAudio===audio)_zhxAudio=null; ttsReset(btn); };
-    audio.onerror = ()=>{ URL.revokeObjectURL(url); if(_zhxAudio===audio)_zhxAudio=null; ttsReset(btn); addErr('语音播放失败'); };
+    _novaAudio = audio;
+    audio.onended = ()=>{ URL.revokeObjectURL(url); if(_novaAudio===audio)_novaAudio=null; ttsReset(btn); };
+    audio.onerror = ()=>{ URL.revokeObjectURL(url); if(_novaAudio===audio)_novaAudio=null; ttsReset(btn); addErr('语音播放失败'); };
     btn.textContent='🔊';
     btn.title='停止朗读';
     audio.play().catch(()=>{ ttsReset(btn); addErr('语音播放失败'); });
@@ -374,6 +374,19 @@ export function endRun(ok,m){
   }
   if(ok&&m.elapsed){const at=state.cur&&state.cur.querySelector('.at');if(at&&at.textContent)at.textContent+=`\n─ 完成 (${m.elapsed}s${m.mode==='agent'?(m.rc===0?'':'，失败'):''}) ─`;}
   if(state.cur){const at=state.cur.querySelector('.at');if(at)renderMarkdown(at);}
+  // 失败收尾条：成败一眼可见，失败原因直接给出，一键重试
+  if(ok&&Number(m&&m.rc)>0&&m.mode!=='discuss'&&m.mode!=='relay'&&m.mode!=='chat'){
+    const line=document.createElement('div');line.className='runfail';
+    line.innerHTML='✗ 本次任务失败'+(m.elapsed?'（'+esc(m.elapsed)+'s）':'')
+      +(m.reason?'<span class="rf-reason">'+esc(String(m.reason).slice(0,160))+'</span>':'')
+      +' <button type="button" class="rf-retry">↻ 重试</button>';
+    line.querySelector('.rf-retry').onclick=()=>{
+      line.remove();
+      if(state.lastAgentPrompt){els.input.value=state.lastAgentPrompt;submit();}
+    };
+    const hist=els.msgs;
+    if(hist){hist.appendChild(line);scroll();}
+  }
   state.cur=null;
   state.running=false;els.send.innerHTML='➤';setStat('已连接','live');
   state.multiMode=false;state.openBubbles={};
@@ -507,6 +520,7 @@ export async function submit(){
       payload={type:'chat',messages:[{role:'user',content}],model:state.currentModel,convId:state.currentConv};
     }else{
       payload={type,prompt:q+imgAttachText,model:state.currentModel,convId:state.currentConv};
+      if(type==='run')state.lastAgentPrompt=q; // 失败重试条直接复用这条 prompt
     }
     if(state.pendingSkill){payload.skill=state.pendingSkill;payload.model='hermes';state.pendingSkill=null;}
   }

@@ -161,6 +161,9 @@ class SelfHealer:
         # Recovery callbacks
         self._llm_fix_callback: Optional[Callable[[str, str], Awaitable[str | None]]] = None
         self._health_alert_callback: Optional[Callable[[str, HealthStatus], Awaitable[None]]] = None
+        # 工具重试回调：每次自动重试前通知上层（UI 时间线可见），签名
+        #   async (tool_name, attempt, max_retries, error_msg) -> None
+        self._retry_callback: Optional[Callable[[str, int, int, str], Awaitable[None]]] = None
 
     # ------------------------------------------------------------------
     # Configuration
@@ -177,6 +180,23 @@ class SelfHealer:
     def set_health_alert_callback(self, cb: Callable[[str, HealthStatus], Awaitable[None]]):
         """Set callback for health alerts."""
         self._health_alert_callback = cb
+
+    def set_retry_callback(self, cb: Callable[[str, int, int, str], Awaitable[None]]):
+        """Set callback fired before each automatic tool retry.
+
+        Args:
+            cb: async function(tool_name, attempt, max_retries, error_msg) -> None
+        """
+        self._retry_callback = cb
+
+    async def _notify_retry(self, name: str, attempt: int, error_msg: str) -> None:
+        """Fire the retry callback (best-effort, never breaks the retry loop)."""
+        if self._retry_callback is None:
+            return
+        try:
+            await self._retry_callback(name, attempt, self.max_retries, str(error_msg)[:300])
+        except Exception as e:  # 回调出错不能影响重试本身
+            logger.debug("retry callback failed: %s", e)
 
     # ------------------------------------------------------------------
     # Layer 1: Tool Call Validation & Auto-Repair
@@ -312,6 +332,7 @@ class SelfHealer:
                             "Tool %s failed (attempt %d/%d), retrying in %.1fs: %s",
                             name, attempt, self.max_retries, delay, result.content[:100],
                         )
+                        await self._notify_retry(name, attempt, result.content)
                         await asyncio.sleep(delay)
                         last_error = result.content
                         continue
@@ -339,6 +360,7 @@ class SelfHealer:
                         "Tool %s exception (attempt %d/%d), retrying in %.1fs: %s",
                         name, attempt, self.max_retries, delay, e,
                     )
+                    await self._notify_retry(name, attempt, str(e))
                     await asyncio.sleep(delay)
                     continue
 

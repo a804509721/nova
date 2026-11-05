@@ -67,7 +67,7 @@ export function handleTermMessage(m){
 export function initTerminal(){
   fitEl = document.getElementById('termHost');
   if(!fitEl)return;
-  window.__zhxTermHandler = handleTermMessage;
+  window.__novaTermHandler = handleTermMessage;
   if(typeof window.Terminal === 'undefined'){setStatus('终端组件加载失败','err');return;}
 
   // 首次进入视图时才创建 xterm 实例

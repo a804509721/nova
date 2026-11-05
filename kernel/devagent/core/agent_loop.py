@@ -161,6 +161,9 @@ class AgentRunLoop:
 
         # Self-healing system
         self._healer: SelfHealer = get_healer()
+        # 工具自动重试回调：把"第几次重试/为什么重试"发到事件管线，
+        # 让外壳和 UI 能看到自愈过程，而不是只留在 Python 日志里。
+        self._healer.set_retry_callback(self._emit_tool_retry)
 
         # Event callback for real-time UI updates (tool calls, results, etc.)
         self._on_event: Optional[Callable[[str, dict], Awaitable[None]]] = None
@@ -196,6 +199,22 @@ class AgentRunLoop:
     ) -> None:
         """Set callback receiving agent-level events ("tool_call" / "tool_result")."""
         self._on_event = callback
+
+    async def _emit_tool_retry(
+        self, tool_name: str, attempt: int, max_retries: int, error_msg: str
+    ) -> None:
+        """Forward a tool-retry notice to the event pipeline (best-effort)."""
+        if self._on_event is None:
+            return
+        try:
+            await self._on_event("tool_retry", {
+                "name": tool_name,
+                "attempt": attempt,
+                "max_retries": max_retries,
+                "error": str(error_msg)[:300],
+            })
+        except Exception as e:  # 通知失败不能影响重试主链路
+            logger.debug("tool_retry event failed: %s", e)
 
     def set_compact_threshold(self, threshold: float) -> None:
         """Set the ratio of the context window at which auto-compression kicks in."""

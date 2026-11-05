@@ -499,14 +499,21 @@ class ACPServer:
                     await self.start()
 
                 async def _sink(kind: str, data: dict[str, Any]) -> None:
-                    is_call = kind == "tool_call"
-                    method = "chat/toolCall" if is_call else "chat/toolResult"
+                    # 三类事件各自有独立 method：tool_call / tool_result / tool_retry。
+                    # 早先只分"是不是 tool_call"，导致新增事件会被误投成 toolResult，
+                    # 前端把它当成一次工具结果渲染。
+                    if kind == "tool_call":
+                        method = "chat/toolCall"
+                    elif kind == "tool_retry":
+                        method = "chat/toolRetry"
+                    else:
+                        method = "chat/toolResult"
                     payload: dict[str, Any] = {
                         "streamId": stream_id,
                         "at": int(time.time() * 1000),
                         **data,
                     }
-                    if not is_call:
+                    if method == "chat/toolResult":
                         payload["status"] = "error" if data.get("is_error") else "done"
                     await self._send_notification(method, payload)
 
