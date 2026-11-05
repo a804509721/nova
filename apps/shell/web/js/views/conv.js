@@ -58,6 +58,9 @@ export async function openConv(id){
     renderGroupAvatars();
     renderModelSel(); // 群聊时顶栏显示群聊标记，隐藏单 agent 误导
   }else{state.curGroupAgents=null;state.groupMode=false;setStat('已连接','live');els.groupBar.style.display='none';renderModelSel();}
+  // 聊天头标题直接同步（shell-enhance 的定时 refresh 依赖列表 DOM，时序不稳）
+  const chTitle=document.getElementById('nxChTitle');
+  if(chTitle)chTitle.textContent=c.title||'未命名会话';
   document.getElementById('discussBar')&&(document.getElementById('discussBar').style.display='none');
   (c.messages||[]).forEach(m=>{
     if(m.role==='user')addUser(m.content); // contentToParts 内部兼容 string / 数组 / {text,hasImage}
@@ -125,7 +128,7 @@ export function buildSheet(){
   const agentOpts=agents.map(a=>`<div class="relayopt" data-id="${a.id}"><span class="rnum"></span><span class="nm">${esc(a.name)}<span class="tag">干</span></span></div>`).join('');
   els.sheetBody.innerHTML=`
     <div class="modetabs"><span class="mtab on" data-mode="solo">单人</span><span class="mtab" data-mode="group">群聊讨论</span></div>
-    <div class="msolo">${solo}</div>
+    <div class="msolo">${solo}<p class="relayhint" style="margin:10px 4px 2px">点选即切换当前会话的模型，不会新建会话。</p></div>
     <div class="mgroup" style="display:none">
       <p class="relayhint">选要拉进群的 agent（至少2个）。新建后你发的每条消息群里全员可见，各自判断谁来接；「讨论：」开头则多轮深入（会弹出轮数选择）。</p>
       <div class="relaybody">${agentOpts}</div>
@@ -232,9 +235,21 @@ export async function selectModel(id){
   renderModelSel();buildSheet();
   els.sheet.classList.remove('show');
   updateImgBtnState();
-  // 真正新建一个会话并进入：选模型即进入新对话，列表立即出现新项
+  // 只切换模型，不再强制新建会话（对齐主流产品：新建零选择，模型随时切）
+  if(state.currentConv)return;
+  // 没有任何会话时才顺手建一个
   try{
     const c=await api.newConversation({model:id});
+    await openConv(c.id);
+    loadConvs();
+  }catch(e){ addErr('新建会话失败'); }
+}
+
+// 新建会话直通：零选择，默认智能路由（或当前模型），不再弹窗
+export async function newConvDirect(){
+  try{
+    const c=await api.newConversation({model:state.currentModel||'auto'});
+    els.sheet.classList.remove('show');
     await openConv(c.id);
     loadConvs();
   }catch(e){ addErr('新建会话失败'); }
@@ -250,12 +265,13 @@ export async function loadLastConv(){
 export function initModels(){
   api.models().then(r=>{
     state.models=r;
-    state.currentModel=state.models.find(m=>m.id==='huoshan')?'huoshan':(state.models.find(m=>m.id==='codex')?'codex':(state.models.length?state.models[0].id:null));
+    // 默认智能路由：新建会话零选择，模型随时在输入区切换
+    state.currentModel='auto';
     renderModelSel();buildSheet();
     loadLastConv();
   }).catch(()=>addErr('无法加载模型列表'));
   els.modelSel.onclick=()=>{els.sheet.classList.add('show');buildSheet();};
   els.sheet.onclick=e=>{if(e.target.id==='sheet'||e.target.id==='sheetClose')els.sheet.classList.remove('show')};
-  if(els.newConv)els.newConv.onclick=()=>{els.sheet.classList.add('show');buildSheet();};
-  document.getElementById('btnNew').onclick=()=>{els.sheet.classList.add('show');buildSheet();};
+  if(els.newConv)els.newConv.onclick=newConvDirect;
+  document.getElementById('btnNew').onclick=newConvDirect;
 }

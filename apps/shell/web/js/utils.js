@@ -38,4 +38,7 @@ export function fmtTime(ts){
   return t.getHours().toString().padStart(2,'0')+':'+t.getMinutes().toString().padStart(2,'0');
 }
 
-export function modelName(models,id){return (models.find(mm=>mm.id===id)||{}).name||''}
+export function modelName(models,id){
+  if(id==='auto')return '智能路由';
+  return (models.find(mm=>mm.id===id)||{}).name||'';
+}
