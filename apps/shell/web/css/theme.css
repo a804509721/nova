@@ -807,3 +807,13 @@ pre{background:var(--bg3);color:var(--text)}
 .utable th{text-align:left;font-size:10.5px;color:var(--muted2);font-weight:600;padding:6px 8px;border-bottom:var(--hair)}
 .utable td{padding:7px 8px;border-bottom:1px solid var(--border-soft);font-variant-numeric:tabular-nums}
 .utable .um{font-family:var(--mono);font-size:11.5px;color:var(--text)}
+
+/* ===== MCP 适配器生成器表单 ===== */
+.scbox{margin:4px 0 14px;padding:12px 14px;border:1px dashed var(--border,#e3e8ee);border-radius:10px;background:var(--bg2,#fff)}
+.sc-title{font-size:12.5px;font-weight:700;color:var(--accent,#2563c9);margin-bottom:9px}
+.sc-row{margin-bottom:7px}
+.sc-row input,.sc-row textarea{
+  width:100%;box-sizing:border-box;padding:7px 10px;font-size:12.5px;color:var(--text,#1c2733);
+  background:var(--bg,#fff);border:1px solid var(--border,#e3e8ee);border-radius:8px;font-family:inherit;resize:vertical;
+}
+.sc-row input:focus,.sc-row textarea:focus{outline:none;border-color:var(--accent,#2563c9)}

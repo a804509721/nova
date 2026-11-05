@@ -9,7 +9,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { resolveInside } = require('./path-guard');
 
-module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, getIndexHtml, indexHtml, tts, nodes, llm, plugins }) {
+module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, indexHtml, tts, nodes, llm, plugins }) {
   const { readBody, qp, json, readJson, writeJson } = utils;
   // 对外 LLM 网关（octopus 协议端点 /v1/chat/completions + /v1/messages）
   const createGatewayEndpoints = require('./gateway-endpoints');
@@ -146,6 +146,11 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
     }
     if (urlPath === '/api/integrations/check' && method === 'GET') {
       json(res, 200, { integrations: await integrations.check() }); return;
+    }
+    if (urlPath === '/api/mcp/scaffold' && method === 'POST') {
+      try { json(res, 200, mcpScaffold.scaffold(await readBody(req))); }
+      catch (e) { json(res, 400, { error: e.message || String(e) }); }
+      return;
     }
     if (urlPath === '/api/mcp/probe' && method === 'POST') {
       json(res, 200, await mcp.probeAll()); return;

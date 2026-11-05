@@ -75,9 +75,10 @@ pluginsHub.loadAll();
 const integrations = createIntegrations({ config });
 const mcp = createMcpClient({ config, integrations });
 const commands = createCommandRegistry({ config, store, storeV2, plugins: pluginsHub, agents, integrations, mcp });
+const mcpScaffold = require('./mcp-scaffold')({ config });
 
 // http-routes 需要 indexHtml + tts + nodes + pluginsHub
-const httpServer = createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, getIndexHtml, tts: ttsService, nodes, llm, plugins: pluginsHub, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} } });
+const httpServer = createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, tts: ttsService, nodes, llm, plugins: pluginsHub, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} } });
 wsHandler.setPlugins && wsHandler.setPlugins(pluginsHub);
 
 wsHandler.attachWss(httpServer);

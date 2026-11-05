@@ -90,8 +90,19 @@ module.exports = function createMcpClient({ config, integrations }) {
     return out;
   }
 
+  // Nova 自有 MCP 注册表（适配器生成器写入），与 yaml 配置合并生效
+  function readExtra() {
+    const f = path.join(config.dataDir, 'mcp-extra.json');
+    try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return []; }
+  }
+
   function listServers() {
-    return parseServers().map(s => ({
+    const yamlServers = parseServers();
+    const names = new Set(yamlServers.map(s => s.name));
+    const extra = readExtra()
+      .filter(s => s && s.name && s.command && !names.has(s.name))
+      .map(s => ({ name: s.name, command: s.command, url: '', args: s.args || [], cwd: '', source: s.source || 'nova-scaffold', desc: s.desc || '' }));
+    return yamlServers.concat(extra).map(s => ({
       ...s,
       enabled: isEnabled(s.name),
       transport: s.command ? 'stdio' : s.url ? 'http' : 'none',

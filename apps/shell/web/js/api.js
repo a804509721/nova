@@ -54,6 +54,7 @@ export const api = {
   putApprovals: (cfg) => sendJSON('/api/approvals', 'PUT', cfg),
   restartShell: () => sendJSON('/api/shell/restart', 'POST', {}),
   mcp: () => getJSON('/api/mcp'),
+  mcpScaffold: (data) => sendJSON('/api/mcp/scaffold', 'POST', data),
   files: (path) => getJSON('/api/files?path=' + encodeURIComponent(path || '')),
   fileRead: (path) => getJSON('/api/files/read?path=' + encodeURIComponent(path)),
   tasks: () => getJSON('/api/tasks'),
