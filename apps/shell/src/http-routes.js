@@ -6,6 +6,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { resolveInside } = require('./path-guard');
 
 module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, getIndexHtml, indexHtml, tts, nodes, llm, plugins }) {
@@ -515,6 +516,87 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
         store.emitEvent('file.write', b.convId || null, { path: b.path, bytes: content.length });
         json(res, 200, { ok: true, path: b.path, size: content.length });
       } catch (e) { json(res, 500, { error: '写入失败: ' + e.message }); }
+      return;
+    }
+
+    // ===== 改动可信呈现：agent 改了什么 → 列表 / 逐文件 diff / 采纳（提交）/ 回滚 =====
+    // 全部走 execFileSync（不经过 shell，无注入面）+ projectResolve（防越界）。
+    function gitInProj(args) {
+      return execFileSync('git', args, { cwd: currentProjectRoot(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+    }
+    const INTERNAL_FILE_RE = /^["']?\.{1,2}\/?\.nova\//;
+
+    if (urlPath === '/api/changes' && method === 'GET') {
+      try {
+        const por = gitInProj(['status', '--porcelain']).trim();
+        const files = por.split('\n').filter(Boolean)
+          .map(line => ({ status: line.slice(0, 2).trim() || 'M', path: line.slice(3).trim().replace(/^"|"$/g, '') }))
+          .filter(f => !INTERNAL_FILE_RE.test(f.path));
+        json(res, 200, { files });
+      } catch (e) { json(res, 200, { files: [], error: e.message }); }
+      return;
+    }
+
+    if (urlPath === '/api/changes/diff' && method === 'GET') {
+      const rel = qp(req.url).path || '';
+      const abs = projectResolve(rel);
+      if (!abs || !rel) { json(res, 403, { error: '路径越界' }); return; }
+      try {
+        const st = gitInProj(['status', '--porcelain', '--', rel]).trim();
+        let diff;
+        if (st.startsWith('??')) {
+          // 未跟踪文件没有 HEAD 版本可 diff：给内容预览
+          const content = fs.readFileSync(abs, 'utf8');
+          diff = '新文件（未跟踪）内容预览：\n\n' + content.split('\n').slice(0, 300).join('\n');
+        } else {
+          diff = gitInProj(['diff', 'HEAD', '--', rel]);
+        }
+        json(res, 200, { path: rel, diff: String(diff).slice(0, 100000) });
+      } catch (e) { json(res, 500, { error: e.message }); }
+      return;
+    }
+
+    if (urlPath === '/api/changes/accept' && method === 'POST') {
+      try {
+        const b = await readBody(req);
+        let rels = null;
+        if (Array.isArray(b.paths) && b.paths.length) {
+          rels = b.paths.map(p => {
+            if (!projectResolve(String(p))) throw new Error('路径越界: ' + p);
+            return String(p);
+          });
+          gitInProj(['add', '--', ...rels]);
+        } else {
+          gitInProj(['add', '-A']);
+        }
+        try { gitInProj(['reset', '-q', '--', '.nova']); } catch {} // 内核状态文件不该进提交
+        gitInProj(['-c', 'user.name=nova', '-c', 'user.email=nova@localhost', 'commit', '-qm', String(b.message || 'Nova: 采纳 agent 改动').slice(0, 200)]);
+        const rev = gitInProj(['rev-parse', '--short', 'HEAD']).trim();
+        store.emitEvent('changes.accept', null, { files: rels ? rels.length : 'all', rev });
+        json(res, 200, { ok: true, rev });
+      } catch (e) { json(res, 500, { error: e.message }); }
+      return;
+    }
+
+    if (urlPath === '/api/changes/discard' && method === 'POST') {
+      try {
+        const b = await readBody(req);
+        const rel = String(b.path || '');
+        const abs = projectResolve(rel);
+        if (!abs || !rel) { json(res, 403, { error: '路径越界' }); return; }
+        if (!fs.existsSync(abs)) { json(res, 404, { error: '文件不存在' }); return; }
+        const st = gitInProj(['status', '--porcelain', '--', rel]).trim();
+        if (st.startsWith('??')) {
+          // 未跟踪文件的"回滚"= 删除。不直接删：先移进 .nova/discard/ 留底，可人工找回。
+          const trashDir = path.join(currentProjectRoot(), '.nova', 'discard');
+          fs.mkdirSync(trashDir, { recursive: true });
+          fs.renameSync(abs, path.join(trashDir, Date.now() + '-' + path.basename(abs)));
+        } else {
+          gitInProj(['checkout', 'HEAD', '--', rel]);
+        }
+        store.emitEvent('changes.discard', null, { path: rel, untracked: st.startsWith('??') });
+        json(res, 200, { ok: true });
+      } catch (e) { json(res, 500, { error: e.message }); }
       return;
     }
 

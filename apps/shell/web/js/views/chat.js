@@ -109,7 +109,59 @@ export function addAsst(t,meta){
   const delBtn=d.querySelector('.delbtn');
   if(delBtn){ delBtn.onclick=(ev)=>{ev.stopPropagation();deleteMsg(d,delBtn);}; }
   if(at&&meta&&meta.mode){embedAgentMedia(at,t,meta);}
+  if(meta&&meta.mode==='diff'){renderChangesCard(d.querySelector('.at'));}
   els.msgs.appendChild(d);scroll();return d;
+}
+
+/* ===== 改动可信呈现卡片：逐文件 review、单文件 diff、采纳/回滚 =====
+   挂在 diff 消息尾部；数据来自 /api/changes（当前项目未提交改动）。
+   点 diff 看单文件改动，回滚还原单文件（未跟踪文件移入 .nova/discard 留底），
+   全部采纳 = git 提交。 */
+async function renderChangesCard(at){
+  if(!at)return;
+  let r;
+  try{ r=await api.changes(); }catch{ return; }
+  if(!r||!r.files||!r.files.length)return;
+  const card=document.createElement('div');card.className='chgcard';
+  card.innerHTML='<div class="chg-h">📝 本次改动 · '+r.files.length+' 个文件（未提交）</div>'
+    + r.files.map(f=>'<div class="chg-row" data-p="'+esc(f.path)+'">'
+      +'<span class="chg-st">'+esc(f.status||'M')+'</span>'
+      +'<span class="chg-p" title="'+esc(f.path)+'">'+esc(f.path)+'</span>'
+      +'<button type="button" class="chg-act chg-diff">diff</button>'
+      +'<button type="button" class="chg-act chg-rb">回滚</button></div>').join('')
+    +'<div class="chg-foot"><button type="button" class="chg-accept">✓ 全部采纳（提交）</button>'
+    +'<span class="chg-note" style="display:none"></span></div>';
+  at.appendChild(card);
+  const note=card.querySelector('.chg-note');
+  const say=s=>{note.textContent=s;note.style.display='';};
+  card.querySelectorAll('.chg-row').forEach(row=>{
+    const p=row.getAttribute('data-p');
+    row.querySelector('.chg-diff').onclick=async()=>{
+      try{
+        const d=await api.changeDiff(p);
+        openModal('📄 '+p,'<pre class="chgdiff">'+esc(d.diff||'（无差异）')+'</pre>','<button class="btn" onclick="document.querySelector(\'#modalClose\').click()">关闭</button>');
+      }catch(e){addErr('读取 diff 失败：'+(e&&e.message||e));}
+    };
+    row.querySelector('.chg-rb').onclick=async()=>{
+      if(!confirm('回滚 '+p+' 到上次提交状态？'))return;
+      try{
+        await api.discardChange(p);
+        row.remove();
+        if(!card.querySelector('.chg-row'))card.querySelector('.chg-h').textContent='📝 改动已全部回滚';
+        say('已回滚 '+p);
+      }catch(e){addErr('回滚失败：'+(e&&e.message||e));}
+    };
+  });
+  card.querySelector('.chg-accept').onclick=async()=>{
+    const paths=[...card.querySelectorAll('.chg-row')].map(x=>x.getAttribute('data-p'));
+    if(!paths.length)return;
+    try{
+      const rr=await api.acceptChanges(paths,'Nova: 采纳 agent 改动');
+      card.querySelectorAll('.chg-row,.chg-accept').forEach(x=>x.remove());
+      card.querySelector('.chg-h').textContent='✓ 已提交 '+((rr&&rr.rev)||'');
+      say('改动已提交（'+paths.length+' 个文件，rev '+(rr&&rr.rev||'')+'）');
+    }catch(e){addErr('提交失败：'+(e&&e.message||e));}
+  };
 }
 
 /* agent 回复里提到本地视频/图片文件名时，自动在对话里附加可看/可播放的媒体 */

@@ -811,3 +811,21 @@ pre{background:var(--bg3);color:var(--text)}
   color:var(--accent,#2563c9);border-radius:7px;padding:3px 10px;font-size:12px;cursor:pointer;font-weight:600;
 }
 .runfail .rf-retry:hover{background:var(--accent-soft,#e8f0fc);border-color:var(--accent,#2563c9)}
+
+/* ===== 改动可信呈现卡片：逐文件 review + 采纳/回滚 ===== */
+.chgcard{
+  margin-top:10px;border:1px solid var(--border,#e3e8ee);border-radius:10px;
+  background:var(--bg,#fff);overflow:hidden;font-size:12.5px;
+}
+.chg-h{padding:8px 12px;font-weight:700;background:var(--accent-soft,#e8f0fc);color:var(--accent,#2563c9);font-size:12.5px}
+.chg-row{display:flex;align-items:center;gap:8px;padding:6px 12px;border-top:1px solid var(--border,#e3e8ee)}
+.chg-row:hover{background:var(--bg3,#f4f6f9)}
+.chg-st{font-family:var(--mono,monospace);font-size:10.5px;font-weight:700;color:var(--warn,#c77d1a);background:rgba(199,125,26,.1);border-radius:5px;padding:1px 6px;flex:0 0 auto;min-width:22px;text-align:center}
+.chg-p{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text,#1c2733);font-family:var(--mono,monospace);font-size:11.5px}
+.chg-act{border:1px solid var(--border,#e3e8ee);background:var(--bg2,#fff);color:var(--muted2,#5c6b7a);border-radius:6px;padding:2px 8px;font-size:11px;cursor:pointer;flex:0 0 auto}
+.chg-act:hover{color:var(--accent,#2563c9);border-color:var(--accent,#2563c9)}
+.chg-foot{display:flex;align-items:center;gap:10px;padding:8px 12px;border-top:1px solid var(--border,#e3e8ee)}
+.chg-accept{border:none;background:var(--accent,#2563c9);color:#fff;border-radius:7px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer}
+.chg-accept:hover{background:#1f56b3}
+.chg-note{color:var(--muted2,#5c6b7a);font-size:11.5px}
+.chgdiff{max-height:60vh;overflow:auto;background:var(--bg3,#f4f6f9);color:var(--text,#1c2733);padding:12px;border-radius:8px;font-family:var(--mono,monospace);font-size:11.5px;line-height:1.6;white-space:pre;tab-size:4}
