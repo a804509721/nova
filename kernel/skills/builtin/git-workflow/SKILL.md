@@ -2,7 +2,7 @@
 name: git-workflow
 description: Git workflow automation and best practices for version control
 version: 1.0.0
-author: devagent
+author: nova_kernel
 tags: [git, workflow, version-control, collaboration]
 enabled: true
 ---

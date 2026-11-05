@@ -8,7 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn, execSync, execFileSync } = require('child_process');
-const createDevAgentAdapter = require('./agents/devagent.adapter');
+const createNovaKernelAdapter = require('./agents/nova-kernel.adapter');
 
 module.exports = function createAgentService({ config, store, models, skills, utils, nodeService, broadcast, storeV2 }) {
   const { shellQuote, safeSend, findDanger } = utils;
@@ -308,22 +308,23 @@ ${prompt}`;
   // 所有 run 统一签名 (modelCfg, prompt, onDelta, onTool, onDone)。
   const AGENTS = new Map();
   function registerAgent(type, run) { AGENTS.set(type, run); }
-  const DEFAULT_AGENT = 'devagent';
+  const DEFAULT_AGENT = 'nova-kernel';
   // 内置 agent（包装掉旧的 (prompt,...) 签名，统一为 (modelCfg,...)）
   registerAgent('hermes', (mc, p, d, t, tc, o) => runHermes(p, d, t, o));
   registerAgent('codex',  (mc, p, d, t, tc, o, conv, dh) => runCodex(p, d, t, o, conv, tc, dh));
   registerAgent('dsh',    (mc, p, d, t, tc, o) => runDsh(p, d, t, o));
   registerAgent('node',   (mc, p, d, t, tc, o) => runOnNode(mc, p, d, t, o));
 
-  // ===== devagent 执行器（独立 Python 内核，走 ACP JSON-RPC over stdio）=====
-  // 不把内核代码搬进 Nova 的进程：devagent 崩了只死一个执行器，还能部署到远程节点。
-  const devagent = createDevAgentAdapter({ config, utils, getApprovals: () => skills.getApprovals(), storeV2, emitEvent: store.emitEvent });
-  registerAgent('devagent', (mc, p, d, t, tc, o, conv, dh) =>
-    devagent.run(mc, p, d, t, tc, o, conv, dh, currentProjectDir()));
+  // ===== nova-kernel 执行器（独立 Python 内核，走 ACP JSON-RPC over stdio）=====
+  // 不把内核代码搬进 Nova 的进程：nova-kernel 崩了只死一个执行器，还能部署到远程节点。
+  const novaKernel = createNovaKernelAdapter({ config, utils, getApprovals: () => skills.getApprovals(), storeV2, emitEvent: store.emitEvent });
+  registerAgent('nova-kernel', (mc, p, d, t, tc, o, conv, dh) =>
+    novaKernel.run(mc, p, d, t, tc, o, conv, dh, currentProjectDir()));
 
   // 统一执行：查注册表，未知 type 回退默认 agent
   function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler) {
-    const type = (modelCfg && modelCfg.type) || '';
+    let type = (modelCfg && modelCfg.type) || '';
+    if (type === 'devagent') type = 'nova-kernel'; // 兼容旧 models.json 里的历史类型名
     const run = AGENTS.get(type) || AGENTS.get(DEFAULT_AGENT);
     return run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler);
   }

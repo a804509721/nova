@@ -16,14 +16,14 @@ Nova 是部署在自己电脑/服务器上的 AI 工作台：手机或浏览器�
 │  · REST / WS 统一令牌鉴权 + 跨站白名单         │
 │                                              │
 │  ┌── adapters ─────────────────────────┐     │
-│  │ devagent.adapter → 下方 Python 内核 │     │
+│  │ nova-kernel.adapter → 下方 Python 内核 │     │
 │  │ codex / hermes / dsh / node …       │     │
 │  └──────────┬──────────────────────────┘     │
 └─────────────┼────────────────────────────────┘
               │ stdin/stdout 一行一条 JSON
               │ (JSON-RPC 2.0，见 protocol/)
 ┌─────────────┴────────────────────────────────┐
-│  Python 内核 (kernel/devagent)                │
+│  Python 内核 (kernel/nova_kernel)                │
 │  · agent_loop：模型↔工具迭代循环              │
 │  · 工具：文件/Shell/Git/Web/子Agent/代码分析  │
 │  · 文件工具统一走工作区边界校验                │
@@ -50,7 +50,7 @@ nova/
 │   │   ├── llm.js           # OpenAI 兼容聊天通道（多渠道容灾/重试）
 │   │   ├── http-routes.js   # REST API（统一鉴权 / CORS 白名单）
 │   │   ├── ws-handler.js    # WebSocket 消息分发
-│   │   ├── agents/          # agent 适配器（devagent / codex / hermes / dsh / node）
+│   │   ├── agents/          # agent 适配器（nova-kernel / codex / hermes / dsh / node）
 │   │   ├── plugin-loader.js # 插件加载器
 │   │   └── terminal-service.js / tts-service.js / skill-service.js / node-service.js
 │   ├── plugins/             # 内置插件：cron（定时）/ longrun（长跑）/ tasks / proxies
@@ -65,7 +65,7 @@ nova/
 │   ├── models.json          # 本地模型配置（不入库，见下）
 │   └── DEPLOY.md            # Linux/Docker 部署文档
 ├── kernel/                  # Python 内核
-│   └── devagent/
+│   └── nova-kernel/
 │       ├── core/            # agent_loop / acp_server(协议) / prompt_builder /
 │       │                    # self_healer / context_compressor / cost_tracker /
 │       │                    # memory_manager / semantic_memory / experience_engine /
@@ -102,7 +102,7 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
 
 | 字段 | 说明 |
 |---|---|
-| `type` | `openai`（OpenAI 兼容聊天）/ `devagent`（本仓库 Python 内核）/ `codex` / `hermes` / `dsh` / `node` |
+| `type` | `openai`（OpenAI 兼容聊天）/ `nova-kernel`（本仓库 Python 内核）/ `codex` / `hermes` / `dsh` / `node` |
 | `canChat` / `canAgent` | 分别决定出现在聊天下拉还是 Agent 下拉 |
 | `channels` | 多渠道数组，主渠道失败（限流/订阅失效/5xx/401/403）自动切下一个 |
 | `costPerM` / `costPerMOut` | 每百万 token 成本，用于用量统计 |
@@ -117,7 +117,7 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
 - 火山方舟 coding 端点（`/api/coding`、`ark-code-*`）强制 `temperature=1`，其他端点走默认参数——内核 provider 已按 baseUrl 自动适配。
 - 网络代理环境下，`api.deepseek.com`、`ark.cn-beijing.volces.com`、`.volces.com` 必须进 `NO_PROXY`（`start-nova.bat` 已内置），否则 LLM/npm/pip 请求会被代理拖死。
 
-## 内核能力（kernel/devagent）
+## 内核能力（kernel/nova_kernel）
 
 - **Agent 循环**：模型输出 → 工具调用 → 结果回填 → 继续生成，支持最大迭代数与总 token 预算双限制。
 - **工具集**：读/写/补丁文件、Shell（Windows 兼容后台模式）、Git、Web 抓取、代码分析与影响面评估、子 Agent 派生、任务报告（longrun 用）。
@@ -131,7 +131,7 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
 
 ## 外壳能力（apps/shell）
 
-- **多 Agent 接入**：本仓库 Python 内核（devagent）之外，还能挂 codex（会话 resume 真记忆）、hermes、DeepSeek Harness、远程节点（agent-node）。
+- **多 Agent 接入**：本仓库 Python 内核（nova-kernel）之外，还能挂 codex（会话 resume 真记忆）、hermes、DeepSeek Harness、远程节点（agent-node）。
 - **审批模式**：每条危险命令弹卡片确认，或全局 `approve_all`；`config.js` 的 `dangerousKeywords` 控制必审词表。
 - **看门狗**：交互式任务 15 分钟无任何输出自动收尾并落系统消息；longrun/task 型任务有自己的轮次心跳，不受此管。
 - **启动自愈**：服务重启后自动把遗留的 `running` 会话清扫为 `failed`，界面不再永远转圈。
@@ -148,8 +148,8 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
 两边改动必须先改 `protocol/README.md` + `events.json`，顺序：
 
 1. 改 `protocol/events.json`（`requests` / `notifications` / `reverseRequests` 三段都要看）
-2. 改内核 `kernel/devagent/core/acp_server.py`
-3. 改外壳 `apps/shell/src/agents/devagent.adapter.js`
+2. 改内核 `kernel/nova_kernel/core/acp_server.py`
+3. 改外壳 `apps/shell/src/agents/nova-kernel.adapter.js`
 4. `node start.js --no-open` 真跑一次改文件任务，确认通知都到了
 
 `chat/approvalRequest` 是**内核→外壳的反向请求**（带 id、要回 result），不是通知，别漏登记。方法与通知的完整定义见 [protocol/README.md](protocol/README.md)。
@@ -190,7 +190,7 @@ Python 测试只用标准库，不需要装 pytest。
 - 对外 LLM 网关**默认关闭**。启用必须同时设 `GATEWAY_ENABLED=1` 和 `GATEWAY_TOKEN`，两者缺一不可用；网关令牌与网页令牌相互独立。
 - `apps/shell/models.json`、`.env`、`data/`、`workspace/` 均**不入库**（见 `.gitignore`）。
 - `~/.hermes/.env` 里的密钥只进内存密钥表，不注入 `process.env`，因此不会一路继承给内核及其 spawn 的 shell 命令。确实需要全局环境变量时设 `NOVA_LOAD_ENV_FILE=1`。
-- 内核进程只继承 `KERNEL_ENV_KEYS` 白名单里的环境变量（`devagent.adapter.js`）。
+- 内核进程只继承 `KERNEL_ENV_KEYS` 白名单里的环境变量（`nova-kernel.adapter.js`）。
 - 文件工具默认锁在工作区内（`NOVA_WORKSPACE` 由外壳按当前项目注入）；越界需显式 `NOVA_ALLOW_OUTSIDE_WORKSPACE=1`。
 
 **环境变量速查**
@@ -255,7 +255,7 @@ MIT
 
 `protocol/events.json` 补登 `session/fork` / `session/export` / `session/info` /
 `usage/summary`，通知补 `at` / `status`，新增 `eventStream` 与 `usageShape` 段；
-`kernel/devagent/core/acp_server.py` 实现对应 handler。
+`kernel/nova_kernel/core/acp_server.py` 实现对应 handler。
 
 ### 交互
 

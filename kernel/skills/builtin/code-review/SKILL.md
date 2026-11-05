@@ -2,7 +2,7 @@
 name: code-review
 description: Code review best practices and systematic analysis methodology
 version: 1.0.0
-author: devagent
+author: nova_kernel
 tags: [code-quality, review, best-practices]
 enabled: true
 ---

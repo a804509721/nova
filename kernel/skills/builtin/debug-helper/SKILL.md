@@ -2,7 +2,7 @@
 name: debug-helper
 description: Systematic debugging methodology and error analysis
 version: 1.0.0
-author: devagent
+author: nova_kernel
 tags: [debugging, troubleshooting, error-analysis]
 enabled: true
 ---

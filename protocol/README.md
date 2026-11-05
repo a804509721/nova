@@ -41,8 +41,8 @@
 |---|---|---|---|
 | `chat/approvalRequest` | `{tool, arguments, hit, streamId}` | `bool` | 命中危险规则时询问外壳；`true` 放行，`false` 拒绝 |
 
-- 内核侧实现：`kernel/devagent/core/acp_server.py`（`_request_approval`），超时 120s 或外壳声明不支持时**一律按拒绝处理**。
-- 外壳侧实现：`apps/shell/src/agents/devagent.adapter.js` 的 `onServerRequest`。
+- 内核侧实现：`kernel/nova_kernel/core/acp_server.py`（`_request_approval`），超时 120s 或外壳声明不支持时**一律按拒绝处理**。
+- 外壳侧实现：`apps/shell/src/agents/nova-kernel.adapter.js` 的 `onServerRequest`。
 - `hit` 是命中的规则描述，用于审批卡片展示；`streamId` 用于把审批归到正确的流。
 - 契约定义在 `events.json` 的 `reverseRequests` 段。改动协议时这一段和 `notifications` 同样不能漏。
 
@@ -62,6 +62,6 @@
 ## 改协议的正确顺序
 
 1. 改本目录的 `events.json`
-2. 改内核 `devagent/core/acp_server.py`
+2. 改内核 `nova-kernel/core/acp_server.py`
 3. 改外壳 `apps/shell/src/agents/*.adapter.js`
 4. 用 `node start.js --no-open` 起服务，真跑一次改文件任务，确认通知都到了

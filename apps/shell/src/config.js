@@ -80,8 +80,8 @@ const config = {
   codexBin: process.env.CODEX_BIN || path.join(os.homedir(), '.npm-global', 'bin', 'codex'),
   hermesBin: process.env.HERMES_BIN || 'hermes',
   dshBin: process.env.DSH_BIN || 'dsh',
-  // devagent 执行器（仓库自带 Python 内核，ACP stdio）
-  devagentBin: process.env.DEVAGENT_ACP_BIN || resolveKernelBin('devagent-acp'),
+  // nova-kernel 执行器（仓库自带 Python 内核，ACP stdio）
+  novaKernelBin: process.env.NOVA_ACP_BIN || process.env.DEVAGENT_ACP_BIN || resolveKernelBin('nova-acp'),
 
   // 工作区 / 技能目录
   defaultProject: process.env.NOVA_WORKSPACE || path.join(ROOT_DIR, 'workspace'),

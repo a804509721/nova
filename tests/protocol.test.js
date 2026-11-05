@@ -8,8 +8,8 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const proto = JSON.parse(read('protocol/events.json'));
-const kernel = read('kernel/devagent/core/acp_server.py');
-const adapter = read('apps/shell/src/agents/devagent.adapter.js');
+const kernel = read('kernel/nova_kernel/core/acp_server.py');
+const adapter = read('apps/shell/src/agents/nova-kernel.adapter.js');
 const shellEnhance = read('apps/shell/web/js/shell-enhance.js');
 
 test('契约声明的 requests 在内核都有 _handle_ 实现', () => {

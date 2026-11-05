@@ -22,11 +22,11 @@ module.exports = function createStoreV2({ store, config, models }) {
   // ---- 内核 sessionId 游标（持久化） ----
   function getSessionId(convId) {
     const c = store.getConversation(convId);
-    return (c && c.devagentSessionId) || null;
+    return (c && (c.kernelSessionId || c.devagentSessionId)) || null; // 兼容旧数据的历史键名
   }
   function setSessionId(convId, sid) {
     if (!convId || !sid) return false;
-    const ok = store.setConversationMeta(convId, { devagentSessionId: sid });
+    const ok = store.setConversationMeta(convId, { kernelSessionId: sid });
     if (ok) eventBus.append({ convId, type: 'session.bind', data: { sessionId: sid } });
     return ok;
   }
@@ -51,7 +51,7 @@ module.exports = function createStoreV2({ store, config, models }) {
       messages: msgs.map(m => ({ ...m, id: m.id || uid(8) })),
       forkedFrom: convId,
       forkedAt: Date.now(),
-      devagentSessionId: null,
+      kernelSessionId: null,
     });
     eventBus.append({ convId: fresh.id, type: 'session.fork', data: { from: convId, atMsgId: o.atMsgId || null, messages: msgs.length } });
     return store.getConversation(fresh.id);

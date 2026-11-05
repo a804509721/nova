@@ -8,7 +8,7 @@
 内核用 Python，外壳用 Node。两者靠进程边界和协议对话，而不是把代码搅在一起：
 
 ```
-外壳 (apps/shell)  ──spawn──▶  kernel/.venv/bin/devagent-acp  ──▶  模型 API / 文件系统 / git
+外壳 (apps/shell)  ──spawn──▶  kernel/.venv/bin/nova-acp  ──▶  模型 API / 文件系统 / git
         ▲                                    │
         └──────── JSON-RPC 通知 ◀────────────┘
 ```
@@ -18,7 +18,7 @@
 ## 目录
 
 ```
-devagent/
+nova_kernel/
 ├── core/
 │   ├── acp_server.py        ACP 协议服务端（唯一对外入口）
 │   ├── agent_loop.py        主循环：模型思考 → 调工具 → 收结果 → 再思考
@@ -41,7 +41,7 @@ devagent/
 cd kernel
 python -m venv .venv
 .venv/bin/pip install -e .          # Windows: .venv\Scripts\pip install -e .
-.venv/bin/devagent-acp              # 从 stdin 读 JSON-RPC，往 stdout 写
+.venv/bin/nova-acp              # 从 stdin 读 JSON-RPC，往 stdout 写
 ```
 
 通常不用手动跑 —— 仓库根的 `start.js` 会检查并安装好依赖，外壳在需要时按需拉起。
@@ -59,7 +59,7 @@ python -m venv .venv
 
 ## 裁剪说明
 
-本目录是从 devagent 裁剪而来，保留了从 ACP 入口静态可达的模块，删掉了：
+本目录是从 nova_kernel 裁剪而来，保留了从 ACP 入口静态可达的模块，删掉了：
 
 | 删除项 | 理由 |
 |---|---|

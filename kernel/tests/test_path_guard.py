@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-_GUARD = Path(__file__).resolve().parents[1] / "devagent" / "tools" / "path_guard.py"
+_GUARD = Path(__file__).resolve().parents[1] / "nova_kernel" / "tools" / "path_guard.py"
 _spec = importlib.util.spec_from_file_location("path_guard", _GUARD)
 assert _spec and _spec.loader
 _mod = importlib.util.module_from_spec(_spec)

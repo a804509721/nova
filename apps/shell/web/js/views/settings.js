@@ -309,7 +309,7 @@ async function refreshModels(){try{const r=await api.models();state.models=await
 
 function agentBadge(m){
   if(m.type==='node') return '<span class="mtag node">远程节点</span>';
-  if(m.type==='codex'||m.type==='hermes'||m.type==='devagent') return '<span class="mtag agent">本地</span>';
+  if(m.type==='codex'||m.type==='hermes'||m.type==='nova-kernel') return '<span class="mtag agent">本地</span>';
   return '<span class="mtag chat">自定义</span>';
 }
 
@@ -362,7 +362,7 @@ function openAddAgentModal(){
   openModal('新增 Agent',
     '<div class="mfield"><label>名称（显示名）</label><input id="amName" placeholder="例如：Claude Agent"></div>'+
     '<div class="mfield"><label>标识 id（小写英文/数字/下划线，唯一）</label><input id="amId" placeholder="例如：claude"></div>'+
-    '<div class="mfield"><label>类型</label><select id="amType" class="select"><option value="codex">codex（编码 agent）</option><option value="hermes">hermes（Hermes agent）</option><option value="devagent">devagent（DevAgent 内核）</option><option value="node">node（远程节点）</option></select></div>'+
+    '<div class="mfield"><label>类型</label><select id="amType" class="select"><option value="codex">codex（编码 agent）</option><option value="hermes">hermes（Hermes agent）</option><option value="nova-kernel">nova-kernel（Nova 内核）</option><option value="node">node（远程节点）</option></select></div>'+
     '<div class="mfield"><label>接口地址 baseUrl</label><input id="amBase" placeholder="https://你的openai兼容网关/v1"></div>'+
     '<div class="mfield"><label>模型名 / 节点 id</label><input id="amModel" placeholder="模型名；node 类型填节点 id"></div>'+
     '<div class="mfield"><label>分组</label><input id="amGroup" placeholder="例如：Agent / 节点"></div>',

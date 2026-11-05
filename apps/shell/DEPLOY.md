@@ -11,8 +11,8 @@
 | Python | >= 3.10 | 内核：Agent 循环、工具执行、记忆 |
 | Git | 任意 | 工作区 diff 与改动摘要 |
 
-内核可执行文件由 `start.js` 在 `kernel/.venv/Scripts/devagent-acp.exe`（Windows）
-或 `kernel/.venv/bin/devagent-acp`（POSIX）下查找，找不到会引导安装。
+内核可执行文件由 `start.js` 在 `kernel/.venv/Scripts/nova-acp.exe`（Windows）
+或 `kernel/.venv/bin/nova-acp`（POSIX）下查找，找不到会引导安装。
 
 ## 2. 首次启动
 

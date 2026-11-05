@@ -42,7 +42,7 @@ node scripts/restore-data.mjs backups/backup-2026-11-05T09-00-00
 |------|------|------|
 | 运行数据 | `data/` | 会话、事件流、用量、审批授权、任务、项目 |
 | 模型密钥 | `apps/shell/models.json` | **含 API key，只存本机，不进 Git** |
-| 内核会话 | `~/.devagent/sessions.db` | 断点续跑的检查点都在这里 |
+| 内核会话 | `~/.nova/sessions.db` | 断点续跑的检查点都在这里 |
 
 ## 安全边界（部署到云上前必读）
 

@@ -3,7 +3,7 @@
     {
       "id": "nova-kernel",
       "name": "Nova 内核 (DeepSeek)",
-      "type": "devagent",
+      "type": "nova-kernel",
       "baseUrl": "https://api.deepseek.com/v1",
       "apiKey": "",
       "model": "deepseek-chat",

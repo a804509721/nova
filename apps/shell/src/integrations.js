@@ -80,7 +80,7 @@ module.exports = function createIntegrations({ config }) {
 
   function defaultMcpPaths() {
     const home = process.env.HOME || process.env.USERPROFILE || require('os').homedir();
-    return [path.join(home, '.hermes', 'config.yaml'), path.join(home, '.devagent', 'config.yaml')];
+    return [path.join(home, '.hermes', 'config.yaml'), path.join(home, '.nova', 'config.yaml')];
   }
 
   return { read, save, list, check, defaultMcpPaths, file };

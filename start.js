@@ -77,8 +77,8 @@ function venvPython() {
 
 function acpBin() {
   const p = IS_WIN
-    ? path.join(KERNEL_DIR, '.venv', 'Scripts', 'devagent-acp.exe')
-    : path.join(KERNEL_DIR, '.venv', 'bin', 'devagent-acp');
+    ? path.join(KERNEL_DIR, '.venv', 'Scripts', 'nova-acp.exe')
+    : path.join(KERNEL_DIR, '.venv', 'bin', 'nova-acp');
   return fs.existsSync(p) ? p : null;
 }
 
