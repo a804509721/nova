@@ -27,8 +27,10 @@ class AskUserTool(Tool):
             "a missing parameter, confirmation of an ambiguous requirement, or "
             "anything you cannot decide yourself. Provide short options when the "
             "answer is a choice; leave options empty for free-text questions. "
-            "Do NOT use this for credentials/secrets — direct the user to a "
-            "key file or their own terminal instead."
+            "For passwords/keys/tokens set secret=true — the answer arrives "
+            "masked as a <SECRET_n> placeholder that the system substitutes "
+            "automatically at execution time; the plaintext never enters the "
+            "conversation or logs, so prefer it over asking in plain text."
         )
 
     def needs_approval(self) -> bool:
@@ -50,6 +52,15 @@ class AskUserTool(Tool):
                         "User can still type a custom answer."
                     ),
                 },
+                "secret": {
+                    "type": "boolean",
+                    "description": (
+                        "True = the answer is a secret (password/key/token). "
+                        "The UI shows a password box and you receive a "
+                        "<SECRET_n> placeholder instead of the plaintext."
+                    ),
+                    "default": False,
+                },
             },
             "required": ["question"],
         }
@@ -63,6 +74,13 @@ class AskUserTool(Tool):
                 "parameters": self.parameters_schema(),
             },
         }
+
+    _CREDENTIAL_HINTS = ("密码", "口令", "凭据", "password", "passphrase", "token", "api key", "secret")
+
+    @classmethod
+    def _looks_like_credential(cls, question: str) -> bool:
+        q = str(question or "").lower()
+        return any(h in q for h in cls._CREDENTIAL_HINTS)
 
     async def execute(self, args: dict[str, Any], context: dict[str, Any]) -> ToolResult:
         question = str(args.get("question") or "").strip()
@@ -78,10 +96,36 @@ class AskUserTool(Tool):
             )
 
         try:
-            answer = await ask(question, options)
+            # 模型有时会忘了传 secret=true。问题本身在问凭据的话强制走密码框，
+            # 否则明文回答会直接进对话记录。
+            secret = bool(args.get("secret")) or self._looks_like_credential(question)
+            answer = await ask(question, options, secret=secret)
+        except TypeError:
+            # 旧回调不认识 secret 参数
+            try:
+                answer = await ask(question, options)
+            except Exception as e:
+                return ToolResult(content=f"提问通道异常：{e}", is_error=True)
+            secret = False
         except Exception as e:  # transport failure — degrade gracefully
             return ToolResult(content=f"提问通道异常：{e}", is_error=True)
 
         if answer is None or str(answer).strip() == "":
             return ToolResult(content="（用户没有回答，可能是超时或跳过。请基于现有信息继续，或结束本轮等待用户发言。）")
+
+        if secret:
+            # 明文只存进本 run 的 secrets 表（内存），模型拿到占位符。
+            # 落盘的一切（checkpoint/对话记录/日志）只有占位符。
+            secrets = (context or {}).get("secrets")
+            if secrets is None:
+                return ToolResult(content="当前运行环境不支持保存凭据，请改用密钥文件。", is_error=True)
+            key = f"<SECRET_{len(secrets) + 1}>"
+            secrets[key] = str(answer)
+            return ToolResult(
+                content=(
+                    f"用户已提交凭据（已安全保存为 {key}）。之后在工具参数或命令里需要"
+                    f"该凭据的位置直接写 {key}，系统执行时会自动替换成真值。"
+                    f"不要询问凭据内容，也不要把 {key} 出现在给你的回复正文里。"
+                )
+            )
         return ToolResult(content=f"用户回答：{answer}")

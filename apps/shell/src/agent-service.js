@@ -596,6 +596,7 @@ ${prompt}`;
       safeSend(ws, {
         type: 'askUser', id: aid, convId,
         question: info.question || '', options: info.options || [],
+        secret: !!info.secret,
         timeoutMs: ASKUSER_TIMEOUT_MS,
       });
       setTimeout(() => {

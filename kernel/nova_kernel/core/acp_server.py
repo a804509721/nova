@@ -130,6 +130,7 @@ def _build_tool_registry() -> ToolRegistry:
         AskUserTool,
         UpdatePlanTool,
         ViewImageTool,
+        SSHTool,
     )
 
     bus = EventBus()
@@ -148,6 +149,7 @@ def _build_tool_registry() -> ToolRegistry:
         AskUserTool,
         UpdatePlanTool,
         ViewImageTool,
+        SSHTool,
     ]:
         registry.register(tool_cls())
     return registry
@@ -325,8 +327,10 @@ class ACPServer:
             # 兼容旧调用：只传了 denyPatterns → 命中即拒绝（原 deny guard 行为）
             agent.set_approval_callback(_make_approval_guard(self, "deny", deny_patterns))
         # ask_user 阻塞提问通道：无条件注册（工具自身判断环境是否支持）
-        async def _ask_user_via_rpc(question: str, options: list[str]):
-            return await self._ask_client_input(question, options, approval_stream)
+        # secrets：本 run 的凭据保险箱——ask_user(secret) 收到的明文存这里，
+        # 对话/落盘只见 <SECRET_n> 占位符，工具执行时才替换。run 结束随 agent 丢弃。
+        async def _ask_user_via_rpc(question: str, options: list[str], secret: bool = False):
+            return await self._ask_client_input(question, options, approval_stream, secret=secret)
         agent.set_user_input_callback(_ask_user_via_rpc)
         # update_plan：计划清单实时推送前端
         async def _push_plan(steps):
@@ -340,7 +344,7 @@ class ACPServer:
                 content=f"[用户提供的图片：{path}]",
                 images=[data_url],
             ))
-        agent.set_tool_context_extra({"append_image": _append_image})
+        agent.set_tool_context_extra({"append_image": _append_image, "secrets": {}})
         return agent
 
     # ── Request dispatch ──────────────────────────────────────────────
@@ -733,11 +737,13 @@ class ACPServer:
             self._pending_approvals.pop(rid, None)
 
     async def _ask_client_input(
-        self, question: str, options: list[str], stream_id: str | None = None
+        self, question: str, options: list[str], stream_id: str | None = None,
+        secret: bool = False,
     ):
         """向客户端发起阻塞式提问（ask_user 工具），等待文本回答。
 
         超时 300s 或客户端不支持 → 返回 None（工具层降级为"用户未回答"）。
+        secret=True 时 UI 显示密码框，回答仍是明文（仅在内存链路上），脱敏由工具层做。
         """
         if not getattr(self, "_client_rpc_ok", False):
             return None
@@ -755,6 +761,7 @@ class ACPServer:
                     "question": question,
                     "options": options or [],
                     "streamId": stream_id,
+                    "secret": secret,
                 },
             })
             return await asyncio.wait_for(fut, timeout=300)

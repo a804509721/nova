@@ -29,6 +29,7 @@ from nova_kernel.tools.chat_history_tool import ChatSearchTool
 from nova_kernel.tools.ask_user_tool import AskUserTool
 from nova_kernel.tools.plan_tool import UpdatePlanTool
 from nova_kernel.tools.view_image_tool import ViewImageTool
+from nova_kernel.tools.ssh_tool import SSHTool
 
 __all__ = [
     # File tools
@@ -52,6 +53,8 @@ __all__ = [
     "UpdatePlanTool",
     # Vision
     "ViewImageTool",
+    # Remote
+    "SSHTool",
     # Web
     "WebSearchTool",
     "WebFetchTool",

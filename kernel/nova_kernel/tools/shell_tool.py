@@ -26,7 +26,59 @@ from typing import Any, Optional
 from nova_kernel.core.interfaces import Tool, ToolResult
 import shutil
 
+import re as _re
+
+_SECRET_RE = _re.compile(r"<SECRET_[A-Za-z0-9_]+>")
+
+
+def _substitute_secrets(text: str, context: dict | None) -> str:
+    """把命令里的 <SECRET_n> 占位符换成真值（只发生在执行那一瞬间）。
+
+    落盘的参数/日志/对话记录里是占位符；这里替换后的命令字符串仅存在于
+    子进程启动参数的内存中，不会写日志。找不到对应凭据则保留占位符——
+    让错误暴露出来而不是悄悄执行空值。
+    """
+    if "<SECRET_" not in text:
+        return text
+    secrets = (context or {}).get("secrets") or {}
+    if not secrets:
+        return text
+    return _SECRET_RE.sub(
+        lambda m: secrets.get(m.group(0), m.group(0)), text
+    )
+
+
 _WINDOWS_SHELL_CACHE: list = []
+
+# Windows 上"装了但不在 PATH 里"的命令行工具。典型例子：系统只装了半个
+# OpenSSH（有 ssh-keygen 没有 ssh.exe），真正的 ssh/scp 在 Git 自带的
+# usr\bin 里；而 shell 用 -NoProfile 启动，用户 profile 里加的 PATH 也不生效。
+# 结果 agent 判定"命令不存在"，把同一行重跑三遍再挂死——明明本机就能做。
+_WINDOWS_PATH_EXTRA = [
+    r"C:\Program Files\Git\usr\bin",
+    r"C:\Program Files\Git\bin",
+    r"C:\Program Files\Git\mingw64\bin",
+    r"C:\Program Files\OpenSSH",
+    os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), r"System32\OpenSSH"),
+    os.path.join(os.environ.get("LOCALAPPDATA", ""), r"Programs\Git\usr\bin"),
+]
+
+
+def _augment_windows_path(env: dict) -> None:
+    """把常见工具目录补到子进程 PATH 前面（只补真实存在的目录）。"""
+    if os.name != "nt":
+        return
+    key = next((k for k in env if k.upper() == "PATH"), "PATH")
+    cur = env.get(key, "") or ""
+    parts = [p for p in cur.split(os.pathsep) if p]
+    seen = {p.rstrip("\\/").lower() for p in parts}
+    extra = [
+        p for p in _WINDOWS_PATH_EXTRA
+        if p and os.path.isdir(p) and p.rstrip("\\/").lower() not in seen
+    ]
+    if extra:
+        env[key] = os.pathsep.join(extra + parts)
+
 
 def _windows_shell():
     """Windows: prefer pwsh v7, fall back to built-in PS; None = COMSPEC cmd."""
@@ -164,6 +216,10 @@ class ProcessRegistry:
 
         argv, _ = (None, None) if use_pty else _build_shell_argv(command)
 
+        # 后台会话同样要补 PATH，否则 ssh/git 这些命令在这里又"不存在"一次
+        bg_env = os.environ.copy()
+        _augment_windows_path(bg_env)
+
         try:
             if use_pty:
                 # PTY mode for interactive tools
@@ -176,6 +232,7 @@ class ProcessRegistry:
                     stdout=slave_fd,
                     stderr=slave_fd,
                     cwd=cwd,
+                    env=bg_env,
                     preexec_fn=preexec,
                 )
                 os.close(slave_fd)
@@ -189,6 +246,7 @@ class ProcessRegistry:
                     stderr=subprocess.STDOUT,
                     stdin=subprocess.DEVNULL,
                     cwd=cwd,
+                    env=bg_env,
                     preexec_fn=preexec,
                 )
                 # Read output in background thread
@@ -391,7 +449,7 @@ class ShellTool(Tool):
         timeout = min(max(timeout or FOREGROUND_DEFAULT_TIMEOUT, 1), FOREGROUND_MAX_TIMEOUT)
 
         if background:
-            return self._run_background(command, workdir, use_pty)
+            return self._run_background(_substitute_secrets(command, context), workdir, use_pty)
         else:
             return await self._run_foreground(command, workdir, timeout, extra_env, use_pty)
 
@@ -434,6 +492,10 @@ class ShellTool(Tool):
         """
         env = os.environ.copy()
         env.update(extra_env)
+        _augment_windows_path(env)
+
+        # <SECRET_n> 占位符 → 真值（仅内存，不落日志）
+        command = _substitute_secrets(command, context)
 
         argv, shell_name = _build_shell_argv(command)
 

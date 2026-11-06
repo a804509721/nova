@@ -68,6 +68,24 @@ class ErrorSeverity:
         # Default: treat as tool failure (retryable)
         return ErrorSeverity.TOOL_FAILURE
 
+    # "再跑一遍还是这样"的错误特征：命令/路径不存在、权限被拒、语法写错。
+    # 这类错误原样重试纯属空转——把同一段报错刷三遍、白等几秒，还把真正的
+    # 失败往后拖（现场案例：ssh 不在 PATH，重试三次后整轮挂死）。
+    DETERMINISTIC_MARKERS = (
+        "项识别为", "无法将", "commandnotfound", "is not recognized",
+        "command not found", "no such file or directory", "cannot find path",
+        "找不到路径", "找不到文件", "permission denied", "access is denied",
+        "拒绝访问", "syntax error", "语法错误", "not a valid",
+        "unsupportedmodel", "invalid model", "unknown option",
+        "认证失败", "用户名或密码错误", "authentication failed",
+    )
+
+    @classmethod
+    def is_deterministic(cls, error: Exception | str) -> bool:
+        """True 表示这个错误重试不会变好，应当立刻返回让上层换路子。"""
+        s = str(error).lower()
+        return any(m in s for m in cls.DETERMINISTIC_MARKERS)
+
 
 # ======================================================================
 # Error Record
@@ -332,6 +350,11 @@ class SelfHealer:
                         self._record_error(name, result.content, severity)
                         return result, False
 
+                    # 确定性失败：同样的 args 重跑一遍一定还是同样的结果
+                    if ErrorSeverity.is_deterministic(result.content):
+                        self._record_error(name, result.content, ErrorSeverity.TOOL_FAILURE)
+                        return result, False
+
                     if attempt < self.max_retries:
                         delay = self.retry_base_delay * (2 ** (attempt - 1))
                         logger.info(
@@ -359,6 +382,11 @@ class SelfHealer:
                 if severity == ErrorSeverity.FATAL:
                     self._record_error(name, last_error, severity)
                     raise
+
+                # 确定性异常也不重试：重跑同样的调用只会同样炸
+                if ErrorSeverity.is_deterministic(e):
+                    self._record_error(name, last_error, ErrorSeverity.TOOL_FAILURE)
+                    return f"Tool {name} failed: {last_error}", True
 
                 if attempt < self.max_retries:
                     delay = self.retry_base_delay * (2 ** (attempt - 1))

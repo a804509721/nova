@@ -289,6 +289,37 @@ class AgentRunLoop:
         except Exception as e:  # 通知失败不能影响重试主链路
             logger.debug("tool_retry event failed: %s", e)
 
+    def _mask_tool_call_secrets(self, tool_calls: list) -> None:
+        """把工具参数里的凭据真值换回 <SECRET_n> 占位符（append 到消息/发事件之前）。
+
+        模型可能拿到明文（例如用户在普通对话里给了密码）后直接写进工具参数。
+        落盘与事件流只允许占位符；工具执行时 _substitute_secrets 会把占位符
+        换回真值，所以这里脱敏不影响执行闭环。
+        """
+        secrets = (self._tool_context_extra or {}).get("secrets") or {}
+        if not secrets:
+            return
+        for tc in tool_calls or []:
+            args = tc.arguments
+            try:
+                if isinstance(args, dict):
+                    tc.arguments = {
+                        k: self._mask_secret_value(v, secrets) for k, v in args.items()
+                    }
+                elif isinstance(args, str):
+                    tc.arguments = self._mask_secret_value(args, secrets)
+            except Exception as e:
+                logger.debug("secret mask failed: %s", e)
+
+    @staticmethod
+    def _mask_secret_value(value, secrets: dict):
+        if not isinstance(value, str) or not value:
+            return value
+        for placeholder, real in secrets.items():
+            if real and real in value:
+                value = value.replace(real, placeholder)
+        return value
+
     async def _emit_notice(self, text: str) -> None:
         """Forward a transient run notice (model retry / backoff) to the UI.
 
@@ -596,6 +627,7 @@ class AgentRunLoop:
             # 正文只存 response_text；思维链单独存 reasoning（不兜底进正文，
             # 否则用户会看到推理模型的内部推理文本）。
             final_content = response_text
+            self._mask_tool_call_secrets(tool_calls)
             assistant_msg = Message(
                 role=Role.ASSISTANT,
                 content=final_content,

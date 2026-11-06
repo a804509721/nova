@@ -51,6 +51,24 @@ function sendApproval(id,allow,scope){if(state.ws&&state.ws.readyState===1)state
 /* ===== ask_user：模型在对话中阻塞式提问 ===== */
 function showAskUser(m){
   const opts=(m.options||[]).map(o=>'<button class="btn askopt" data-v="'+esc(o)+'">'+esc(o)+'</button>').join('');
+  if(m.secret){
+    // 密码类提问：密码框，回答只经内存通道送回内核，不显示、不回显
+    openModal('🔐 Nova 需要凭据',
+      '<div class="appr-prompt" style="margin-bottom:12px">'+esc(m.question||'')+'</div>'+
+      '<input id="askInput" type="password" class="askinput" autocomplete="off" placeholder="输入密码 / 密钥口令（输入不可见，不会写入对话记录）">',
+      '<button class="btn" id="askSkip">跳过</button>'+
+      '<button class="btn-primary" id="askSubmit">提交</button>');
+    const input=document.getElementById('askInput');
+    setTimeout(()=>input&&input.focus(),50);
+    const done=(answer)=>{
+      if(state.ws&&state.ws.readyState===1)state.ws.send(JSON.stringify({type:'askUser_resp',id:m.id,answer:answer}));
+      closeModal();
+    };
+    document.getElementById('askSkip').onclick=()=>done(null);
+    document.getElementById('askSubmit').onclick=()=>done(input.value||null);
+    input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();done(input.value||null)}};
+    return;
+  }
   openModal('💬 Nova 有问题要问你',
     '<div class="appr-prompt" style="margin-bottom:12px">'+esc(m.question||'')+'</div>'+
     (opts?'<div class="askopts" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">'+opts+'</div>':'')+
