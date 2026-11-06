@@ -323,11 +323,11 @@ ${prompt}`;
     novaKernel.run(mc, p, d, t, tc, o, conv, dh, ws, au));
 
   // 统一执行：查注册表，未知 type 回退默认 agent
-  function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, askUserHandler) {
+  function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, askUserHandler, onThinking) {
     let type = (modelCfg && modelCfg.type) || '';
     if (type === 'devagent') type = 'nova-kernel'; // 兼容旧 models.json 里的历史类型名
     const run = AGENTS.get(type) || AGENTS.get(DEFAULT_AGENT);
-    return run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, undefined, askUserHandler);
+    return run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, undefined, askUserHandler, onThinking);
   }
 
   // ===== 群聊上下文：把会话历史注入 prompt，让每个 agent 能看到群里说了什么 =====
@@ -425,25 +425,26 @@ ${prompt}`;
 
   // ===== 看门狗：交互式任务超时无任何输出（内核冻结/网络挂死）自动收尾 =====
   // longrun/task 型任务有自己的轮次心跳与兜底，不在此管辖。
-  const STALL_MS = 15 * 60 * 1000;
+  const STALL_MS = 8 * 60 * 1000;
+  const MIN = Math.round(STALL_MS / 60000);
   setInterval(() => {
     const now = Date.now();
     for (const [convId, t] of runningTasks) {
       if (t.info.type !== 'agent') continue;
       if (now - (t.info.lastActivity || t.info.startedAt) < STALL_MS) continue;
-      console.log('[watchdog] convId=' + convId + ' 超过 15 分钟无任何活动，强制收尾');
-      try { t.cancel('✗ 任务超过 15 分钟无响应（内核可能已冻结），已自动终止'); } catch {}
+      console.log('[watchdog] convId=' + convId + ' 超过 ' + MIN + ' 分钟无任何活动，强制收尾');
+      try { t.cancel('✗ 任务超过 ' + MIN + ' 分钟无响应（内核可能已冻结），已自动终止'); } catch {}
       runningConvs.delete(convId);
       untrackTask(convId);
       try {
         store.setConversationStatus(convId, 'failed');
         store.appendMessage(convId, {
           role: 'assistant', at: Date.now(), model: 'system', mode: 'system', rc: -1,
-          content: '⏱ 该任务超过 15 分钟没有任何输出，看门狗已自动终止。通常是网络或内核卡死所致，可直接重发任务重试。',
+          content: '⏱ 该任务超过 ' + MIN + ' 分钟没有任何输出，看门狗已自动终止。通常是网络或内核卡死所致，可直接重发任务重试。',
         });
-        store.addNotification('system', '任务已终止', '超过 15 分钟无响应，看门狗自动收尾', convId);
+        store.addNotification('system', '任务已终止', '超过 ' + MIN + ' 分钟无响应，看门狗自动收尾', convId);
         if (typeof broadcast === 'function') {
-          broadcast({ type: 'chat_msg', convId, role: 'assistant', model: 'system', mode: 'system', text: '⏱ 该任务超过 15 分钟没有任何输出，看门狗已自动终止。通常是网络或内核卡死所致，可直接重发任务重试。' });
+          broadcast({ type: 'chat_msg', convId, role: 'assistant', model: 'system', mode: 'system', text: '⏱ 该任务超过 ' + MIN + ' 分钟没有任何输出，看门狗已自动终止。通常是网络或内核卡死所致，可直接重发任务重试。' });
         }
       } catch {}
     }
@@ -652,6 +653,7 @@ function startRun(ws, modelCfg, prompt, convId) {
     safeSend(ws, { type: 'start', mode: 'agent', model: modelCfg.id, convId });
     let full = '';
     let liveText = '';
+    let lastActivity = Date.now();
     let lastErr = ''; // 本次 run 最后一条错误（工具失败/异常退出），run.end 随行入账
     const flushAssistant = (code = 0, elapsed = '') => {
       const hasLiveText = !!liveText;
@@ -670,6 +672,7 @@ function startRun(ws, modelCfg, prompt, convId) {
     };
     const doneCb = (code, elapsed) => {
       runningConvs.delete(convId);
+      try { clearInterval(heartbeat); } catch {}
       console.log(`[agent] doneCb model=${modelCfg.id} code=${code} elapsed=${elapsed}`);
       try {
         untrackTask(convId);
@@ -698,6 +701,7 @@ function startRun(ws, modelCfg, prompt, convId) {
     };
     const toolCb = tool => {
       touchTask(convId);
+      lastActivity = Date.now();
       const s = String(tool);
       // 记录本 run 有没有动过工作区（决定收尾要不要出"本次改动"卡片）
       if (!wroteFiles) {
@@ -714,6 +718,7 @@ function startRun(ws, modelCfg, prompt, convId) {
     };
     const toolCallCb = tc => {
       touchTask(convId);
+      lastActivity = Date.now();
       if (!tc || !tc.id) tc = Object.assign({}, tc, { id: 'tc_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
       const isEnd = tc.status && tc.status !== 'running';
       if (liveText) {
@@ -729,8 +734,33 @@ function startRun(ws, modelCfg, prompt, convId) {
     };
     // 危险命令审批：命中时弹窗，用户确认返回 Promise<boolean>
     const dangerHandler = makeApprovalHandler(ws, modelCfg, convId);
-    const deltaCb = delta => { touchTask(convId); full += delta; liveText += delta; safeSend(ws, { type: 'delta', text: delta }); };
-    const proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler, makeAskUserHandler(ws, convId));
+    const deltaCb = delta => { lastActivity = Date.now(); touchTask(convId); full += delta; liveText += delta; safeSend(ws, { type: 'delta', text: delta }); };
+    // 推理模型思考中：刷新心跳（防止看门狗误杀）+ 前端显示已思考秒数
+    const thinkingCb = info => {
+      lastActivity = Date.now();
+      touchTask(convId);
+      safeSend(ws, { type: 'thinking', convId, seconds: info && info.seconds, chars: info && info.chars });
+    };
+    // 静默心跳：模型排队/供应商抽风时，前端至少能看到"还在等、等了几秒"，
+    // 而不是一个永远不动的"正在思考…"（用户原话："用不成"）。
+    const heartbeat = setInterval(() => {
+      if (!runningConvs.has(convId) || awaitingUser) return;
+      const idle = Date.now() - lastActivity;
+      if (idle < 3000) return;
+      safeSend(ws, { type: 'thinking', convId, seconds: Math.round(idle / 1000), chars: 0, waiting: true });
+    }, 2000);
+    heartbeat.unref && heartbeat.unref();
+    // ask_user 等待用户回答期间不算"模型卡住"，心跳先停
+    let awaitingUser = false;
+    const askHandler = info => {
+      awaitingUser = true;
+      lastActivity = Date.now();
+      return makeAskUserHandler(ws, convId)(info).finally(() => {
+        awaitingUser = false;
+        lastActivity = Date.now();
+      });
+    };
+    const proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler, askHandler, thinkingCb);
     trackTask(convId, { model: modelCfg.id, type: 'agent', prompt: String(prompt).slice(0, 40) }, () => { try { proc && proc.cancel ? proc.cancel() : proc.kill('SIGTERM'); } catch {} });
     return proc;
   }

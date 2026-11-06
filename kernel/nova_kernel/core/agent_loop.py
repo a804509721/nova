@@ -150,6 +150,15 @@ class AgentRunLoop:
             self.stream_idle_timeout: float = float(os.environ.get("NOVA_STREAM_IDLE_TIMEOUT", "120"))
         except ValueError:
             self.stream_idle_timeout = 120.0
+        # 单次模型调用总时长上限：推理模型可能"一直思考"不停，只看静默时长抓不住
+        try:
+            self.model_call_timeout: float = float(os.environ.get("NOVA_MODEL_CALL_TIMEOUT", "600"))
+        except ValueError:
+            self.model_call_timeout = 600.0
+        # 推理进度回调（acp 层用来给前端推"思考中 Ns"）
+        self._thinking_cb = None
+        self._thinking_t0: float = 0.0
+        self._thinking_last: float = 0.0
 
         # Max token budget (0 = unlimited)
         self.max_total_tokens: int = 0
@@ -291,6 +300,33 @@ class AgentRunLoop:
             await self._on_event("notice", {"text": str(text)[:300]})
         except Exception as e:
             logger.debug("notice event failed: %s", e)
+
+    def set_thinking_callback(self, callback) -> None:
+        """callback(seconds: float, chars: int) — 推理模型"正在想"的进度（节流后调用）。"""
+        self._thinking_cb = callback
+
+    def _start_thinking_clock(self) -> None:
+        self._thinking_t0 = time.monotonic()
+        self._thinking_last = 0.0
+
+    async def _emit_thinking(self, chars: int) -> None:
+        """把思维链进度推给前端（最多 2 秒一次）。
+
+        推理模型（火山 ark-code、DeepSeek-R1 等）在产出正文前会先吐几分钟
+        reasoning_content；这些 chunk 以前被静默丢弃，前端只看见"正在思考…"
+        一动不动，最后被 15 分钟看门狗当卡死杀掉。
+        """
+        cb = self._thinking_cb
+        if cb is None or not self._thinking_t0:
+            return
+        now = time.monotonic()
+        if now - self._thinking_last < 2.0:
+            return
+        self._thinking_last = now
+        try:
+            await cb(round(now - self._thinking_t0, 1), chars)
+        except Exception as e:
+            logger.debug("thinking event failed: %s", e)
 
     def set_iteration_callback(self, cb: Optional[Callable[[], Awaitable[None]]]) -> None:
         """Set callback fired after each loop iteration (checkpoint hook)."""
@@ -512,6 +548,7 @@ class AgentRunLoop:
             chunk_usage: dict[str, Any] = {}
 
             self._state = AgentState.THINKING
+            self._start_thinking_clock()
             try:
                 async for chunk in self._stream_with_retry(full_messages, tool_schemas):
                     if chunk.delta:
@@ -522,6 +559,7 @@ class AgentRunLoop:
                         # 思维链只累积（回传 API / 存档用），绝不 yield 给用户流——
                         # 否则火山/DeepSeek 等推理模型的英文推理会裸奔进对话正文。
                         reasoning_text += chunk.reasoning_delta
+                        await self._emit_thinking(len(reasoning_text))
                     if chunk.tool_calls:
                         tool_calls.extend(chunk.tool_calls)
                     if chunk.usage:
@@ -529,17 +567,20 @@ class AgentRunLoop:
             except Exception as e:
                 self._consecutive_errors += 1
                 self._state = AgentState.ERROR
-                error_msg = f"\n[Error: {e}]\n"
-                yield error_msg
                 await self.event_bus.emit_async(EventBus.AGENT_ERROR, {"error": str(e)})
 
                 if self._consecutive_errors >= self._max_consecutive_errors:
-                    yield f"\n[Stopped after {self._consecutive_errors} consecutive errors.]\n"
-                    break
+                    # 连续失败到上限：抛出去让上层报失败，
+                    # 别把"[Error: …]"当正文 yield——那会被当成一段正常回答落库。
+                    raise RuntimeError(
+                        f"模型连续 {self._consecutive_errors} 次失败：{e}"
+                    ) from e
 
-                # Wait and retry
                 delay = 2.0 * self._consecutive_errors
-                yield f"\n[Retrying in {delay:.0f}s... ({self._consecutive_errors}/{self._max_consecutive_errors})]\n"
+                # 重试提示走通知通道，不进回答正文
+                await self._emit_notice(
+                    f"模型请求失败，{delay:.0f}s 后重试（{self._consecutive_errors}/{self._max_consecutive_errors}）：{e}"
+                )
                 await asyncio.sleep(delay)
                 full_messages = self.prompt_builder.build(self.messages, self.tools.list_tools())
                 continue
@@ -869,6 +910,7 @@ class AgentRunLoop:
 
         for attempt in range(self.max_retries):
             stream_iter = None
+            call_started = time.monotonic()
             try:
                 stream_iter = self.provider.stream(messages, tool_schemas, self.config).__aiter__()
                 while True:
@@ -878,6 +920,11 @@ class AgentRunLoop:
                         )
                     except StopAsyncIteration:
                         return  # Success
+                    # 有 chunk 但迟迟不产出正文（推理模型无限思考）也要有硬上限
+                    if self.model_call_timeout and time.monotonic() - call_started > self.model_call_timeout:
+                        raise TimeoutError(
+                            f"单次模型调用超过 {self.model_call_timeout:.0f}s 仍未结束（推理未收敛）"
+                        )
                     yield chunk
                 return  # unreachable, kept for clarity
 

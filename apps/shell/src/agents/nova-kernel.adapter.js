@@ -269,7 +269,7 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
 
   // Nova dispatchRun 的统一签名：
   // run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler)
-  function run(mc, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler) {
+  function run(mc, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler, onThinking) {
     const started = Date.now();
     const elapsed = () => ((Date.now() - started) / 1000).toFixed(1);
     const cwd = workspace || process.cwd();
@@ -388,6 +388,12 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
               try { onTool('⚠ ' + text); } catch {}
               E('run.notice', convId, { text: preview(text, 300), runId: handle.streamId || null });
             }
+            break;
+          }
+          case 'chat/thinking': {
+            // 推理模型在吐正文前的思考进度：刷新"活着"的心跳 + 给前端显示计时，
+            // 否则前端一直停在"正在思考…"，外壳看门狗到点会当成卡死杀掉
+            if (onThinking) { try { onThinking({ seconds: p.seconds || 0, chars: p.chars || 0 }); } catch {} }
             break;
           }
           case 'chat/plan': {

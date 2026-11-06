@@ -453,13 +453,11 @@ class OpenAIProvider(Provider):
                     if resp.status_code >= 400:
                         error_bytes = await resp.aread()
                         error_text = error_bytes.decode("utf-8", errors="replace")
-                        # Non-retriable client errors — yield error and return
+                        # Non-retriable client errors — 直接抛出，别假装是一段回答
                         if resp.status_code != 429 and resp.status_code < 500:
-                            yield StreamChunk(
-                                delta=f"\n[API Error {resp.status_code}: {error_text[:200]}]\n",
-                                done=True,
+                            raise RuntimeError(
+                                f"OpenAI API error {resp.status_code}: {error_text[:200]}"
                             )
-                            return
                         if (resp.status_code == 429 or resp.status_code >= 500) and attempt < self.max_retries - 1:
                             delay = _BASE_DELAY * (2 ** attempt)
                             retry_after = resp.headers.get("retry-after")
@@ -593,7 +591,7 @@ class OpenAIProvider(Provider):
 
         # All retries exhausted
         if last_exc:
-            yield StreamChunk(
-                delta=f"\n[Error after {self.max_retries} retries: {last_exc}]\n",
-                done=True,
-            )
+            # 抛出去让上层（agent_loop）统一重试/收尾：
+            # 早先是 yield 一段错误文本当 delta，上层会当成"模型正常说完了"，
+            # 于是 run 以空回答结束，用户只看到一句 [Error after N retries]。
+            raise RuntimeError(f"模型连接失败（{self.max_retries} 次重试后）：{last_exc}") from last_exc

@@ -590,6 +590,16 @@ class ACPServer:
                         )
                     agent.set_iteration_callback(_save_checkpoint)
 
+                # 推理模型"思考中"进度：让外壳知道模型还活着，别把它当卡死杀掉
+                async def _thinking(seconds: float, chars: int) -> None:
+                    await self._send_notification("chat/thinking", {
+                        "streamId": stream_id,
+                        "seconds": seconds,
+                        "chars": chars,
+                    })
+                if hasattr(agent, "set_thinking_callback"):
+                    agent.set_thinking_callback(_thinking)
+
                 # Stream chunks as notifications
                 full_text = ""
                 async for chunk in agent.run(message):

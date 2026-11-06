@@ -231,6 +231,21 @@ export function connect(){
         }catch{}
         delete state.openBubbles[m.model];
       }
+    }else if(m.type==='thinking'){
+      // 推理模型思考中：同一颗气泡原地更新秒数/字数，让用户看到"它在想"而不是卡死
+      if(m.convId&&m.convId!==state.currentConv)return;
+      const secs=Math.round(m.seconds||0);
+      const chars=m.chars||0;
+      const label=m.waiting
+        ? ('等待模型 '+secs+'s')
+        : ('思考中 '+secs+'s'+(chars?(' · '+(chars>999?(chars/1000).toFixed(1)+'k':chars)+' 字'):''));
+      if(state.thinkingEl){
+        const tl=state.thinkingEl.querySelector('.tl');
+        if(tl)tl.textContent=label;
+      }else{
+        showThinking(label);
+      }
+      setStat(m.waiting?'等待模型':'思考中','busy');
     }else if(m.type==='tool'){
       if(m.taskId)return; // 后台任务的工具消息，不污染当前聊天
       hideThinking();

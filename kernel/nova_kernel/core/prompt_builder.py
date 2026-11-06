@@ -355,41 +355,23 @@ class PromptBuilder:
         tool_entries: list[str] = []
 
         for tool in tools:
-            entry_parts: list[str] = []
-
-            # Name and description
-            entry_parts.append(f"### {tool.name()}")
-            entry_parts.append(f"**Description:** {tool.description()}")
-
-            # Approval requirement
+            # 只放"名字 + 一句话用途"：完整 JSON Schema 已经通过 API 的 tools 字段
+            # 单独下发了，再贴一遍等于每轮多烧 15K 字符 prompt——首字延迟直接翻倍。
+            desc = (tool.description() or "").strip().split("\n")[0]
+            if len(desc) > 160:
+                desc = desc[:160].rstrip() + "…"
+            line = f"- **{tool.name()}**: {desc}"
             if tool.needs_approval():
-                entry_parts.append("**Requires approval:** Yes")
-
-            # Full parameters schema
-            try:
-                params = tool.parameters_schema()
-                if params:
-                    # Format the schema as readable JSON
-                    schema_json = json.dumps(params, indent=2, ensure_ascii=False)
-                    entry_parts.append(f"**Parameters Schema (JSON Schema):**\n```json\n{schema_json}\n```")
-
-                    # Also extract a human-readable parameter summary
-                    param_summary = self._summarize_params(params)
-                    if param_summary:
-                        entry_parts.append(f"**Parameters:**\n{param_summary}")
-            except Exception as e:
-                logger.debug("Could not get parameters_schema for tool %s: %s", tool.name(), e)
-
-            tool_entries.append("\n".join(entry_parts))
+                line += " (requires approval)"
+            tool_entries.append(line)
 
         header = (
             "## Available Tools\n\n"
-            "You have access to the following tools. Each tool includes its complete "
-            "parameter schema. When calling a tool, you MUST provide all required "
-            "parameters with the correct types. Use the JSON Schema as your guide.\n"
+            "Parameter schemas are supplied in the API `tools` field — follow them "
+            "exactly. Tool list:\n\n"
         )
 
-        return header + "\n\n---\n\n".join(tool_entries)
+        return header + "\n".join(tool_entries)
 
     @staticmethod
     def _summarize_params(params: dict) -> str:
