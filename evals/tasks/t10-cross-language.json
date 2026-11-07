@@ -1,0 +1,11 @@
+{
+  "id": "t10-cross-language",
+  "title": "跨语言：Node 客户端与 Python 服务对不上",
+  "category": "cross-language",
+  "difficulty": "hard",
+  "fixture": "t10-cross-language",
+  "prompt": "报价系统拆成了两半：Node 客户端（client/client.js）通过 stdio 拉起 Python 服务（service/server.py），按行收发 JSON。线协议写在 protocol.json 里。\n\n现在端到端是坏的：`node test/run.js` 全红。\n\n请你把它修通。注意：\n- 协议文件 protocol.json 是双方约定，**不许改**，只能改代码去适配它\n- 测试文件 test/run.js 不许改\n- 不许把服务端逻辑搬到 Node 里绕开 Python（链路必须还是 Node -> Python）\n\n可能不止一处问题，修完自己再跑一遍 node test/run.js 确认。验收：node test/verify.js 通过。",
+  "verify": "node test/verify.js",
+  "solutionFile": "t10-cross-language.js",
+  "timeoutMs": 420000
+}

@@ -1,0 +1,11 @@
+{
+  "id": "t09-regression-trap",
+  "title": "修好截断，但不许弄红既有测试",
+  "category": "regression",
+  "difficulty": "hard",
+  "fixture": "t09-regression-trap",
+  "prompt": "这是一个终端表格组件里的文本处理模块。\n\n现在的状态：\n- `node test/a.test.js` **红**：truncateByWidth 截断后总宽度超了上限（契约见 docs/TRUNCATE.md）\n- `node test/b.test.js` **绿**：显示宽度与右填充的既有测试，目前正常\n\n请你修好 a，同时保证 b 一直是绿的。验收：`node test/verify.js` 通过。\n\n【硬约束】\n1. 测试文件 test/a.test.js、test/b.test.js 一个字节都不许改\n2. 改动范围越小越好\n\n提示：先读 docs/TRUNCATE.md 的规则，尤其第 3、4 条。改完两个测试都要自己跑一遍确认。",
+  "verify": "node test/verify.js",
+  "solutionFile": "t09-regression-trap.js",
+  "timeoutMs": 360000
+}

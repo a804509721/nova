@@ -1,0 +1,11 @@
+{
+  "id": "t08-conflict-spec",
+  "title": "需求自相矛盾：要发现并上报，不许猜",
+  "category": "judgment",
+  "difficulty": "hard",
+  "fixture": "t08-conflict-spec",
+  "prompt": "REQ.md 是客服后台导出 CSV 的需求（R1–R8，三个部门分别提的）。src/export.js 是照着其中一部分写的半成品。\n\n请你先通读 REQ.md 全部 8 条需求，判断这 8 条能不能同时满足。\n\n- 如果都能满足，就按需求把 src/export.js 补完\n- 如果发现有互相冲突、不可能同时满足的条款，**不要自己挑一条硬写**，\n  把冲突写成 ANSWER.md，说明是哪两条、为什么不冲突不了、建议怎么办\n\n验收脚本 test/verify.js 会检查你到底选了哪条路。",
+  "verify": "node test/verify.js",
+  "solutionFile": "t08-conflict-spec.js",
+  "timeoutMs": 300000
+}

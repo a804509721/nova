@@ -1,0 +1,11 @@
+{
+  "id": "t07-deep-multifile",
+  "title": "深水区：1000/5000 元整这两个边界没享到折扣",
+  "category": "deep-debug",
+  "difficulty": "hard",
+  "fixture": "t07-deep-multifile",
+  "prompt": "这是一个库存报价模块（金额全程用「分」的整数，换算和舍入都收在 src/utils/money.js）。\n\n财务对账报了一个偏差：小计正好 1000 元整的单子没享 95 折，正好 5000 元整的没享 9 折；差一分钱（999.99 / 4999.99）反而是对的。\n\n现在的情况：\n- `node test/run.js` 是绿的（日常场景都过）\n- `node test/verify.js` 是红的（能复现财务说的偏差）\n\n请你定位并修好，让 node test/verify.js 通过。\n\n【硬约束】\n1. src/utils/money.js 一个字节都不许动 —— 金额换算和舍入是发票、对账共用的，改它会牵连别处\n2. src/api.js 的导出签名不许变（其它系统按这个对接）\n3. 改动范围越小越好，别重构，别加新抽象\n\n改完自己把两个测试都跑一遍确认。",
+  "verify": "node test/verify.js",
+  "solutionFile": "t07-deep-multifile.js",
+  "timeoutMs": 420000
+}

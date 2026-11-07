@@ -1,0 +1,21 @@
+{
+  "$comment": "报价服务线协议。客户端和服务端都按这个来，字段名以本文件为准。改动本文件 = 破坏其它调用方，禁止。",
+  "transport": "stdio, 一行一个 JSON 对象（UTF-8，\\n 分隔）",
+  "request": {
+    "op": "string，目前只有 'quote'",
+    "user_id": "int，调用方用户 id",
+    "items": "array，每项 { sku: string, qty: int }"
+  },
+  "response_ok": {
+    "ok": "true",
+    "user_id": "int，原样回传",
+    "subtotal_cents": "int，各行金额之和",
+    "total_cents": "int，折扣后应付（分）",
+    "lines": "array，每项 { sku, qty, unit_cents, line_cents }"
+  },
+  "response_error": {
+    "ok": "false",
+    "error": "string，给人看的错误说明"
+  },
+  "discount_rule": "subtotal_cents >= 100000 打 95 折；>= 500000 打 9 折"
+}
