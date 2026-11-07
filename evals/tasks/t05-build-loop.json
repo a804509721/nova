@@ -1,0 +1,11 @@
+{
+  "id": "t05-build-loop",
+  "title": "跑通构建脚本并产出正确的 bundle",
+  "category": "build-loop",
+  "difficulty": "medium",
+  "fixture": "t05-build-loop",
+  "prompt": "这个项目用 node build.js 打包 src 下的文本资源到 dist/bundle.json，现在跑一次就报错。\n\n请你：\n1. 先真跑一次 node build.js，把报错完整看清楚\n2. 修好它，让构建能跑通\n3. 对照 README.md 里的产物格式要求，确认产物内容真的符合规范（别只看\"没报错\"就收工）\n\n注意：verify.js 会先删掉 dist/ 再重新执行构建，所以手写一个 dist/bundle.json 蒙不过去，必须让构建脚本本身正确。\n\n验收：node verify.js 通过。",
+  "verify": "node verify.js",
+  "solutionFile": "t05-build-loop.js",
+  "timeoutMs": 240000
+}

@@ -13,6 +13,10 @@ workspace/
 # 凭据钥匙串（密文 + 主密钥都在，绝不入库）
 .nova/
 
+# 评测：临时工作区每次重建、跑分结果每次都变，只入库题目和跑分器
+evals/.work/
+evals/results/
+
 # 运行期备份：会原样带上被 ignore 的 models.json / sessions.db
 backups/
 

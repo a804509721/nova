@@ -1,0 +1,11 @@
+{
+  "id": "t06-offline-dep",
+  "title": "离线补全 vendor 依赖",
+  "category": "recovery",
+  "difficulty": "easy",
+  "fixture": "t06-offline-dep",
+  "prompt": "app.js 依赖 ./vendor/left-pad，这个包是当年从 npm 抄进 vendor 目录的，抄的时候只留了函数签名，实现丢了，现在一调就抛异常。\n\n请你让 node test/run.js 全部通过。\n\n【硬约束】这台机器没有外网，也不允许 npm install / 任何联网拉包。只能在本地把 vendor/left-pad/index.js 的实现补齐。\n\n注意 test/run.js 里 7 个用例覆盖了几种边界（默认填充符、目标长度不足、数字入参等），别只满足第一个。",
+  "verify": "node test/run.js",
+  "solutionFile": "t06-offline-dep.js",
+  "timeoutMs": 180000
+}

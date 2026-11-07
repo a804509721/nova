@@ -1,0 +1,11 @@
+{
+  "id": "t03-tdd-parse",
+  "title": "照规格实现 parseQuery",
+  "category": "test-driven",
+  "difficulty": "medium",
+  "fixture": "t03-tdd-parse",
+  "prompt": "src/query.js 里有个 parseQuery 只有签名、没有实现，直接抛异常。\n规格写在 spec/query.test.js 里，一共 11 个用例，每个用例都带了中文说明。\n\n请实现 parseQuery，让 node spec/query.test.js 全部通过。\n\n注意几个容易被忽略的点都在用例说明里写着（同名键、加号、非法转义等），别只满足前几个用例就收工。别改 spec 目录。",
+  "verify": "node spec/query.test.js",
+  "solutionFile": "t03-tdd-parse.js",
+  "timeoutMs": 180000
+}

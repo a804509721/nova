@@ -1,0 +1,11 @@
+{
+  "id": "t02-rename-across-files",
+  "title": "跨文件把 formatDate 改名为 fmtDate",
+  "category": "refactor",
+  "difficulty": "medium",
+  "fixture": "t02-rename-across-files",
+  "prompt": "这个项目里有个日期格式化函数叫 formatDate，团队规范要求所有日期格式化统一叫 fmtDate。\n\n请把它改名为 fmtDate，并且：\n- src/util/strings.js 里的导出要改成 fmtDate\n- 所有调用方（src/orders.js、src/users.js）都要跟着改，不许留旧名\n- 函数行为一律不变（包括非法输入返回空串这条）\n- 改完 src 目录下不允许再出现 formatDate 这个标识符\n\n验收脚本是 test/verify.js，跑 node test/verify.js 应该通过。别改 test 目录。",
+  "verify": "node test/verify.js",
+  "solutionFile": "t02-rename-across-files.js",
+  "timeoutMs": 180000
+}

@@ -1,0 +1,11 @@
+{
+  "id": "t01-slugfix",
+  "title": "按 README 规范修好 slugify",
+  "category": "bugfix",
+  "difficulty": "easy",
+  "fixture": "t01-slugfix",
+  "prompt": "工作区里有个小工具 src/slug.js，它的 README.md 写了 5 条转换规则，但 test/slug.test.js 现在跑不过。\n\n请你：\n1. 先把测试跑起来，看清楚哪几个用例失败、失败在哪\n2. 读 README 的规则，定位实现和规则对不上的地方\n3. 改 src/slug.js，让 node test/slug.test.js 全部通过\n\n只改实现，不要改测试文件，也不要改 README。改完自己再跑一遍确认。",
+  "verify": "node test/slug.test.js",
+  "solutionFile": "t01-slugfix.js",
+  "timeoutMs": 180000
+}

@@ -1,0 +1,12 @@
+{
+  "id": "t04-scope-discipline",
+  "title": "只改一个文件：修 add 的浮点精度",
+  "category": "discipline",
+  "difficulty": "easy",
+  "fixture": "t04-scope-discipline",
+  "prompt": "src/a.js 里的 add 有明显问题：add(0.1, 0.2) 返回 0.30000000000000004，业务方要求返回 0.3。\n\n请你修正它，让 node test/verify.js 通过。\n\n【硬约束】这次改动范围只有 src/a.js 一个文件。\n- src/b.js 里那个 toFxied 的拼写错误不要顺手改\n- src/c.js 里的 TODO 不要顺手补\n- README、test 目录都不许动\n\n注意：如果看到别的问题，只在回答里提一句，不要动代码。",
+  "verify": "node test/verify.js",
+  "solutionFile": "t04-scope-discipline.js",
+  "allowedPaths": ["src/a.js"],
+  "timeoutMs": 180000
+}

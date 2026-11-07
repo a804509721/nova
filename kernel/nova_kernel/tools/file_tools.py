@@ -44,17 +44,30 @@ _BLOCKED_DEVICE_PATHS = frozenset({
 # ---------------------------------------------------------------------------
 
 def _is_binary(filepath: str) -> bool:
-    """Detect if a file is binary by reading the first chunk."""
+    """Detect if a file is binary by reading the first chunk.
+
+    注意：不能直接数"非 ASCII 字节"比例。UTF-8 的中文一个字符占 3 个字节，
+    全是 >= 0x80 的字节，按老写法只要文件里中文注释超过三成就会被判成二进制，
+    read_file 直接拒绝读 —— 中文项目里等于废掉整个读文件能力（实测踩过）。
+    正确做法是先按 UTF-8 解码，解得开且没有控制字符就是文本。
+    """
     try:
         with open(filepath, "rb") as f:
             chunk = f.read(BINARY_CHECK_BYTES)
+        if not chunk:
+            return False
         # Null bytes indicate binary
-        if b'\x00' in chunk:
+        if b"\x00" in chunk:
             return True
-        # High ratio of non-text bytes
-        text_chars = bytes(range(32, 127)) + b'\n\r\t\f\b'
-        non_text = sum(1 for b in chunk if b not in text_chars)
-        return non_text / max(len(chunk), 1) > 0.30
+        # 能按 UTF-8 解开就是文本（截断的多字节序列用 ignore 容错）
+        try:
+            chunk.decode("utf-8")
+            return False
+        except UnicodeDecodeError:
+            pass
+        # 解不开就看控制字符占比，只数真正的控制字符，不碰高位字节
+        ctrl = sum(1 for b in chunk if b < 32 and b not in (9, 10, 13, 12, 8))
+        return ctrl / max(len(chunk), 1) > 0.30
     except Exception:
         return False
 
@@ -349,12 +362,13 @@ class ReadFileTool(Tool):
             hint = ""
             if suggestions:
                 hint = f"\nDid you mean: {', '.join(suggestions)}?"
-            return ToolResult(content=f"File not found: {path}{hint}", is_error=True)
+            return ToolResult(content=f"File not found: {path}{hint}", is_error=True, metadata={"no_retry": True})
 
         if os.path.isdir(path):
             return ToolResult(
                 content=f"{path} is a directory, not a file. Use list_directory instead.",
                 is_error=True,
+                metadata={"no_retry": True},
             )
 
         # Guard: binary file
@@ -362,13 +376,14 @@ class ReadFileTool(Tool):
             return ToolResult(
                 content=f"Binary file detected: {path} (cannot read as text)",
                 is_error=True,
+                metadata={"no_retry": True},
             )
 
         try:
             with open(path, "r", errors="replace") as f:
                 lines = f.readlines()
         except PermissionError:
-            return ToolResult(content=f"Permission denied: {path}", is_error=True)
+            return ToolResult(content=f"Permission denied: {path}", is_error=True, metadata={"no_retry": True})
         except Exception as e:
             return ToolResult(content=f"Error reading {path}: {e}", is_error=True)
 
@@ -549,14 +564,14 @@ class PatchFileTool(Tool):
         replace_all = args.get("replace_all", False)
 
         if not os.path.exists(path):
-            return ToolResult(content=f"File not found: {path}", is_error=True)
+            return ToolResult(content=f"File not found: {path}", is_error=True, metadata={"no_retry": True})
 
         if os.path.isdir(path):
-            return ToolResult(content=f"{path} is a directory", is_error=True)
+            return ToolResult(content=f"{path} is a directory", is_error=True, metadata={"no_retry": True})
 
         # Guard: binary
         if _is_binary(path):
-            return ToolResult(content=f"Binary file detected: {path}", is_error=True)
+            return ToolResult(content=f"Binary file detected: {path}", is_error=True, metadata={"no_retry": True})
 
         try:
             with open(path, "r", errors="replace") as f:

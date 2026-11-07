@@ -172,8 +172,17 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
 
   // 只把内核真正需要的环境变量传下去。旧实现 {...process.env} 会把宿主机上
   // 所有密钥（含模型 API key）继承给内核、再继承给它 spawn 的任意 shell 命令。
+  //
+  // ⚠ 白名单少一个键就是一条"命令找不到"的坑：
+  //   缺 PATHEXT → PowerShell 解析不了 `node` / `npm` / `git` 这些不带扩展名的命令，
+  //   报"无法将 node 项识别为 cmdlet"，agent 想跑测试都跑不了（实测踩过）。
+  // Windows 下 ProgramFiles/SystemDrive/APPDATA 这类也别省，很多工具链靠它们定位。
   const KERNEL_ENV_KEYS = [
-    'PATH', 'SystemRoot', 'ComSpec', 'TEMP', 'TMP', 'USERPROFILE', 'HOME',
+    'PATH', 'PATHEXT', 'SystemRoot', 'SystemDrive', 'windir', 'ComSpec',
+    'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'HOMEDRIVE', 'HOMEPATH',
+    'APPDATA', 'LOCALAPPDATA', 'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)',
+    'CommonProgramFiles', 'USERNAME', 'USERDOMAIN', 'COMPUTERNAME',
+    'PROCESSOR_ARCHITECTURE', 'NUMBER_OF_PROCESSORS', 'OS',
     'LANG', 'LC_ALL', 'PYTHONPATH', 'VIRTUAL_ENV', 'CONDA_PREFIX',
     'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
     'http_proxy', 'https_proxy', 'no_proxy',
