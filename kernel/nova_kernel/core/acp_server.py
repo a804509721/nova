@@ -38,8 +38,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import sys
+import tempfile
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -115,7 +117,13 @@ class JSONRPCNotification:
 
 
 def _build_tool_registry() -> ToolRegistry:
-    """Create a ToolRegistry with all built-in tools."""
+    """Create a ToolRegistry with built-in tools, split into two tiers.
+
+    核心工具（active=True）每轮都把完整 schema 发给模型；其余工具注册但
+    不激活，只在提示词里留「名字 + 一句话」，模型调 load_tools 后才补全
+    schema。这一层设计对着 Codex 的 Tool Search：工具面越小，模型选错的
+    概率越低，固定 prompt 前缀也越小（更快、更省、缓存更容易命中）。
+    """
     from nova_kernel.tools import (
         ReadFileTool,
         WriteFileTool,
@@ -131,27 +139,55 @@ def _build_tool_registry() -> ToolRegistry:
         UpdatePlanTool,
         ViewImageTool,
         SSHTool,
+        LoadToolsTool,
+        WebSearchTool,
+        WebFetchTool,
+        URLExtractTool,
+        DelegateTaskTool,
+        DelegateBatchTool,
     )
 
-    bus = EventBus()
-    registry = ToolRegistry(bus)
-    for tool_cls in [
+    # 核心层：几乎每个任务都会用到，缺了就得来回加载，反而更慢
+    CORE = [
         ReadFileTool,
         WriteFileTool,
         PatchFileTool,
         SearchFileTool,
         ListDirectoryTool,
         ShellTool,
-        ProcessManagementTool,
         GitTool,
-        TaskReportTool,
-        ChatSearchTool,
-        AskUserTool,
         UpdatePlanTool,
-        ViewImageTool,
-        SSHTool,
-    ]:
-        registry.register(tool_cls())
+        AskUserTool,
+        LoadToolsTool,
+    ]
+
+    # 按需层：场景专用或低频，schema 不常驻
+    ON_DEMAND = [
+        SSHTool,                 # 远程执行
+        WebSearchTool,           # 联网检索
+        WebFetchTool,            # 抓单个 URL
+        URLExtractTool,          # 批量摘链接
+        ViewImageTool,           # 看图
+        ProcessManagementTool,   # 进程管理
+        ChatSearchTool,          # 搜历史对话
+        TaskReportTool,          # 长跑任务汇报
+        DelegateTaskTool,        # 派子 agent
+        DelegateBatchTool,       # 批量派子 agent
+    ]
+
+    bus = EventBus()
+    registry = ToolRegistry(bus)
+    load_tool = None
+    for tool_cls in CORE:
+        tool = tool_cls()
+        registry.register(tool, active=True)
+        if isinstance(tool, LoadToolsTool):
+            load_tool = tool
+    for tool_cls in ON_DEMAND:
+        registry.register(tool_cls(), active=False)
+
+    if load_tool is not None:
+        load_tool.attach(registry)
     return registry
 
 
@@ -863,7 +899,8 @@ def main() -> None:
     logging.basicConfig(
         level=getattr(logging, args.log_level),
         format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-        stream=open("/tmp/nova-acp.log", "a"),  # noqa: SIM115 — log to file, not stdout
+        # 跨平台日志路径：Windows 没有 /tmp，直接 open 会让 nova-acp 启动即崩
+        stream=open(os.path.join(tempfile.gettempdir(), "nova-acp.log"), "a"),  # noqa: SIM115
     )
 
     server = ACPServer(workspace=args.workspace)

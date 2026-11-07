@@ -27,12 +27,21 @@ class ToolSource(str, Enum):
 class ToolEntry:
     """Metadata for a registered tool."""
 
-    __slots__ = ("tool", "source", "metadata")
+    __slots__ = ("tool", "source", "metadata", "active")
 
-    def __init__(self, tool: Tool, source: str = "builtin", metadata: dict | None = None):
+    def __init__(
+        self,
+        tool: Tool,
+        source: str = "builtin",
+        metadata: dict | None = None,
+        active: bool = True,
+    ):
         self.tool = tool
         self.source = source
         self.metadata = metadata or {}
+        # 未激活的工具不进 API tools 字段（不占 schema token），
+        # 但仍在注册表里可执行——模型用 load_tools 加载后才会看到它的 schema。
+        self.active = active
 
 
 class ToolRegistry:
@@ -53,6 +62,7 @@ class ToolRegistry:
         tool: Tool,
         source: str = "builtin",
         metadata: dict | None = None,
+        active: bool = True,
     ) -> None:
         """Register a tool.
 
@@ -60,8 +70,10 @@ class ToolRegistry:
             tool:     The Tool instance to register.
             source:   Where this tool comes from ('builtin', 'mcp', 'plugin').
             metadata: Optional metadata about the tool.
+            active:   False = 注册但不进 API tools 字段。模型需先 load_tools
+                      才能看到它的参数 schema（省 schema token、减少选择歧义）。
         """
-        entry = ToolEntry(tool=tool, source=source, metadata=metadata or {})
+        entry = ToolEntry(tool=tool, source=source, metadata=metadata or {}, active=active)
         name = tool.name()
 
         if name in self._entries:
@@ -94,6 +106,47 @@ class ToolRegistry:
     def list_entries(self) -> list[ToolEntry]:
         """List all tool entries with metadata."""
         return list(self._entries.values())
+
+    def list_active(self) -> list[Tool]:
+        """Tools whose schema is currently sent to the model."""
+        return [e.tool for e in self._entries.values() if e.active]
+
+    def list_inactive(self) -> list[Tool]:
+        """Registered-but-not-loaded tools (name + one-line desc only)."""
+        return [e.tool for e in self._entries.values() if not e.active]
+
+    def activate(self, names: list[str]) -> tuple[list[str], list[str]]:
+        """Turn tools on so their schema ships with the next model request.
+
+        Returns (activated, unknown). 名字写成 '*' 表示全部激活。
+        """
+        if any(n.strip() == "*" for n in names or []):
+            names = [n for n, e in self._entries.items() if not e.active]
+        activated: list[str] = []
+        unknown: list[str] = []
+        for raw in names or []:
+            name = str(raw).strip()
+            if not name or name == "*":
+                continue
+            entry = self._entries.get(name)
+            if not entry:
+                unknown.append(name)
+                continue
+            if not entry.active:
+                entry.active = True
+                activated.append(name)
+            else:
+                activated.append(name)  # 已激活也算成功，避免模型来回重试
+        if activated:
+            logger.info("Activated tools: %s", ", ".join(activated))
+        return activated, unknown
+
+    def deactivate(self, names: list[str]) -> None:
+        """Turn tools off (their schema stops shipping)."""
+        for raw in names or []:
+            entry = self._entries.get(str(raw).strip())
+            if entry:
+                entry.active = False
 
     def list_by_source(self, source: str) -> list[Tool]:
         """List tools from a specific source.
@@ -133,11 +186,15 @@ class ToolRegistry:
             summary[entry.source] = summary.get(entry.source, 0) + 1
         return summary
 
-    def to_openai_schema(self) -> list[dict]:
-        """Export all tools as OpenAI function calling schemas.
+    def to_openai_schema(self, active_only: bool = True) -> list[dict]:
+        """Export tools as OpenAI function calling schemas.
 
         Each tool is exported with its complete parameter schema so
         the model can generate correct tool calls with proper arguments.
+
+        Args:
+            active_only: True（默认）只导出已激活的工具 —— 未激活的工具
+                只留名字和一句话，等模型 load_tools 后再补全 schema。
 
         Returns:
             List of dicts in OpenAI function calling format:
@@ -145,6 +202,8 @@ class ToolRegistry:
         """
         schemas: list[dict] = []
         for entry in self._entries.values():
+            if active_only and not entry.active:
+                continue
             tool = entry.tool
             try:
                 schema = tool.to_openai_schema()
@@ -174,6 +233,17 @@ class ToolRegistry:
         entry = self._entries.get(name)
         if not entry:
             return ToolResult(content=f"Tool not found: {name}", is_error=True)
+
+        # 未加载的工具：schema 没发给模型，它不可能填对参数。明确拒绝并给出
+        # 出路，比让它带着瞎猜的参数执行一次更省一轮往返。
+        if not entry.active:
+            return ToolResult(
+                content=(
+                    f"工具 {name} 尚未加载，参数 schema 不在本次请求里。"
+                    f"先调 load_tools(names=[\"{name}\"])，下一轮再调用它。"
+                ),
+                is_error=True,
+            )
 
         tool = entry.tool
 

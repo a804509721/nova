@@ -4,6 +4,8 @@
 // 前端 <audio> 播放。不依赖 WebView 的 speechSynthesis。
 // ============================================================
 const { execFile } = require('child_process');
+const os = require('os');
+const path = require('path');
 
 // 可用中文音色（Microsoft Azure，免费）
 const VOICES = {
@@ -21,7 +23,7 @@ const CACHE_MAX = 200;
 // 通过 edge-tts CLI 生成（容器内已安装 edge-tts）
 function synthesizeViaCli(text, voiceName) {
   return new Promise((resolve, reject) => {
-    const tmpFile = '/tmp/nova-tts-' + Date.now() + '_' + Math.random().toString(36).slice(2, 8) + '.mp3';
+    const tmpFile = path.join(os.tmpdir(), 'nova-tts-' + Date.now() + '_' + Math.random().toString(36).slice(2, 8) + '.mp3');
     const args = ['--voice', voiceName, '--text', text, '--write-media', tmpFile];
     execFile('edge-tts', args, { timeout: 25000 }, (err, stdout, stderr) => {
       if (err) {

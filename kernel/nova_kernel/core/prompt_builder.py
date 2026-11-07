@@ -42,12 +42,20 @@ class PromptBuilder:
     # Public API
     # ------------------------------------------------------------------
 
-    def build(self, messages: list[Message], tools: list[Tool]) -> list[Message]:
+    def build(
+        self,
+        messages: list[Message],
+        tools: list[Tool],
+        inactive_tools: list[Tool] | None = None,
+    ) -> list[Message]:
         """Build full message list with system prompt prepended.
 
         Args:
-            messages: Conversation messages (user/assistant/tool).
-            tools:    Registered Tool objects with full schema support.
+            messages:       Conversation messages (user/assistant/tool).
+            tools:          Currently loaded Tool objects (full schema shipped).
+            inactive_tools: Registered-but-not-loaded tools. Only name + one-line
+                            description is shown, so the model knows they exist and
+                            can pull them in with load_tools.
 
         Returns:
             New list with a single system message followed by non-system messages.
@@ -79,6 +87,10 @@ class PromptBuilder:
         # 5. Tool descriptions with FULL OpenAI function calling schema
         if tools:
             system_parts.append(self._build_tools_block(tools))
+
+        # 5.5 未加载的工具：只说名字和用途，参数 schema 不占位
+        if inactive_tools:
+            system_parts.append(self._build_inactive_tools_block(inactive_tools))
 
         system_prompt = "\n\n".join(system_parts)
 
@@ -372,6 +384,28 @@ class PromptBuilder:
         )
 
         return header + "\n".join(tool_entries)
+
+    def _build_inactive_tools_block(self, tools: list[Tool]) -> str:
+        """列出"已注册但没加载"的工具——只有名字和一句话。
+
+        为什么不给 schema：完整 schema 每轮都在 API tools 字段里下发，未加载的
+        工具不该占这份固定开销。模型看到名字知道"还有这个能力"，需要时调
+        load_tools 拉起来，下一轮就有 schema 了。
+        """
+        lines: list[str] = []
+        for tool in tools:
+            desc = (tool.description() or "").strip().split("\n")[0]
+            if len(desc) > 100:
+                desc = desc[:100].rstrip() + "…"
+            lines.append(f"- **{tool.name()}**: {desc}")
+        names = ", ".join(t.name() for t in tools)
+        return (
+            "## 未加载的工具\n\n"
+            "下列工具已注册但**尚未加载**，参数 schema 不在本次请求里，现在直接调用会失败。"
+            "需要时先调 `load_tools`（names 传工具名），下一轮即可正常调用。\n"
+            "可用名字：" + names + "\n\n"
+            + "\n".join(lines)
+        )
 
     @staticmethod
     def _summarize_params(params: dict) -> str:

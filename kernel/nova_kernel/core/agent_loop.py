@@ -557,7 +557,7 @@ class AgentRunLoop:
         await self._maybe_compress()
 
         # Build full message list with system prompt
-        full_messages = self.prompt_builder.build(self.messages, self.tools.list_tools())
+        full_messages = self._build_full_messages()
 
         await self.event_bus.emit_async(EventBus.AGENT_START, {"input": user_input})
 
@@ -613,7 +613,7 @@ class AgentRunLoop:
                     f"模型请求失败，{delay:.0f}s 后重试（{self._consecutive_errors}/{self._max_consecutive_errors}）：{e}"
                 )
                 await asyncio.sleep(delay)
-                full_messages = self.prompt_builder.build(self.messages, self.tools.list_tools())
+                full_messages = self._build_full_messages()
                 continue
 
             # Success — reset error counter
@@ -658,7 +658,7 @@ class AgentRunLoop:
                     logger.warning("No tool calls for %d turns, injecting warning", self._healer._no_tool_call_count)
                     # 注意：警告只作为内部 user 消息注入上下文，不再 yield 给用户
                     self.messages.append(Message(role=Role.USER, content=no_tool_warning))
-                    full_messages = self.prompt_builder.build(self.messages, self.tools.list_tools())
+                    full_messages = self._build_full_messages()
                     continue  # Let agent try with the warning (one chance only)
                 break
 
@@ -785,11 +785,11 @@ class AgentRunLoop:
                     })
 
             # Rebuild messages for next iteration
-            full_messages = self.prompt_builder.build(self.messages, self.tools.list_tools())
+            full_messages = self._build_full_messages()
 
             # Context compression if needed
             await self._maybe_compress()
-            full_messages = self.prompt_builder.build(self.messages, self.tools.list_tools())
+            full_messages = self._build_full_messages()
 
             # Checkpoint: persist progress so a crash mid-run can resume
             # from the last completed iteration instead of starting over.
@@ -879,6 +879,20 @@ class AgentRunLoop:
     # ------------------------------------------------------------------
     # Context Compression
     # ------------------------------------------------------------------
+
+    def _build_full_messages(self) -> list[Message]:
+        """统一入口：已加载工具给完整 schema，未加载工具只给名字。
+
+        每轮都重算，所以模型 load_tools 之后下一轮立刻能看到新工具的 schema。
+        """
+        tools = self.tools
+        if hasattr(tools, "list_active"):
+            active = tools.list_active()
+            inactive = tools.list_inactive()
+        else:  # 兼容只实现了 list_tools 的旧/mock 注册表
+            active = tools.list_tools() if hasattr(tools, "list_tools") else tools
+            inactive = []
+        return self.prompt_builder.build(self.messages, active, inactive_tools=inactive)
 
     async def _maybe_compress(self) -> None:
         """Compress context if approaching threshold."""

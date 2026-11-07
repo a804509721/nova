@@ -451,7 +451,9 @@ class ShellTool(Tool):
         if background:
             return self._run_background(_substitute_secrets(command, context), workdir, use_pty)
         else:
-            return await self._run_foreground(command, workdir, timeout, extra_env, use_pty)
+            return await self._run_foreground(
+                command, workdir, timeout, extra_env, use_pty, context
+            )
 
     def _run_background(self, command: str, workdir: str, use_pty: bool) -> ToolResult:
         """Run a command in the background."""
@@ -481,7 +483,7 @@ class ShellTool(Tool):
 
     async def _run_foreground(
         self, command: str, workdir: str, timeout: int,
-        extra_env: dict, use_pty: bool
+        extra_env: dict, use_pty: bool, context: dict | None = None
     ) -> ToolResult:
         """Run a command in the foreground with timeout.
 

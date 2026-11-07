@@ -30,6 +30,7 @@ from nova_kernel.tools.ask_user_tool import AskUserTool
 from nova_kernel.tools.plan_tool import UpdatePlanTool
 from nova_kernel.tools.view_image_tool import ViewImageTool
 from nova_kernel.tools.ssh_tool import SSHTool
+from nova_kernel.tools.load_tools_tool import LoadToolsTool
 
 __all__ = [
     # File tools
@@ -55,6 +56,8 @@ __all__ = [
     "ViewImageTool",
     # Remote
     "SSHTool",
+    # Tool loading (Tool Search 简化版)
+    "LoadToolsTool",
     # Web
     "WebSearchTool",
     "WebFetchTool",

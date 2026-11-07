@@ -33,6 +33,7 @@ dependencies = [
     "pydantic>=2.0",
     "openai>=1.50",
     "mcp>=1.0",
+    "paramiko>=3.4",  # tools/ssh_tool.py（ssh_exec）运行时导入，缺了该工具直接不可用
 ]
 
 [project.optional-dependencies]
