@@ -78,7 +78,18 @@ class AskUserTool(Tool):
     _CREDENTIAL_HINTS = ("密码", "口令", "凭据", "password", "passphrase", "token", "api key", "secret")
 
     @classmethod
-    def _looks_like_credential(cls, question: str) -> bool:
+    def _looks_like_credential(cls, question: str, options: list[str] | None = None) -> bool:
+        """问题本身像不像在要凭据（模型忘了传 secret=true 时的兜底）。
+
+        两个坑都要避开：
+        1. 原来只扫 question，不看 options —— "用哪种认证方式？密码/私钥" 这种
+           问题里带"密码"二字，就被判成要凭据。
+        2. 带 options 的问题永远是选择题，答案是选项之一，不可能是口令。
+           选择题被渲染成密码框，选项直接消失，用户根本没法点。
+        所以：只要有选项，一律不算凭据提问。
+        """
+        if options:
+            return False
         q = str(question or "").lower()
         return any(h in q for h in cls._CREDENTIAL_HINTS)
 
@@ -97,8 +108,8 @@ class AskUserTool(Tool):
 
         try:
             # 模型有时会忘了传 secret=true。问题本身在问凭据的话强制走密码框，
-            # 否则明文回答会直接进对话记录。
-            secret = bool(args.get("secret")) or self._looks_like_credential(question)
+            # 否则明文回答会直接进对话记录。带选项的问题不在此列。
+            secret = bool(args.get("secret")) or self._looks_like_credential(question, options)
             answer = await ask(question, options, secret=secret)
         except TypeError:
             # 旧回调不认识 secret 参数

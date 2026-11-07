@@ -220,17 +220,27 @@ def _compile_patterns(patterns: list[str] | None) -> list[re.Pattern[str]]:
 
 
 def _make_approval_guard(
-    server: "ACPServer", mode: str, patterns: list[str] | None, stream_id: str | None = None
+    server: "ACPServer",
+    mode: str,
+    patterns: list[str] | None,
+    stream_id: str | None = None,
+    tool_lookup: Any = None,
 ):
     """Build an approval callback by mode.
 
-    - danger: 命中关键词的工具调用 → 弹窗询问客户端（交互审批）；未命中直接放行
+    - danger: 命中关键词 → 弹窗；未命中但工具声明 approval_level=always → 也弹窗；
+              其余直接放行
     - all:    所有工具调用都弹窗询问客户端
+    - deny:   命中关键词直接拒绝（旧语义，不询问）
     询问走 JSON-RPC 双向请求 chat/approvalRequest，客户端超时/不支持 → 拒绝。
+
+    `tool_lookup(name)` 用来查工具的 approval_level 声明。没有它的时候退化回
+    纯关键词判定——那正是之前 ssh_exec 被无声放行的原因。
     """
     compiled = _compile_patterns(patterns)
 
     async def _guard(tool_call: Any) -> bool:
+        tool_name = getattr(tool_call, "name", "?")
         try:
             blob = json.dumps(getattr(tool_call, "arguments", {}), ensure_ascii=False)
         except Exception:
@@ -240,21 +250,36 @@ def _make_approval_guard(
             if regex.search(blob):
                 hit = regex.pattern
                 break
-        if mode == "danger" and hit is None:
-            return True
+
+        # 工具自己的门槛声明：always 的工具不能靠"没命中关键词"逃掉审批
+        level = "danger"
+        if tool_lookup is not None:
+            try:
+                tool = tool_lookup(tool_name)
+                if tool is not None:
+                    level = tool.approval_level()
+            except Exception:
+                logger.debug("approval_level lookup failed for %s", tool_name, exc_info=True)
+
         if mode == "deny":
             return hit is None  # 旧语义：命中直接拒绝，不询问
+        if mode == "danger" and hit is None and level != "always":
+            return True
+        # always 级工具：授权单位是"这个工具"，不是"这条命令"。
+        # 否则用户点了"永久允许"，下一条命令参数一变又要重问。
+        grant_hit = hit or (f"tool:{tool_name}" if level == "always" else None)
         allowed = await server._ask_client_approval(
-            getattr(tool_call, "name", "?"), getattr(tool_call, "arguments", {}), hit, stream_id
+            tool_name, getattr(tool_call, "arguments", {}), grant_hit, stream_id
         )
         if not allowed:
             logger.warning(
-                "Tool %s not approved (mode=%s, hit=%s)",
-                getattr(tool_call, "name", "?"), mode, hit,
+                "Tool %s not approved (mode=%s, hit=%s, level=%s)",
+                tool_name, mode, grant_hit, level,
             )
         return allowed
 
     return _guard
+
 
 
 class ACPServer:
@@ -353,21 +378,53 @@ class ACPServer:
         agent = AgentRunLoop(provider, self._tools, event_bus, memory, config)
         if event_sink is not None:
             agent.set_event_callback(event_sink)
-        # 审批模式：all=全部工具调用都询问；danger=命中关键词才询问；none=全部放行
+        # 审批模式：all=全部工具调用都询问；danger=命中关键词或工具要求 always 才询问
+        tool_lookup = self._tools.get
         if approval_mode == "all":
             config.approve_all = True
-            agent.set_approval_callback(_make_approval_guard(self, "all", deny_patterns, approval_stream))
+            agent.set_approval_callback(
+                _make_approval_guard(self, "all", deny_patterns, approval_stream, tool_lookup)
+            )
         elif approval_mode == "danger":
-            agent.set_approval_callback(_make_approval_guard(self, "danger", deny_patterns, approval_stream))
+            agent.set_approval_callback(
+                _make_approval_guard(self, "danger", deny_patterns, approval_stream, tool_lookup)
+            )
         elif deny_patterns:
             # 兼容旧调用：只传了 denyPatterns → 命中即拒绝（原 deny guard 行为）
-            agent.set_approval_callback(_make_approval_guard(self, "deny", deny_patterns))
+            agent.set_approval_callback(
+                _make_approval_guard(self, "deny", deny_patterns, None, tool_lookup)
+            )
         # ask_user 阻塞提问通道：无条件注册（工具自身判断环境是否支持）
         # secrets：本 run 的凭据保险箱——ask_user(secret) 收到的明文存这里，
         # 对话/落盘只见 <SECRET_n> 占位符，工具执行时才替换。run 结束随 agent 丢弃。
-        async def _ask_user_via_rpc(question: str, options: list[str], secret: bool = False):
-            return await self._ask_client_input(question, options, approval_stream, secret=secret)
+        async def _ask_user_via_rpc(question: str, options: list[str], secret: bool = False,
+                                    **extra: Any):
+            return await self._ask_client_input(
+                question, options, approval_stream, secret=secret, **extra
+            )
         agent.set_user_input_callback(_ask_user_via_rpc)
+
+        # 凭据钥匙串：一次授权，之后工具自己取，不再问人。
+        # 凭据在这一层（而不是模型那一层）被取用，所以明文根本不进对话。
+        from nova_kernel.core.credential_store import get_store
+
+        cred_store = get_store(self.workspace)
+
+        async def _request_credential(target: str, hint: str = "", kind: str = "password"):
+            """工具在执行中途索要凭据。返回 {'kind','value'} 或 None。"""
+            question = (
+                f"需要 {target} 的凭据才能继续。"
+                + (f"{hint}" if hint else "")
+                + "\\n提交后我会存进本项目的凭据库，以后连这个目标不再问你要。"
+            )
+            answer = await self._ask_client_input(
+                question, [], approval_stream,
+                secret=True, target=target, reason="credential",
+            )
+            if answer is None or str(answer).strip() == "":
+                return None
+            return {"kind": kind or "password", "value": str(answer)}
+
         # update_plan：计划清单实时推送前端
         async def _push_plan(steps):
             await self._send_notification("chat/plan", {"streamId": approval_stream, "steps": steps})
@@ -380,7 +437,14 @@ class ACPServer:
                 content=f"[用户提供的图片：{path}]",
                 images=[data_url],
             ))
-        agent.set_tool_context_extra({"append_image": _append_image, "secrets": {}})
+        agent.set_tool_context_extra({
+            "append_image": _append_image,
+            "secrets": {},
+            "credentials": cred_store,
+            "request_credential": _request_credential,
+            # 本次运行内认证失败过的目标：共享可变集合，避免模型换个密码反复问人
+            "credential_failures": set(),
+        })
         return agent
 
     # ── Request dispatch ──────────────────────────────────────────────
@@ -774,12 +838,13 @@ class ACPServer:
 
     async def _ask_client_input(
         self, question: str, options: list[str], stream_id: str | None = None,
-        secret: bool = False,
+        secret: bool = False, target: str = "", reason: str = "",
     ):
         """向客户端发起阻塞式提问（ask_user 工具），等待文本回答。
 
         超时 300s 或客户端不支持 → 返回 None（工具层降级为"用户未回答"）。
         secret=True 时 UI 显示密码框，回答仍是明文（仅在内存链路上），脱敏由工具层做。
+        target/reason 给前端补上下文——只弹一个空密码框，用户不知道自己为什么被问。
         """
         if not getattr(self, "_client_rpc_ok", False):
             return None
@@ -798,6 +863,8 @@ class ACPServer:
                     "options": options or [],
                     "streamId": stream_id,
                     "secret": secret,
+                    "target": target,
+                    "reason": reason,
                 },
             })
             return await asyncio.wait_for(fut, timeout=300)

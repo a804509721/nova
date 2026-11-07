@@ -597,6 +597,8 @@ ${prompt}`;
         type: 'askUser', id: aid, convId,
         question: info.question || '', options: info.options || [],
         secret: !!info.secret,
+        // 凭据类弹框要带上"连哪台机器、为什么问"，否则用户只看到一个空密码框
+        target: info.target || '', reason: info.reason || '',
         timeoutMs: ASKUSER_TIMEOUT_MS,
       });
       setTimeout(() => {

@@ -455,6 +455,8 @@ textarea::placeholder{color:var(--muted2)}
 .apprbox .ab .abl{font-size:10px;color:var(--muted);margin-bottom:4px}
 .appr-prompt{background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:10px;font-size:12px;line-height:1.6;max-height:130px;overflow:auto;white-space:pre-wrap;word-break:break-all}
 .appr-key{color:#e5484d;font-weight:700}
+/* 凭据弹框里显示"给哪个目标授权"，用户不该面对一个没有上下文的空密码框 */
+.asktarget{display:inline-block;font-family:var(--mono,monospace);font-size:12px;font-weight:700;color:var(--text);background:var(--bg3,rgba(0,0,0,.04));border:1px solid var(--border);border-radius:8px;padding:4px 9px}
 .skillrow{display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--border)}
 .skillrow:last-child{border:none}
 .skillrow .skn{flex:1;font-size:13px;font-weight:600}

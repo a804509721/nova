@@ -192,6 +192,8 @@ Python 测试只用标准库，不需要装 pytest。
 - `~/.hermes/.env` 里的密钥只进内存密钥表，不注入 `process.env`，因此不会一路继承给内核及其 spawn 的 shell 命令。确实需要全局环境变量时设 `NOVA_LOAD_ENV_FILE=1`。
 - 内核进程只继承 `KERNEL_ENV_KEYS` 白名单里的环境变量（`nova-kernel.adapter.js`）。
 - 文件工具默认锁在工作区内（`NOVA_WORKSPACE` 由外壳按当前项目注入）；越界需显式 `NOVA_ALLOW_OUTSIDE_WORKSPACE=1`。
+- **远程凭据不落在对话里**：`ssh_exec` 需要口令时自己向用户要一次（弹框带目标上下文），拿到后存进项目凭据钥匙串 `<workspace>/.nova/credentials.json`，明文用 Fernet 加密（主密钥在 `~/.nova/master.key`，与工作区分离），之后连同一个目标不再问。对话、事件流、工具参数里都只有目标名，没有口令。认证失败会当场作废该条凭据（否则就变成"永远连不上且不再问人"）。`.nova/` 已列入 `.gitignore`；要清空就删这个文件（删主密钥等于作废全部条目）。
+- `ssh_exec` 的审批门槛是 **always**：出网 + 在别人机器上执行，不能靠"参数里没有危险词"放行。首次弹窗可点「本会话允许 / 永久允许」，之后不再打断。
 
 **环境变量速查**
 
@@ -209,6 +211,7 @@ Python 测试只用标准库，不需要装 pytest。
 **待处理项**
 
 - ⚠️ 历史遗留：早期版本曾把含真实 key 的 `models.json.bak` 提交进仓库（提交 `94b1649`，现已移出跟踪并补 `.gitignore`）。Git 历史对象仍在，请在服务商处**吊销并更换对应 API key**；若要把仓库转公开或分享给别人，先清理历史（例：`git filter-repo --path apps/shell/models.json.bak --invert-paths` 后强推，会改写全部 commit，需所有克隆方重新克隆）。
+- ⚠️ 同类问题第二处：`backups/`（运行期自动备份）曾原样带进 `apps/shell/models.json`（含明文 key）与 `sessions.db`（真实对话）。现已加 `.gitignore` 并从索引移除，**但历史提交里仍能翻到**，处理方式同上：轮换 key + `git filter-repo --path backups --invert-paths`。根因是备份逻辑复制的是"已忽略文件"的物理副本，绕过 `.gitignore`——备份目录一律不许入库。
 - `nova` 的 remote URL 内嵌过账号凭据，建议改成干净 URL + credential helper（`~/.git-credentials` 已按域名存有令牌，改完即可正常拉取）。
 
 ## License

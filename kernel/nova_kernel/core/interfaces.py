@@ -149,6 +149,21 @@ class Tool(ABC):
         """Whether this tool needs user approval before execution"""
         return False
 
+    def approval_level(self) -> str:
+        """审批门槛（在 needs_approval() 之上再分一层）。
+
+        needs_approval() 只回答"愿不愿意进审批通道"，但通道里到底问不问，
+        是审批守卫按关键词决定的。于是像 ssh_exec 这种"出网 + 远程执行"的工具，
+        声明了 needs_approval=True 依然可能一声不响直接连服务器。
+
+        - "danger"：进通道，命中危险关键词才打断（默认，适合 shell/写文件）
+        - "always"：进通道，每次都问，无视关键词（适合出网、远程执行、破坏性操作）
+        - "never" ：不进通道
+
+        守卫按 tri-state 决定，工具自己的声明不会再被无声吃掉。
+        """
+        return "danger" if self.needs_approval() else "never"
+
     def to_openai_schema(self) -> dict:
         """Convert to OpenAI function calling schema"""
         return {

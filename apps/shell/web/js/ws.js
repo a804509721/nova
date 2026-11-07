@@ -53,7 +53,11 @@ function showAskUser(m){
   const opts=(m.options||[]).map(o=>'<button class="btn askopt" data-v="'+esc(o)+'">'+esc(o)+'</button>').join('');
   if(m.secret){
     // 密码类提问：密码框，回答只经内存通道送回内核，不显示、不回显
-    openModal('🔐 Nova 需要凭据',
+    // target 是"要连的目标"，让用户知道自己在给谁授权，而不是盲输口令
+    const targetLine=m.target?'<div class="asktarget">🎯 '+esc(m.target)+'</div>':'';
+    const isCred=m.reason==='credential';
+    openModal(isCred?'🔐 需要一次授权':'🔐 Nova 需要凭据',
+      (targetLine?'<div class="appr-prompt" style="margin-bottom:8px">'+targetLine+'</div>':'')+
       '<div class="appr-prompt" style="margin-bottom:12px">'+esc(m.question||'')+'</div>'+
       '<input id="askInput" type="password" class="askinput" autocomplete="off" placeholder="输入密码 / 密钥口令（输入不可见，不会写入对话记录）">',
       '<button class="btn" id="askSkip">跳过</button>'+

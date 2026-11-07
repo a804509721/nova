@@ -10,6 +10,12 @@ data/
 workspace/
 *.log
 
+# 凭据钥匙串（密文 + 主密钥都在，绝不入库）
+.nova/
+
+# 运行期备份：会原样带上被 ignore 的 models.json / sessions.db
+backups/
+
 # 本地配置与密钥
 .env
 .env.local

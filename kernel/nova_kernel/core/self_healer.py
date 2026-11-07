@@ -343,6 +343,13 @@ class SelfHealer:
 
                 # Check if result is an error
                 if hasattr(result, 'is_error') and result.is_error:
+                    # 工具显式声明不可重试：比在报错文本里猜关键词可靠得多。
+                    # （现场案例：ssh 凭据被拒后返回"不要再重试同样的登录"，
+                    #   文案里没有任何已知关键词，于是被重试两次，每次都弹一次审批）
+                    if bool((getattr(result, "metadata", None) or {}).get("no_retry")):
+                        self._record_error(name, result.content, ErrorSeverity.TOOL_FAILURE)
+                        return result, False
+
                     severity = ErrorSeverity.classify(result.content)
 
                     if severity == ErrorSeverity.FATAL:
