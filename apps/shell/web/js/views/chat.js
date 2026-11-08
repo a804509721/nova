@@ -222,12 +222,17 @@ export function addTool(t){
 }
 
 /* ===== 工具调用卡片（结构化）：展示 agent 正在调用的工具 + 参数 + 输出 ===== */
+function tcIcon(status){
+  if(status==='running')return '<span class="tc-spin">◌</span>';
+  if(status==='error')return '<span class="tc-ok tc-bad">✗</span>';
+  return '<span class="tc-ok">✓</span>';
+}
 function buildToolCard(tc){
   const d=document.createElement('div');
   d.className='msg toolcard'+(tc.status==='running'?' running':' done');
   if(tc.id)d.dataset.toolId=tc.id;
   const toolName=esc(tc.tool||'tool');
-  const statusIcon=tc.status==='running'?'<span class="tc-spin">◌</span>':'<span class="tc-ok">✓</span>';
+  const statusIcon=tcIcon(tc.status);
   d.innerHTML=`
     <button class="tc-head" type="button">
       <span class="tc-icon">${statusIcon}</span>
@@ -256,7 +261,7 @@ export function addToolCall(tc){
   if(existing){
     card.className='msg toolcard'+(tc.status==='running'?' running':' done');
     const icon=card.querySelector('.tc-icon');
-    if(icon)icon.innerHTML=tc.status==='running'?'<span class="tc-spin">◌</span>':'<span class="tc-ok">✓</span>';
+    if(icon)icon.innerHTML=tcIcon(tc.status);
     const name=card.querySelector('.tc-name');
     if(name)name.textContent=tc.tool||'tool';
     const secs=card.querySelectorAll('.tc-pre');

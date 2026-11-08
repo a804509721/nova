@@ -248,9 +248,13 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         }
         return;
       } else if (msg.type === 'stop') {
-        if (msg.convId) agents.stopTask(msg.convId); else killProc();
-        safeSend(ws, { type: 'error', text: '已停止' });
-        safeSend(ws, { type: 'done', mode: 'agent', rc: -1, elapsed: '0' });
+        const stopConv = msg.convId || null;
+        if (!stopConv) { killProc(); safeSend(ws, { type: 'error', text: '已停止' }); return; }
+        const had = typeof agents.isRunning === 'function' ? agents.isRunning(stopConv) : true;
+        agents.stopTask(stopConv);
+        // 真在跑的时候，收尾（落库「⏹ 已停止」+ done 事件 + 解锁会话）统一由 doneCb 发，
+        // 这里再补一条红色 ✗ 已停止只会让一次点击刷出两行红字。
+        if (!had) safeSend(ws, { type: 'done', mode: 'agent', rc: 0, convId: stopConv });
       } else if (msg.type === 'running') {
         // 查询当前所有运行中的任务（看板用）
         safeSend(ws, { type: 'running_list', list: agents.getRunning() });

@@ -463,6 +463,8 @@ body.panel-hidden .convpanel.glass-panel{display:none}
 .msg.toolcard .tc-head:hover{background:var(--bg3)}
 .msg.toolcard .tc-name{font-size:11px;color:var(--text);font-weight:650}
 .msg.toolcard .tc-ok{color:var(--accent2)}
+/* 失败/被中断的工具：图标别再用"成功绿"，否则停止后一排 ✓ 看着像跑完了 */
+.msg.toolcard .tc-ok.tc-bad{color:var(--danger)}
 .msg.toolcard .tc-icon{color:var(--accent2)}
 .msg.toolcard .tc-body{border-top:1px solid var(--border-soft);font-size:10.5px}
 .msg.toolcard .tc-pre{

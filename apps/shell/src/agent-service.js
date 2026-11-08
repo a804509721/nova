@@ -319,8 +319,8 @@ ${prompt}`;
   // ===== nova-kernel 执行器（独立 Python 内核，走 ACP JSON-RPC over stdio）=====
   // 不把内核代码搬进 Nova 的进程：nova-kernel 崩了只死一个执行器，还能部署到远程节点。
   const novaKernel = createNovaKernelAdapter({ config, utils, getApprovals: () => skills.getApprovals(), storeV2, emitEvent: store.emitEvent });
-  registerAgent('nova-kernel', (mc, p, d, t, tc, o, conv, dh, ws, au) =>
-    novaKernel.run(mc, p, d, t, tc, o, conv, dh, ws, au));
+  registerAgent('nova-kernel', (mc, p, d, t, tc, o, conv, dh, ws, au, thinking) =>
+    novaKernel.run(mc, p, d, t, tc, o, conv, dh, ws, au, thinking));
 
   // 统一执行：查注册表，未知 type 回退默认 agent
   function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, askUserHandler, onThinking) {
@@ -421,7 +421,34 @@ ${prompt}`;
   function trackTask(convId, info, cancel) { runningTasks.set(convId, { cancel, info: { ...info, startedAt: Date.now(), lastActivity: Date.now() } }); }
   function touchTask(convId) { const t = runningTasks.get(convId); if (t) t.info.lastActivity = Date.now(); }
   function untrackTask(convId) { runningTasks.delete(convId); }
-  function stopTask(convId) { const t = runningTasks.get(convId); if (t) { try { t.cancel(); } catch {} } }
+  function stopTask(convId) {
+    const t = runningTasks.get(convId);
+    if (t) { try { t.cancel('⏹ 已停止'); } catch {} }
+    // 兜底解锁：会话锁（runningConvs）只在 doneCb 里释放，执行器一旦没回 done
+    // （适配器提前置 finished / 子进程僵死 / 回调抛异常），这个会话就永久卡在
+    // 「上一条任务还没跑完」，用户点多少次停止都没用。这里给 2.5s 宽限，
+    // 到期还没解锁就强制放开，宁可多一次并发也不让会话报废。
+    const timer = setTimeout(() => releaseStuckConv(convId), 2500);
+    timer.unref && timer.unref();
+  }
+  function releaseStuckConv(convId) {
+    if (!convId || !runningConvs.has(convId)) return;
+    console.log('[agent] stop 兜底：convId=' + convId + ' 执行器未回 done，强制解锁');
+    runningConvs.delete(convId);
+    untrackTask(convId);
+    try {
+      store.setConversationStatus(convId, 'done');
+      store.appendMessage(convId, {
+        role: 'assistant', content: '⏹ 已停止（执行器没有回确认，已强制解锁本会话，可直接发新消息）',
+        at: Date.now(), model: 'system', mode: 'system', rc: -1,
+      });
+      if (typeof broadcast === 'function') {
+        broadcast({ type: 'chat_msg', convId, role: 'assistant', model: 'system', mode: 'system', text: '⏹ 已停止（执行器没有回确认，已强制解锁本会话，可直接发新消息）' });
+        broadcast({ type: 'done', mode: 'agent', rc: -1, elapsed: '0', convId });
+      }
+    } catch {}
+  }
+  function isRunning(convId) { return runningConvs.has(convId); }
 
   // ===== 看门狗：交互式任务超时无任何输出（内核冻结/网络挂死）自动收尾 =====
   // longrun/task 型任务有自己的轮次心跳与兜底，不在此管辖。
@@ -433,20 +460,12 @@ ${prompt}`;
       if (t.info.type !== 'agent') continue;
       if (now - (t.info.lastActivity || t.info.startedAt) < STALL_MS) continue;
       console.log('[watchdog] convId=' + convId + ' 超过 ' + MIN + ' 分钟无任何活动，强制收尾');
-      try { t.cancel('✗ 任务超过 ' + MIN + ' 分钟无响应（内核可能已冻结），已自动终止'); } catch {}
-      runningConvs.delete(convId);
-      untrackTask(convId);
-      try {
-        store.setConversationStatus(convId, 'failed');
-        store.appendMessage(convId, {
-          role: 'assistant', at: Date.now(), model: 'system', mode: 'system', rc: -1,
-          content: '⏱ 该任务超过 ' + MIN + ' 分钟没有任何输出，看门狗已自动终止。通常是网络或内核卡死所致，可直接重发任务重试。',
-        });
-        store.addNotification('system', '任务已终止', '超过 ' + MIN + ' 分钟无响应，看门狗自动收尾', convId);
-        if (typeof broadcast === 'function') {
-          broadcast({ type: 'chat_msg', convId, role: 'assistant', model: 'system', mode: 'system', text: '⏱ 该任务超过 ' + MIN + ' 分钟没有任何输出，看门狗已自动终止。通常是网络或内核卡死所致，可直接重发任务重试。' });
-        }
-      } catch {}
+      // 交给 cancel 走统一收尾（落库 + done + 通知都归 doneCb），这里不再自己补消息，
+      // 否则同一 run 会出现两条「已终止」。cancel 没走通才用兜底强解。
+      const note = '✗ 超过 ' + MIN + ' 分钟没有任何输出（网络或内核可能卡死），已自动终止，可直接重发任务重试。';
+      let ok = false;
+      try { t.cancel(note); ok = true; } catch {}
+      if (!ok || runningConvs.has(convId)) releaseStuckConv(convId);
     }
   }, 60 * 1000).unref();
   function getRunning() {
@@ -637,7 +656,7 @@ function startRun(ws, modelCfg, prompt, convId) {
     // 并发锁：同会话已完成上一条任务前，忽略新消息(避免抢同一 codex 会话)
     if (convId && runningConvs.has(convId)) {
       console.log('[agent] convId=' + convId + ' 正在运行，忽略并发消息');
-      safeSend(ws, { type: 'error', text: '上一条任务还没跑完，请等它结束再发。', convId });
+      safeSend(ws, { type: 'error', text: '上一条任务还没跑完，请先点 ⏹ 停止它，或等它结束再发。', convId });
       return { rejected: true, cancel() {} }; // 显式标记被拒，调度方（如 longrun）可识别重试
     }
     runningConvs.add(convId);
@@ -658,33 +677,36 @@ function startRun(ws, modelCfg, prompt, convId) {
     let liveText = '';
     let lastActivity = Date.now();
     let lastErr = ''; // 本次 run 最后一条错误（工具失败/异常退出），run.end 随行入账
-    const flushAssistant = (code = 0, elapsed = '') => {
+    const flushAssistant = (code = 0, elapsed = '', note = '') => {
       const hasLiveText = !!liveText;
-      const needsFailureNote = code !== 0 && !full;
-      if (hasLiveText || needsFailureNote) {
+      const needsFailureNote = code !== 0 && !full && !note;
+      if (hasLiveText || needsFailureNote || note) {
+        // 用户主动停止时不要报「进程异常退出」——那不是异常，是用户按了停止
+        const content = liveText
+          ? (note ? liveText + '\n\n' + note : liveText)
+          : (note || '（进程异常退出，没有文本输出）');
         store.appendMessage(convId, {
           role: 'assistant',
-          content: liveText || '（进程异常退出，没有文本输出）',
+          content,
           at: Date.now(), model: modelCfg.id, mode: 'agent', rc: code, elapsed
         });
-      }
-      if (hasLiveText || needsFailureNote) {
         liveText = '';
         safeSend(ws, { type: 'assistant_flush', convId });
       }
     };
-    const doneCb = (code, elapsed) => {
+    const doneCb = (code, elapsed, extra) => {
       runningConvs.delete(convId);
+      const stopNote = (extra && extra.stopped) ? (extra.note || '⏹ 已停止') : '';
       try { clearInterval(heartbeat); } catch {}
-      console.log(`[agent] doneCb model=${modelCfg.id} code=${code} elapsed=${elapsed}`);
+      console.log(`[agent] doneCb model=${modelCfg.id} code=${code} elapsed=${elapsed}${stopNote ? ' stopped' : ''}`);
       try {
         untrackTask(convId);
-        flushAssistant(code, elapsed);
-        store.setConversationStatus(convId, code === 0 ? 'done' : 'failed');
+        flushAssistant(code, elapsed, stopNote);
+        store.setConversationStatus(convId, (code === 0 || stopNote) ? 'done' : 'failed');
         emitRun('run.end', convId, {
           runId, model: modelCfg.id, mode: 'agent',
-          rc: code, elapsed, ok: code === 0,
-          reason: code === 0 ? null : (lastErr || ('exit=' + code)),
+          rc: code, elapsed, ok: code === 0 || !!stopNote,
+          reason: code === 0 ? null : (stopNote || lastErr || ('exit=' + code)),
         });
         if (code === 0) {
           const d = wroteFiles ? projectDiff(diffDir, diffBase) : null;
@@ -693,8 +715,10 @@ function startRun(ws, modelCfg, prompt, convId) {
             safeSend(ws, { type: 'diff', convId });
           }
         }
-        const notif = store.addNotification('task', code === 0 ? '任务完成' : '任务失败', String(prompt || '').slice(0, 30) + (code === 0 ? ' ✓' : ' ✗'), convId);
-        safeSend(ws, { type: 'done', mode: 'agent', rc: code, elapsed, convId, reason: code === 0 ? undefined : (lastErr || undefined) });
+        const notif = store.addNotification('task',
+          code === 0 ? '任务完成' : (stopNote ? '任务已停止' : '任务失败'),
+          String(prompt || '').slice(0, 30) + (code === 0 ? ' ✓' : (stopNote ? ' ⏹' : ' ✗')), convId);
+        safeSend(ws, { type: 'done', mode: 'agent', rc: code, elapsed, convId, reason: (code === 0 ? undefined : (stopNote || lastErr || undefined)) });
         console.log('[agent] doneCb sent done');
         safeSend(ws, { type: 'notify', notif });
       } catch (e) {
@@ -764,7 +788,7 @@ function startRun(ws, modelCfg, prompt, convId) {
       });
     };
     const proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler, askHandler, thinkingCb);
-    trackTask(convId, { model: modelCfg.id, type: 'agent', prompt: String(prompt).slice(0, 40) }, () => { try { proc && proc.cancel ? proc.cancel() : proc.kill('SIGTERM'); } catch {} });
+    trackTask(convId, { model: modelCfg.id, type: 'agent', prompt: String(prompt).slice(0, 40) }, (reason) => { try { proc && proc.cancel ? proc.cancel(reason) : proc.kill('SIGTERM'); } catch {} });
     return proc;
   }
 
@@ -930,7 +954,7 @@ dpp = `【群聊寒暄】用户向大家问好。请以「${mc.name || mc.id}」
   return {
     runCodex, runHermes, buildContext, buildDiscussPrompt, startRun,
     runOneRequest, runRelay, runDiscuss, stopDiscuss, pendingApprovals, pendingAskUsers,
-    stopTask, getRunning, projectDiff, dispatchRun, registerAgent,
+    stopTask, getRunning, isRunning, projectDiff, dispatchRun, registerAgent,
     approvalGrants: { list: readGrants, clear: () => writeGrants({ always: [], sessions: {} }), check: checkGrant },
   };
 };

@@ -27,7 +27,7 @@ const path = require('path');
 
 // ---- JSON-RPC over stdio 的极简客户端 ----
 class AcpClient {
-  constructor({ bin, cwd, env }) {
+  constructor({ bin, args, cwd, env }) {
     this.bin = bin;
     this.cwd = cwd;
     this.alive = true;
@@ -39,7 +39,7 @@ class AcpClient {
     this.inited = null;
     this.seq = 0;
 
-    this.proc = spawn(bin, [], {
+    this.proc = spawn(bin, args || [], {
       cwd,
       env,
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -60,12 +60,17 @@ class AcpClient {
     this.proc.on('error', (err) => {
       this.alive = false;
       this._failAll('nova-acp 启动失败: ' + err.message);
+      // 进程起不来同样要收尾名下的 run，否则会话永远"运行中"
+      if (typeof this.onExit === 'function') { try { this.onExit(err); } catch {} }
     });
 
     this.proc.on('exit', (code, signal) => {
       this.alive = false;
       const reason = this.stderrTail.trim().split('\n').slice(-3).join(' | ') || `exit ${code}${signal ? ' ' + signal : ''}`;
       this._failAll('nova-acp 已退出: ' + reason);
+      // 已在跑的 stream 不会因为 pending 请求被拒而收尾（它的 chat/stream 早就返回了），
+      // 必须显式把 activeRuns 里的 run 全部 cancelled，否则前端一直显示运行中。
+      if (typeof this.onExit === 'function') { try { this.onExit(new Error(reason)); } catch {} }
     });
   }
 
@@ -170,6 +175,16 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
     return process.platform === 'win32' ? 'nova-acp.exe' : 'nova-acp';
   }
 
+  // 执行器启动参数。默认空（nova-acp 是自带入口的可执行文件）；
+  // 允许 `node stub.js` / `python -m nova_kernel.acp` 这类非自执行入口，
+  // 测试和远程节点部署都靠它把入口换掉。
+  function binArgs() {
+    const raw = process.env.NOVA_ACP_ARGS || config.novaAcpArgs || '';
+    if (Array.isArray(raw)) return raw.slice();
+    const s = String(raw).trim();
+    return s ? s.split(/\s+/) : [];
+  }
+
   // 只把内核真正需要的环境变量传下去。旧实现 {...process.env} 会把宿主机上
   // 所有密钥（含模型 API key）继承给内核、再继承给它 spawn 的任意 shell 命令。
   //
@@ -226,13 +241,13 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
     if (client) clients.delete(key);
     // 内核以工作区为 cwd 启动，目录不存在会直接 ENOENT
     try { fs.mkdirSync(workspace, { recursive: true }); } catch {}
-    client = new AcpClient({ bin: binPath(), cwd: workspace, env: buildEnv(mc, workspace) });
+    client = new AcpClient({ bin: binPath(), args: binArgs(), cwd: workspace, env: buildEnv(mc, workspace) });
     // 内核进程退出（崩溃/被杀/冻结后被看门狗清理）时，收尾它名下所有活跃 run，
     // 否则前端会话永远显示"运行中"
     client.onExit = () => {
       if (clients.get(key) === client) clients.delete(key);
       if (client.activeRuns) {
-        for (const h of client.activeRuns) { try { h.cancel('✗ 内核进程意外退出，任务中断'); } catch {} }
+        for (const h of client.activeRuns) { try { h.cancel('✗ 内核进程意外退出，任务中断', { stopped: false }); } catch {} }
         client.activeRuns.clear();
       }
     };
@@ -290,30 +305,54 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
     let finished = false;
     let off = () => {};
 
-    const finish = (code, note) => {
+    const finish = (code, note, extra) => {
       if (finished) return;
       finished = true;
       try { off(); } catch {}
       if (handle.streamId) { asksByStream.delete(handle.streamId); inputsByStream.delete(handle.streamId); }
       cancels.delete(convId);
       if (note) { try { onTool(note); } catch {} }
-      try { onDone(code, elapsed()); } catch {}
+      try { onDone(code, elapsed(), extra); } catch {}
     };
 
     const handle = {
-      cancel: (reason) => {
+      cancel: (reason, opts) => {
         if (finished) return;
+        const c = handle._client;
         // 通知内核取消对应的 stream，否则 Python 侧仍会跑完并继续写工具/流事件
-        if (handle.streamId && handle._client && handle._client.alive) {
-          try { handle._client.request('chat/cancel', { streamId: handle.streamId }, 5000).catch(() => {}); } catch {}
+        if (handle.streamId && c && c.alive) {
+          try { c.request('chat/cancel', { streamId: handle.streamId }, 5000).catch(() => {}); } catch {}
         }
-        finished = true;
-        try { off(); } catch {}
-        if (client && client.activeRuns) client.activeRuns.delete(handle);
-        cancels.delete(convId);
-        // run 生命周期事件统一由 agent-service 入账（run.start/run.end），
-        // 这里不再重复发 run.cancelled，避免同一 run 出现两条生命周期记录。
-        finish(-1, reason || '⏹ 已停止');
+        // 正在跑的工具必须收口：否则前端永远停在「执行中…」，右侧活动列表
+        // 挂着 terminal · running，看着像还在干活。
+        for (const [tid, info] of toolStarts) {
+          const name = (info && info.name) || '';
+          const dur = info && info.t0 ? Date.now() - info.t0 : null;
+          try {
+            onToolCall({
+              id: tid, tool: name, args: toolArgsById.get(tid) || '',
+              output: '⏹ 已停止（用户中断）', status: 'error', durationMs: dur, at: Date.now(),
+            });
+          } catch {}
+          // 事件流也要补一条 tool_result：右侧「最近活动」是从事件流读的（不看会话消息），
+          // 不补的话那条 terminal · running 会一直挂着，看着像还在干活。
+          try {
+            E('tool_result', convId, {
+              tcId: tid, tool: name, at: Date.now(), status: 'cancelled',
+              durationMs: dur, isError: true, runId: handle.streamId || null,
+            });
+          } catch {}
+        }
+        toolStarts.clear();
+        toolArgsById.clear();
+        if (c && c.activeRuns) c.activeRuns.delete(handle);
+        // ⚠ 这里绝不能自己置 finished：finish() 第一行就是 if (finished) return，
+        // 提前置位 = onDone 永不回调 → 外壳的会话锁（runningConvs）永远不释放，
+        // 用户点停止后再发消息就一直被「上一条任务还没跑完」挡住（实测踩过的死锁）。
+        // run 生命周期事件统一由 agent-service 入账，这里不再重复发 run.cancelled。
+        // opts.stopped === false 表示"不是用户按停止"（内核崩了），别当成功收尾。
+        const stopped = !(opts && opts.stopped === false);
+        finish(-1, reason || '⏹ 已停止', { stopped, note: reason || '⏹ 已停止' });
       },
       kill: () => handle.cancel(),
       _client: null,
@@ -345,7 +384,7 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
           case 'chat/toolCall': {
             const brief = preview(p.arguments);
             const tid = p.id || p.name;
-            toolStarts.set(tid, Date.now());
+            toolStarts.set(tid, { t0: Date.now(), name: p.name });
             toolArgsById.set(tid, brief);
             E('tool_call', convId, { tcId: tid, tool: p.name, at: p.at || Date.now(), status: 'running', runId: handle.streamId || null });
             try { onTool(`▸ ${p.name}${brief ? ' ' + brief : ''}`); } catch {}
@@ -363,7 +402,8 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
               try { onTool(`  ${line}`); } catch {}
             }
             const tid = p.id || p.name;
-            const t0 = toolStarts.get(tid);
+            const rec = toolStarts.get(tid);
+            const t0 = rec ? rec.t0 : null;
             toolStarts.delete(tid);
             const tcStatus = p.status || (p.is_error ? 'error' : 'done');
             E('tool_result', convId, {
