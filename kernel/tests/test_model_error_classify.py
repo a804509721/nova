@@ -1,0 +1,46 @@
+"""模型请求错误要分类处理，别把确定性错误重试 3 遍。
+
+现场事故：把 16K（实际生效 8192）窗口的本地 Qwen3.8 接进 Nova 后，
+t07 读了 5 个文件，请求涨到 10616 token，llama.cpp 返回：
+
+    OpenAI API error 400: request (10616 tokens) exceeds the available
+    context size (8192 tokens)
+
+内核拿同一份 messages 原样重发了 3 次（2s、4s 退避），三次都是同样的 400，
+然后整轮 run 判失败。模型根本没机会压缩上下文，也没机会做任何事。
+"""
+
+import unittest
+
+from nova_kernel.core.agent_loop import classify_model_error
+
+
+class ClassifyModelErrorTest(unittest.TestCase):
+    def test_llamacpp_context_overflow(self):
+        e = Exception(
+            'OpenAI API error 400: {"error":{"code":400,"message":'
+            '"request (10616 tokens) exceeds the available context size '
+            '(8192 tokens), try increasing it","type":"exceed_context_size_error"}}'
+        )
+        self.assertEqual(classify_model_error(e), "overflow")
+
+    def test_openai_context_length_exceeded(self):
+        e = Exception("Error code: 400 - context_length_exceeded: too long")
+        self.assertEqual(classify_model_error(e), "overflow")
+
+    def test_auth_is_fatal(self):
+        self.assertEqual(classify_model_error(Exception("401 Unauthorized: invalid api key")), "fatal")
+
+    def test_bad_model_name_is_fatal(self):
+        self.assertEqual(classify_model_error(Exception("model_not_found: qwen9")), "fatal")
+
+    def test_plain_400_is_fatal(self):
+        self.assertEqual(classify_model_error(Exception("OpenAI API error 400: bad params")), "fatal")
+
+    def test_network_blip_is_transient(self):
+        for msg in ("Connection reset by peer", "502 Bad Gateway", "Read timed out"):
+            self.assertEqual(classify_model_error(Exception(msg)), "transient", msg)
+
+
+if __name__ == "__main__":
+    unittest.main()

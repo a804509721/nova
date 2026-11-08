@@ -43,6 +43,35 @@ from nova_kernel.core.rules_manager import RulesManager
 
 logger = logging.getLogger(__name__)
 
+# 模型请求错误分三类，处理方式完全不同：
+#   overflow  → 压缩一轮再发（消息太长，重发原文必然再撞）
+#   fatal     → 立刻失败（鉴权/模型名/参数错了，重试 3 次只是把同一个错误刷 3 遍）
+#   transient → 退避重试（网络抖动、5xx、限流）
+# 单独抽出来是可以被单测覆盖：这里的判断曾经漏了 400，
+# 结果 8K 窗口的本地模型上整整刷了 3 次同样的 400 才放弃。
+_OVERFLOW_MARKERS = (
+    "exceeds the available context",
+    "exceed_context_size",
+    "context_length_exceeded",
+    "maximum context length",
+    "too many tokens",
+)
+_FATAL_MARKERS = (
+    "authentication", "invalid api key", "api_key",
+    "invalid_request", "permission", "model_not_found",
+    "error 400", "error 401", "error 403", "error 404", "param incorrect",
+)
+
+
+def classify_model_error(exc) -> str:
+    """把模型请求异常归类成 'overflow' / 'fatal' / 'transient'。"""
+    err = str(exc).lower()
+    if any(k in err for k in _OVERFLOW_MARKERS):
+        return "overflow"
+    if any(k in err for k in _FATAL_MARKERS):
+        return "fatal"
+    return "transient"
+
 
 # ======================================================================
 # Agent State
@@ -184,6 +213,8 @@ class AgentRunLoop:
         self._state: str = AgentState.IDLE
         self._consecutive_errors: int = 0
         self._max_consecutive_errors: int = 3
+        # 超窗后是否已经压缩过一轮（每次 run 只尝试一次，避免压缩-重试死循环）
+        self._overflow_compacted: bool = False
 
         # Context compressor
         self._context_compressor: ContextCompressor | None = None
@@ -605,6 +636,28 @@ class AgentRunLoop:
                     if chunk.usage:
                         chunk_usage = chunk.usage
             except Exception as e:
+                kind = classify_model_error(e)
+
+                # 上下文超窗：重发一模一样的 messages 只会再撞一次，
+                # 先压缩一轮（每次 run 只做一次，压完还超说明窗口根本不够用）。
+                if kind == "overflow" and not self._overflow_compacted:
+                    self._overflow_compacted = True
+                    await self._emit_notice(
+                        f"请求超出模型上下文窗口，先压缩一轮再继续：{e}"
+                    )
+                    try:
+                        await self.compact_context()
+                    except Exception as ce:
+                        logger.warning("Context compaction failed: %s", ce)
+                    full_messages = self._build_full_messages()
+                    continue
+
+                # 确定性错误（含压缩后仍然超窗）：不重试，直接失败并说清原因。
+                if kind in ("overflow", "fatal"):
+                    self._state = AgentState.ERROR
+                    await self.event_bus.emit_async(EventBus.AGENT_ERROR, {"error": str(e)})
+                    raise RuntimeError(f"模型请求失败（不可重试）：{e}") from e
+
                 self._consecutive_errors += 1
                 self._state = AgentState.ERROR
                 await self.event_bus.emit_async(EventBus.AGENT_ERROR, {"error": str(e)})
@@ -627,6 +680,7 @@ class AgentRunLoop:
 
             # Success — reset error counter
             self._consecutive_errors = 0
+            self._overflow_compacted = False
 
             # Update token usage
             if chunk_usage:
