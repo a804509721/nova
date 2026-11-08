@@ -62,9 +62,49 @@ _FATAL_MARKERS = (
     "error 400", "error 401", "error 403", "error 404", "param incorrect",
 )
 
+# 连接被拒（本地模型没启动 / 端口写错 / 被代理拦）。跟"网络抖动"不是一回事：
+# 抖动会自己好，这个不会——重试 4 次只是让用户对着转圈干等 30 秒，
+# 最后拿到一句英文 All connection attempts failed，依然不知道该怎么办。
+# 所以单独识别出来：立刻失败 + 翻成能照着做的中文。
+# 注意别把 "connection reset by peer" 放进来，那是真的瞬时故障。
+_CONN_MARKERS = (
+    "all connection attempts failed",
+    "connection refused",
+    "failed to establish a new connection",
+    "connect call failed",
+    "nodename nor servname",
+    "name or service not known",
+    "getaddrinfo failed",
+    # Windows 中文系统的 WinError 10061 被本地化成了中文，没有英文关键词
+    "积极拒绝",
+    "无法连接",
+)
+
+
+def is_connection_error(exc) -> bool:
+    """端点根本连不上（区别于网络抖动）。"""
+    err = str(exc).lower()
+    return any(k in err for k in _CONN_MARKERS)
+
+
+def connection_error_hint(base_url: str, exc) -> str:
+    """把 httpx 的英文连接错误翻成用户能照着做的一句话。"""
+    where = base_url or "模型端点"
+    local = any(h in where for h in ("127.0.0.1", "localhost", "0.0.0.0"))
+    if local:
+        tail = (
+            "本地模型服务没在跑——先双击「启动-16K单槽-给Nova用.bat」，"
+            "等 8080 显示就绪后再重发这条消息。"
+        )
+    else:
+        tail = "检查网络、系统代理和 models.json 里的 baseUrl。"
+    return f"连不上模型端点 {where}。{tail}（原始错误：{exc}）"
+
 
 def classify_model_error(exc) -> str:
     """把模型请求异常归类成 'overflow' / 'fatal' / 'transient'。"""
+    if is_connection_error(exc):
+        return "fatal"
     err = str(exc).lower()
     if any(k in err for k in _OVERFLOW_MARKERS):
         return "overflow"
@@ -656,6 +696,10 @@ class AgentRunLoop:
                 if kind in ("overflow", "fatal"):
                     self._state = AgentState.ERROR
                     await self.event_bus.emit_async(EventBus.AGENT_ERROR, {"error": str(e)})
+                    if is_connection_error(e):
+                        raise RuntimeError(
+                            connection_error_hint(getattr(self.provider, "base_url", "") or "", e)
+                        ) from e
                     raise RuntimeError(f"模型请求失败（不可重试）：{e}") from e
 
                 self._consecutive_errors += 1
@@ -1059,7 +1103,8 @@ class AgentRunLoop:
                     "permission", "quota_exceeded", "model_not_found",
                     "error 400", "param incorrect",
                 ]
-                if any(kw in error_str for kw in non_transient):
+                # 端点连不上也属于确定性错误：重试只是干等，交给上层给中文指引
+                if any(kw in error_str for kw in non_transient) or is_connection_error(e):
                     raise
 
                 # Transient errors — retry with backoff
