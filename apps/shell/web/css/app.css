@@ -82,7 +82,8 @@ header .iconbtn:active{transform:scale(.96)}
 .modelbar .sel .tag{font-size:10px;background:rgba(var(--accent2RGB),.15);color:var(--accent2);border-radius:4px;padding:0 5px;font-weight:700;flex-shrink:0}
 
 /* 底部抽屉（分组选择模型） */
-.sheet{position:fixed;inset:0;background:rgba(0,0,0,.45);backdrop-filter:blur(3px);z-index:50;display:none;align-items:flex-end}
+/* z-index 必须高于窄屏抽屉(160)与会话遮罩(140)，否则窄屏下弹层被遮罩挡死、点了没反应 */
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.45);backdrop-filter:blur(3px);z-index:200;display:none;align-items:flex-end}
 .sheet.show{display:flex}
 .sheetpanel{width:100%;background:var(--bg2);border:1px solid var(--border);border-bottom:none;border-radius:20px 20px 0 0;
   max-height:78vh;display:flex;flex-direction:column;animation:sheetup .22s ease}

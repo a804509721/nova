@@ -124,6 +124,19 @@
   function bindDrawer() {
     const scrim = $('nxScrim');
     if (scrim) scrim.onclick = () => document.body.classList.add('panel-hidden');
+    // 模型/群聊弹层打开时：收起窄屏抽屉 + 关掉抽屉遮罩。
+    // 遮罩 z-index 140 > 弹层（这里之前是 50），窄屏下会把弹层整个罩住，
+    // 用户每一下都点在遮罩上 —— 表现就是"选择模型点不开"。
+    const sheet = $('sheet');
+    if (sheet) {
+      const sync = () => {
+        const open = sheet.classList.contains('show');
+        document.body.classList.toggle('sheet-open', open);
+        if (open && window.innerWidth <= 900) document.body.classList.add('panel-hidden');
+      };
+      new MutationObserver(sync).observe(sheet, { attributes: true, attributeFilter: ['class'] });
+      sync();
+    }
     let narrow = window.innerWidth <= 900;
     window.addEventListener('resize', () => {
       const now = window.innerWidth <= 900;
