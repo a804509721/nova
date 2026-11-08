@@ -200,6 +200,9 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
     // 内核 chat_search 工具靠它定位外壳的会话历史（data/conversations.json）
     try { env.NOVA_DATA_DIR = config.dataDir; } catch {}
     if (mc && mc.model) env.OPENAI_MODEL = mc.model;
+    // 内核的上下文预算按这个值算压缩阈值。不下发就会退回写死的 128000 ——
+    // 挂 16K 的本地模型时永远不压缩，超窗被服务端静默截断。
+    if (mc && mc.contextWindow) env.NOVA_CONTEXT_WINDOW = String(mc.contextWindow);
     // 内核文件工具的工作区边界以这个为准（不依赖 cwd）
     if (workspace) env.NOVA_WORKSPACE = workspace;
     // 告诉内核壳的重启端点在哪（提示词教它用这个，而不是 taskkill）
@@ -215,7 +218,9 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
   }
 
   function getClient(workspace, mc) {
-    const key = `${workspace}::${(mc && mc.model) || 'auto'}::${(mc && mc.baseUrl) || ''}`;
+    // 上下文窗口也进键：改 models.json 的 contextWindow 后要换新内核进程，
+    // 否则旧进程还拿着旧预算，改了等于没改。
+    const key = `${workspace}::${(mc && mc.model) || 'auto'}::${(mc && mc.baseUrl) || ''}::${(mc && mc.contextWindow) || ''}`;
     let client = clients.get(key);
     if (client && client.alive) return client;
     if (client) clients.delete(key);

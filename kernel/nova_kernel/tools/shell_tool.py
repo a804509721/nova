@@ -544,10 +544,14 @@ class ShellTool(Tool):
                 # Label the actual shell on errors so a wrong-dialect command self-corrects
                 if shell_name:
                     output = f"[Shell: {shell_name}]\n" + output
+                # 非零退出码是**确定性的正常结果**，不是工具故障：测试红、编译失败、
+                # grep 没命中都是 0 以外的码。原来自愈器会把它当失败重跑 3 遍，
+                # 同样的命令同样的 cwd，结果必然一样 —— 只是把耗时翻 3 倍，
+                # 模型还看不到中间那两次。标记 no_retry，把重试的决定权交回模型。
                 return ToolResult(
                     content=f"Exit code {proc.returncode}:\n{output}",
                     is_error=True,
-                    metadata={"exit_code": proc.returncode, "shell": shell_name},
+                    metadata={"exit_code": proc.returncode, "shell": shell_name, "no_retry": True},
                 )
 
             return ToolResult(content=output, metadata={"exit_code": 0})

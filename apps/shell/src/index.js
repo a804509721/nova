@@ -31,17 +31,25 @@ const createCommandRegistry = require('./command-registry');
 // 模板按请求实时读盘：改前端 HTML 即时生效，不必重启服务；读失败时沿用上一份可用模板。
 const buildVer = Date.now().toString(36);
 let cachedIndexHtml = '';
-function getIndexHtml() {
+// 只有本机请求才把令牌写进页面。监听 0.0.0.0 给手机/局域网用时，
+// 若对任何来源都注入令牌，等于「谁能连上端口谁就拿到终端和文件读写权限」——
+// 令牌形同虚设。非本机请求注入空串，前端再从 URL 的 ?token= 取。
+function isLoopback(req) {
+  const a = (req && req.socket && req.socket.remoteAddress) || '';
+  return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
+}
+
+function getIndexHtml(req) {
   try {
     cachedIndexHtml = fs.readFileSync(config.webDir + '/index.html', 'utf8')
-      .replace('__NOVA_TOKEN__', config.authToken)
+      .replace('__NOVA_TOKEN__', isLoopback(req) ? config.authToken : '')
       .replace(/__NOVA_VER__/g, buildVer);
   } catch (e) {
     if (!cachedIndexHtml) console.log('[nova] 读取 index.html 失败:', e.message);
   }
   return cachedIndexHtml;
 }
-getIndexHtml();
+getIndexHtml({ socket: { remoteAddress: '127.0.0.1' } });
 console.log('[nova] 前端构建版本:', buildVer);
 
 // ===== 核心骨架装配 =====

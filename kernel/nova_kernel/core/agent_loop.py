@@ -198,7 +198,15 @@ class AgentRunLoop:
         # Event callback for real-time UI updates (tool calls, results, etc.)
         self._on_event: Optional[Callable[[str, dict], Awaitable[None]]] = None
         self._compact_threshold: float = 0.80
-        self._context_length: int = 128000
+        # 上下文预算必须由外壳按模型的真实窗口下发。写死 128000 的后果：
+        # 挂 16K 的本地模型（llama.cpp）时压缩永远不会触发，请求超窗后
+        # 被服务端静默截断 —— 模型丢掉开头的系统提示，却以为自己还记得。
+        try:
+            self._context_length: int = int(os.environ.get("NOVA_CONTEXT_WINDOW", "128000"))
+        except (TypeError, ValueError):
+            self._context_length = 128000
+        if self._context_length <= 0:
+            self._context_length = 128000
 
         # Original task for context recovery
         self._original_task: str = ""
@@ -428,6 +436,7 @@ class AgentRunLoop:
             self._context_compressor = ContextCompressor(
                 provider=self.provider,
                 strategy=CompressionStrategy.SLIDING_WINDOW,
+                context_length=self._context_length,
             )
         try:
             return await self._context_compressor.compress(
@@ -911,6 +920,7 @@ class AgentRunLoop:
             self._context_compressor = ContextCompressor(
                 provider=self.provider,
                 strategy=CompressionStrategy.SLIDING_WINDOW,
+                context_length=self._context_length,
             )
 
         try:

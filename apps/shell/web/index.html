@@ -13,7 +13,7 @@
 <script src="vendor/highlight.min.js?v=__NOVA_VER__"></script>
 <script src="vendor/marked.min.js?v=__NOVA_VER__"></script>
 <script src="vendor/xterm/xterm.min.js?v=__NOVA_VER__"></script>
-<script>window.NOVA_TOKEN='__NOVA_TOKEN__';</script>
+<script>window.NOVA_TOKEN='__NOVA_TOKEN__'||new URLSearchParams(location.search).get('token')||'';</script>
 <script>window.NOVA_VER='__NOVA_VER__';</script>
 <script defer src="js/shell-enhance.js?v=__NOVA_VER__"></script>
 </head>

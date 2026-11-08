@@ -820,7 +820,7 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
     // ===== 静态文件 =====
     if (urlPath === '/' || urlPath === '/index.html') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store, no-cache, must-revalidate' });
-      res.end(typeof getIndexHtml === 'function' ? getIndexHtml() : (indexHtml || ''));
+      res.end(typeof getIndexHtml === 'function' ? getIndexHtml(req) : (indexHtml || ''));
       return;
     }
     let filePath = path.join(config.webDir, urlPath);

@@ -169,7 +169,7 @@ function startNova({ workdir, port, token }) {
   };
   child.stdout.on('data', keep);
   child.stderr.on('data', keep);
-  return { child, logLines, get tail() { return logLines.slice(-12).join('\n'); } };
+  return { child, logLines, get tail() { return logLines.slice(-30).join('\n'); } };
 }
 
 async function waitForWs(port, token, deadline) {
@@ -393,7 +393,10 @@ async function runOne(task) {
     changed,
     outOfScope,
     elapsedMs: Date.now() - t0,
-    novaTail: bootError ? nova.tail : null,
+    // 失败时也留一份子进程日志尾巴：以前只在 boot-error 时存，
+    // 于是"agent 一动不动就退出了"这类问题只剩 changed=[] 可看，
+    // 到底是模型自己停的、还是内核报错退的，现场没有证据。
+    novaTail: (bootError || !verify.ok || stats.doneRc !== 0) ? nova.tail : null,
   };
   if (KEEP) result.workdir = workdir;
   else rmrf(workdir);
