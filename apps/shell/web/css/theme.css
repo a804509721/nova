@@ -343,9 +343,24 @@ body.panel-hidden .convpanel.glass-panel{display:none}
    ============================================================ */
 #msgs{
   flex:1;min-height:0;overflow-y:auto;
-  padding:28px max(24px,calc((100% - 800px)/2)) 26px;
+  /* 别用百分比 padding 来做"内容 800px 居中"。
+     百分比是按**包含块**（.view ≈ 视口宽）算的，而 #msgs 自身被
+     desktop.css 限制成 max-width:840px —— 两者一旦不相等，窗口越宽
+     padding 越大，内容区反而越窄：
+       1440px 视口 → padding 32/32，内容 766
+       1846px 视口 → padding 235/235，内容 360
+       2240px 视口 → padding 432/432，内容 0  ← 每个字一行
+     居中交给 #msgs 自己的 margin:0 auto，这里只用固定留白。 */
+  padding:28px 24px 26px;
   gap:18px;scroll-behavior:smooth;
 }
+/* 子项不许被压缩。
+   #msgs 是 flex column + overflow-y:auto，flex item 默认 flex-shrink:1，
+   消息总高一旦超过容器就被等比压缩；而 .msg.toolcard 带 overflow:hidden，
+   其 min-height:auto 会退化成 0 —— 结果工具卡片被压成只有上下两条边框
+   （子元素 tc-head 明明 37px，父元素只有 2px）。其余消息也被无声截短。
+   写成 flex-shrink:0 让它们保持内容高度，滚动交给 #msgs 自己。 */
+#msgs > *{flex-shrink:0}
 .msg{
   font-size:13.5px;line-height:1.75;border-radius:var(--r-md);
   box-shadow:none;max-width:88%;padding:0;
@@ -435,6 +450,12 @@ body.panel-hidden .convpanel.glass-panel{display:none}
   align-self:stretch;max-width:100%;background:var(--bg2);border:1px solid var(--border);
   border-radius:var(--r-sm);font-family:var(--mono);font-size:11px;
   box-shadow:none;overflow:hidden;position:relative;
+  /* 必须改回 normal：.msg 是 white-space:pre-wrap（流式纯文本要用），
+     toolcard 的 innerHTML 是带缩进的模板字符串，pre-wrap 下那些换行和
+     空格会被当成真实空行渲染出来 —— 卡片明明只有一行标题，
+     实际却撑到 116px，看起来像一张空卡片。
+     tc-head / tc-pre 自己有自己的排版，不需要继承 pre-wrap。 */
+  white-space:normal;
 }
 .msg.toolcard::before{content:'';position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--accent2)}
 .msg.toolcard.running::before{background:var(--warn)}
