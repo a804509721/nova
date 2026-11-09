@@ -5,8 +5,8 @@
 // 从不连接服务。这里实现最小可用 stdio MCP 客户端：spawn → initialize →
 // notifications/initialized → tools/list，并支持按服务启停（状态持久化）。
 //
-// 协议：JSON-RPC 2.0，stdio 上每行一条 JSON。整体超时 6 秒后强杀进程，
-// 避免未启动的服务把工作台挂住。
+// 协议：JSON-RPC 2.0，stdio 上每行一条 JSON。探测整体超时 20 秒（npx 型服务首次
+// 要拉包，不能按冷启动定阈值）后强杀进程，避免未启动的服务把工作台挂住。
 // ============================================================
 const fs = require('fs');
 const path = require('path');
@@ -146,7 +146,10 @@ module.exports = function createMcpClient({ config, integrations }) {
         try { proc.kill(); } catch {}
         resolve(r);
       };
-      const timer = setTimeout(() => finish({ ok: false, tools: [], error: '连接超时（6s）' + (stderr ? '：' + stderr.slice(0, 120) : '') }), 6000);
+      // 超时给 20s：npx 型服务（如 @playwright/mcp）首次要拉包，6s 会假报失败；
+      // 暖机后实测 2~4s，正常情况感觉不到变慢。
+      const probeTimeoutMs = Number(process.env.NOVA_MCP_PROBE_TIMEOUT_MS) || 20000;
+      const timer = setTimeout(() => finish({ ok: false, tools: [], error: `连接超时（${Math.round(probeTimeoutMs / 1000)}s）` + (stderr ? '：' + stderr.slice(0, 120) : '') }), probeTimeoutMs);
 
       function send(method, params, expectResponse) {
         const id = nextId++;
@@ -241,9 +244,11 @@ module.exports = function createMcpClient({ config, integrations }) {
         try { proc.kill(); } catch {}
         resolve(r);
       };
+      // 60s：试跑浏览器类工具时首次起进程 + 导航本身就要几秒，30s 容易误杀
+      const callTimeoutMs = Number(process.env.NOVA_MCP_CALL_TIMEOUT_MS) || 60000;
       const timer = setTimeout(
-        () => finish({ ok: false, error: '调用超时（30s）' + (stderr ? '：' + stderr.slice(0, 160) : '') }),
-        30000
+        () => finish({ ok: false, error: `调用超时（${Math.round(callTimeoutMs / 1000)}s）` + (stderr ? '：' + stderr.slice(0, 160) : '') }),
+        callTimeoutMs
       );
       function send(method, params, expectResponse) {
         const id = nextId++;
