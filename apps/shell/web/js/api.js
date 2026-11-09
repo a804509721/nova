@@ -92,6 +92,7 @@ export const api = {
   saveIntegrations: (cfg) => sendJSON('/api/integrations', 'PUT', cfg),
   checkIntegrations: () => getJSON('/api/integrations/check'),
   mcpProbe: () => sendJSON('/api/mcp/probe', 'POST'),
+  mcpCall: (data) => sendJSON('/api/mcp/call', 'POST', data),
   mcpEnable: (name, enabled) => sendJSON('/api/mcp/' + encodeURIComponent(name) + '/enabled', 'PUT', { enabled }),
   fileWrite: (path, content) => sendJSON('/api/files/write', 'PUT', { path, content }),
   changes: () => getJSON('/api/changes'),

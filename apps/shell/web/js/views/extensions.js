@@ -87,6 +87,77 @@ function aiFillButton(s){
   return '<button class="btn" data-fill="'+esc(s.name)+'" data-path="'+esc(serverPath)+'">用 AI 填充业务逻辑</button>';
 }
 
+/* 试跑面板：配完立刻验一次真实调用，不用等 agent 跑到这步才发现配错 */
+function mcpResultText(r){
+  if(!r)return '（无返回）';
+  const res=r.result||{};
+  const parts=(res.content||[]).map(c=>{
+    if(c&&c.type==='text')return c.text||'';
+    return JSON.stringify(c);
+  });
+  let txt=parts.length?parts.join('\n'):JSON.stringify(res,null,2);
+  if(res.isError)txt='[工具报错]\n'+txt;
+  return txt.length>4000?(txt.slice(0,4000)+'\n…（已截断）'):txt;
+}
+
+async function openTryPanel(row,name){
+  const list=row.parentElement||row;
+  list.querySelectorAll('.mcp-try').forEach(x=>x.remove());
+  if(row.dataset.tryOpen==='1'){delete row.dataset.tryOpen;return;}
+  list.querySelectorAll('.mcprow').forEach(x=>{delete x.dataset.tryOpen;});
+  row.dataset.tryOpen='1';
+
+  const host=document.createElement('div');
+  host.className='mcp-try';
+  host.style.cssText='margin-top:9px;border-top:1px dashed var(--border);padding-top:9px';
+  host.innerHTML='<div class="sc-row" style="display:flex;gap:8px;align-items:center">'+
+      '<select class="try-tool" style="flex:1;min-width:0"><option>探测工具中…</option></select>'+
+      '<button class="btn try-run">执行</button></div>'+
+    '<div class="sc-row"><textarea class="try-args" rows="2" placeholder=\'参数 JSON，如 {"message":"hi"}（可空）\'></textarea></div>'+
+    '<pre class="try-out" style="margin:0;white-space:pre-wrap;word-break:break-all;font-size:11.5px;color:var(--muted);max-height:240px;overflow:auto"></pre>';
+  row.appendChild(host);
+
+  const sel=host.querySelector('.try-tool');
+  const argsEl=host.querySelector('.try-args');
+  const runBtn=host.querySelector('.try-run');
+  const out=host.querySelector('.try-out');
+  runBtn.disabled=true;
+
+  try{
+    const d=await api.mcpProbe();
+    const s=((d&&d.servers)||[]).find(x=>x.name===name);
+    if(!s||!s.ok){
+      sel.innerHTML='<option>连接失败</option>';
+      out.textContent=(s&&s.error)||'该服务探测失败';
+      return;
+    }
+    const tools=s.tools||[];
+    if(!tools.length){ sel.innerHTML='<option>无工具</option>'; return; }
+    sel.innerHTML=tools.map(t=>'<option value="'+esc(t.name)+'" title="'+esc(t.description||'')+'">'+
+      esc(t.name)+(t.description?(' — '+esc(t.description)):'')+'</option>').join('');
+    runBtn.disabled=false;
+  }catch(e){
+    sel.innerHTML='<option>探测失败</option>';
+    out.textContent=String((e&&e.message)||e);
+    return;
+  }
+
+  runBtn.onclick=async()=>{
+    let argv={};
+    const raw=(argsEl.value||'').trim();
+    if(raw){
+      try{ argv=JSON.parse(raw); }catch(e){ out.textContent='参数不是合法 JSON：'+e.message; return; }
+    }
+    out.textContent='执行中…';
+    runBtn.disabled=true;
+    try{
+      const r=await api.mcpCall({server:name,tool:sel.value,args:argv});
+      out.textContent=(r&&r.ok)?mcpResultText(r):('调用失败：'+((r&&r.error)||'未知错误'));
+    }catch(e){ out.textContent='调用失败：'+String((e&&e.message)||e); }
+    runBtn.disabled=false;
+  };
+}
+
 export async function loadMcpView(){
   const list=document.getElementById('mcpList');
   if(!list)return;
@@ -96,7 +167,8 @@ export async function loadMcpView(){
     if(!servers.length){
       list.innerHTML=scaffoldFormHtml()+
         '<div class="empty" style="padding:18px 22px;color:var(--muted)">还没有已注册的 MCP 服务。'+
-        '生成适配器后会自动出现在这里；也可配置 ~/.hermes/config.yaml 的 mcp_servers 段。</div>';
+        '生成适配器后会自动出现在这里；也可直接编辑 data/mcp-extra.json（数组格式，字段 name/command/args/desc）。'+
+        'Windows 上 command 要写 npx.cmd 而不是 npx。</div>';
       bindScaffoldForm(list);
       return;
     }
@@ -109,6 +181,7 @@ export async function loadMcpView(){
         return '<div class="mcprow"><div class="mcp-top"><span class="mcp-name">'+esc(s.name)+'</span>'+
           '<span class="svc-tag">'+esc(s.transport||'')+'</span>'+
           aiFillButton(s)+
+          (s.command?('<button class="btn" data-try="'+esc(s.name)+'">试跑</button>'):'')+
           '<button class="btn" data-toggle="'+esc(s.name)+'" data-on="'+(s.enabled?1:0)+'">'+(s.enabled?'停用':'启用')+'</button></div>'+
           '<div class="svc-desc">'+where+desc+' · 来源 '+esc(s.source||'')+'</div></div>';
       }).join('');
@@ -122,6 +195,10 @@ export async function loadMcpView(){
     });
     list.querySelectorAll('[data-toggle]').forEach(b=>b.onclick=async()=>{
       try{ await api.mcpEnable(b.dataset.toggle, b.dataset.on!=='1'); loadMcpView(); }catch(e){}
+    });
+    list.querySelectorAll('[data-try]').forEach(b=>b.onclick=()=>{
+      const row=b.closest('.mcprow');
+      if(row)openTryPanel(row,b.dataset.try);
     });
     const probe=document.getElementById('mcpProbeBtn');
     if(probe)probe.onclick=async()=>{
