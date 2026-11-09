@@ -109,9 +109,19 @@ ${prompt}`;
     function startAttempt(attempt, attemptPrompt) {
       const sessNow = convId ? (store.getConversation(convId) || {}).codexSession : null;
       const resumable = (sessNow && sessNow.id && sessNow.project === proj) ? sessNow : existing;
+      // 沙箱策略：默认 workspace-write + approval_policy=never（非交互模式不问人，
+      // 越权操作被 OS 级沙箱直接拒）。旧版 --dangerously-bypass-approvals-and-sandbox
+      // 全关 codex 自带沙箱，而 Nova 的危险命令闸是 item.started 之后才 SIGSTOP——
+      // 命令实际已跑过，"闸门"只在 UI 上成立。有 OS 沙箱兜底后，滞后窗口期的
+      // 破坏面被圈禁在工作区内。恢复旧行为：NOVA_CODEX_SANDBOX=off。
+      // 注意 exec resume 子命令不接受 -s/--approve-for-me，但 -c 配置覆盖两种模式通用。
+      const sbx = String(config.codexSandbox || 'workspace-write');
+      const sandboxFlags = sbx === 'off'
+        ? '--dangerously-bypass-approvals-and-sandbox'
+        : `-c sandbox_mode="${sbx}" -c approval_policy="never" -c sandbox_workspace_write.network_access=${config.codexSandboxNet === false ? 'false' : 'true'}`;
       const base = resumable
-        ? `exec ${config.codexBin} exec resume --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox ${resumable.id}`
-        : `exec ${config.codexBin} exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox`;
+        ? `exec ${config.codexBin} exec resume --json --skip-git-repo-check ${sandboxFlags} ${resumable.id}`
+        : `exec ${config.codexBin} exec --json --skip-git-repo-check ${sandboxFlags}`;
       let buf = '';
       let doneSent = false;
       let sawTurnEnd = false;

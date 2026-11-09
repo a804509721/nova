@@ -437,9 +437,22 @@ class ShellTool(Tool):
         command = args["command"]
         background = args.get("background", False)
         timeout = args.get("timeout", FOREGROUND_DEFAULT_TIMEOUT)
-        workdir = args.get("workdir", context.get("workspace", "."))
+        workdir_arg = args.get("workdir")
+        workdir = workdir_arg or context.get("workspace") or "."
         use_pty = args.get("pty", False)
         extra_env = args.get("env", {})
+
+        # 边界校验：模型显式给的 workdir 才是攻击面（此前只查 isdir，给一个
+        # 工作区外绝对路径就能绕过整个 path-guard）。缺省值走宿主注入的
+        # workspace / cwd，属信任链，不做强制 resolve——也避免 NOVA_WORKSPACE
+        # 恰好指向不存在目录时把合法的缺省 "." 误拦。
+        # NOVA_ALLOW_OUTSIDE_WORKSPACE=1 可显式豁免（对齐 file_tools）。
+        if workdir_arg:
+            try:
+                from nova_kernel.tools.path_guard import resolve_within_workspace
+                workdir = resolve_within_workspace(workdir_arg)
+            except ValueError as e:
+                return ToolResult(content=str(e), is_error=True)
 
         # Ensure workdir exists
         if workdir and not os.path.isdir(workdir):

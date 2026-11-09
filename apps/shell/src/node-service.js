@@ -29,9 +29,10 @@ module.exports = function createNodeService({ config, store, models, utils }) {
       let url;
       try { url = new URL(req.url, 'http://localhost'); } catch { url = null; }
       if (!url || url.pathname !== config.nodeWsPath) return; // 非节点路径，交给其它处理器
-      // 节点鉴权
+      // 节点鉴权（fail-closed：nodeToken 未显式配置时由 config 回填为启动随机
+      // 主令牌，恒有值；token 不匹配一律 401，不再有空值短路放行）
       const token = url.searchParams.get('token') || '';
-      if (config.nodeToken && token !== config.nodeToken) {
+      if (token !== config.nodeToken) {
         socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
         socket.destroy();
         return;

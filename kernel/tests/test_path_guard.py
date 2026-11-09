@@ -24,7 +24,12 @@ class PathGuardTest(unittest.TestCase):
         self.root = tempfile.TemporaryDirectory()
         self.addCleanup(self.root.cleanup)
         os.environ[_mod.ENV_ROOT] = self.root.name
+        # 环境变量必须随测试还原，否则会泄漏给同进程后续测试：
+        # NOVA_WORKSPACE 残留会让 shell/git 工具把缺省 "." 解析到已删除的
+        # 临时目录；ENV_OPT_OUT 残留=1 更会让后续所有边界防护静默失效。
+        self.addCleanup(os.environ.pop, _mod.ENV_ROOT, None)
         os.environ.pop(_mod.ENV_OPT_OUT, None)
+        self.addCleanup(os.environ.pop, _mod.ENV_OPT_OUT, None)
 
     def test_relative_path_inside(self):
         self.assertEqual(

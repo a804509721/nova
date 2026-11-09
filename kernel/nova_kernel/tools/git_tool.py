@@ -111,7 +111,18 @@ class GitTool(Tool):
     async def execute(self, args: dict[str, Any], context: dict[str, Any]) -> ToolResult:
         subcommand = args["subcommand"]
         extra_args = args.get("args", "")
-        repo_path = args.get("path", context.get("workspace", "."))
+        path_arg = args.get("path")
+        repo_path = path_arg or context.get("workspace", ".")
+
+        # 边界校验：模型显式给的 path 才是攻击面（此前裸取 path，给工作区外
+        # 的绝对路径即可对任意仓库执行 commit/push/reset）。缺省走宿主信任链，
+        # 不强制 resolve。NOVA_ALLOW_OUTSIDE_WORKSPACE=1 可显式豁免。
+        if path_arg:
+            try:
+                from nova_kernel.tools.path_guard import resolve_within_workspace
+                repo_path = resolve_within_workspace(path_arg)
+            except ValueError as e:
+                return ToolResult(content=str(e), is_error=True)
 
         # Dispatch to subcommand handler
         handler_name = f"_cmd_{subcommand.replace('-', '_')}"

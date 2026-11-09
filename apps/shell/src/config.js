@@ -80,6 +80,12 @@ const config = {
   codexBin: process.env.CODEX_BIN || path.join(os.homedir(), '.npm-global', 'bin', 'codex'),
   hermesBin: process.env.HERMES_BIN || 'hermes',
   dshBin: process.env.DSH_BIN || 'dsh',
+  // codex 沙箱模式：read-only / workspace-write / danger-full-access / off（off=旧行为，全关沙箱）
+  // 默认 workspace-write：OS 级沙箱把写盘圈禁在工作区内，堵住危险命令闸 SIGSTOP
+  // 滞后窗口（item.started 后命令已启动）期间对宿主的破坏面
+  codexSandbox: process.env.NOVA_CODEX_SANDBOX || 'workspace-write',
+  // codex 沙箱内是否放行网络（workspace-write 默认禁网会挡掉 npm/pip 等，默认放开）
+  codexSandboxNet: process.env.NOVA_CODEX_NET !== '0',
   // nova-kernel 执行器（仓库自带 Python 内核，ACP stdio）
   novaKernelBin: process.env.NOVA_ACP_BIN || process.env.DEVAGENT_ACP_BIN || resolveKernelBin('nova-acp'),
 
@@ -114,5 +120,11 @@ const config = {
       'taskkill', 'taskkill /IM node', 'Stop-Process'],
   },
 };
+
+// 节点令牌 fail-closed：此前 nodeToken 允许空值，而 node-service 的
+// `if (config.nodeToken && ...)` 在空串时短路 = 无鉴权直接放行，与主入口
+// 强 token 不对称。未显式配置时回落到本次启动的随机主令牌——远程节点
+// 要接入，必须显式设置 NOVA_TOKEN 或 NOVA_NODE_TOKEN。
+if (!config.nodeToken) config.nodeToken = config.authToken;
 
 module.exports = config;
