@@ -712,7 +712,10 @@ class MCPClient:
                 call_fn=conn.call_tool,
             )
 
-            self._tool_registry.register(wrapper, source="mcp")
+            # 按需层：MCP 工具不常驻 prompt（一个 Playwright MCP 就 20+ 个工具，
+            # 全塞进每轮请求会挤爆上下文、也容易让模型乱选）。注册为 inactive，
+            # 模型需要时经 load_tools 取 schema——与仓库"常驻10/按需10"的分层一致。
+            self._tool_registry.register(wrapper, source="mcp", active=False)
             self._registered_tools.append(tool_name)
 
             logger.debug("Registered MCP tool: %s", tool_name)

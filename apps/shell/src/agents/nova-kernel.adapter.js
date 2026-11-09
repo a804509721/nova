@@ -214,6 +214,10 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
     if (mc && mc.baseUrl) env.OPENAI_BASE_URL = mc.baseUrl;
     // 内核 chat_search 工具靠它定位外壳的会话历史（data/conversations.json）
     try { env.NOVA_DATA_DIR = config.dataDir; } catch {}
+    // MCP 注册表下发给内核：此前 mcp-extra.json 只有外壳读（MCP 页签展示/试连），
+    // 内核读不到，配置的 MCP 工具永远进不了 agent 的工具表。下发路径后内核在
+    // Settings.load 里合并（优先级最高），启动时连上并注册工具。
+    try { env.NOVA_MCP_EXTRA_FILE = path.join(config.dataDir, 'mcp-extra.json'); } catch {}
     if (mc && mc.model) env.OPENAI_MODEL = mc.model;
     // 内核的上下文预算按这个值算压缩阈值。不下发就会退回写死的 128000 ——
     // 挂 16K 的本地模型时永远不压缩，超窗被服务端静默截断。

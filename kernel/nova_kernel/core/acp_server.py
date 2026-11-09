@@ -298,6 +298,7 @@ class ACPServer:
         self._settings: Settings | None = None
         self._tools: ToolRegistry | None = None
         self._agent: AgentRunLoop | None = None
+        self._mcp: Any = None  # MCPClient（配置了 MCP 服务时才有）
         self._session_store: SQLiteSessionStore | None = None
         self._session_manager: SessionManager | None = None
         self._initialized = False
@@ -320,6 +321,8 @@ class ACPServer:
         """Initialize providers and tools."""
         self._settings = Settings.load()
         self._tools = _build_tool_registry()
+        # MCP 必须在工具表建好之后、第一轮对话之前接上，否则模型看不到外部工具
+        await self._init_mcp()
         self._session_store = SQLiteSessionStore()
         self._session_manager = SessionManager(self._session_store)
         logger.info(
@@ -328,12 +331,50 @@ class ACPServer:
             self._settings.provider.model,
         )
 
+    async def _init_mcp(self) -> None:
+        """把配置里的 MCP 服务接上电，工具注册进 ToolRegistry。
+
+        背景：mcp_client.py 的 MCPClient 早就实现完整（stdio/SSE/HTTP、
+        工具包装、注册），但全仓从未实例化过——MCP 页签只能看不能调。
+        这里补上最后一根线。任何失败都只记日志，不阻塞内核启动。
+        """
+        server_configs: dict[str, dict] = {}
+        try:
+            if self._settings is not None:
+                server_configs = self._settings.get_mcp_server_configs()
+        except Exception as e:  # noqa: BLE001 - 配置异常绝不能拦住启动
+            logger.warning("MCP 配置读取失败，跳过 MCP 接入：%s", e)
+            return
+        if not server_configs:
+            return
+        try:
+            from nova_kernel.core.mcp_client import MCPClient
+
+            self._mcp = MCPClient(self._tools, None)
+            await self._mcp.connect_all(server_configs)
+            connected = len(getattr(self._mcp, "servers", {}) or {})
+            logger.info(
+                "MCP 接入完成：配置 %d 个服务，连通 %d 个",
+                len(server_configs),
+                connected,
+            )
+        except Exception as e:  # noqa: BLE001
+            self._mcp = None
+            logger.warning("MCP 初始化失败（不影响主流程）：%s", e)
+
     async def shutdown(self) -> None:
         """Clean up resources."""
         # Cancel any running streams
         for task in self._stream_tasks.values():
             task.cancel()
         self._stream_tasks.clear()
+
+        if self._mcp is not None:
+            try:
+                await self._mcp.shutdown()
+            except Exception as e:  # noqa: BLE001
+                logger.warning("MCP 关闭异常：%s", e)
+            self._mcp = None
 
         if self._session_store:
             await self._session_store.close()

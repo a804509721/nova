@@ -209,5 +209,83 @@ module.exports = function createMcpClient({ config, integrations }) {
     };
   }
 
-  return { parseServers, listServers, probeAll, setEnabled, isEnabled, stateFile };
+  // 试跑单个工具：initialize → notifications/initialized → tools/call。
+  // 用完即杀，不做常驻连接——agent 真正调工具走内核侧 MCPClient 常驻连接，
+  // 这里只给 MCP 页签一个"配完立刻验证"的手段。
+  function callTool(serverName, toolName, args) {
+    return new Promise((resolve) => {
+      const srv = listServers().find((s) => s.name === serverName);
+      if (!srv) return resolve({ ok: false, error: '未找到 MCP 服务：' + serverName });
+      if (!srv.enabled) return resolve({ ok: false, error: '该服务已停用' });
+      if (!srv.command) return resolve({ ok: false, error: '仅支持 stdio 服务的试跑' });
+      let proc;
+      try {
+        proc = spawn(srv.command, srv.args || [], {
+          cwd: srv.cwd || process.cwd(),
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: { ...process.env },
+          shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(srv.command),
+        });
+      } catch (e) {
+        return resolve({ ok: false, error: e.message });
+      }
+      let buf = '';
+      let stderr = '';
+      let done = false;
+      let nextId = 1;
+      const pending = new Map();
+      const finish = (r) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try { proc.kill(); } catch {}
+        resolve(r);
+      };
+      const timer = setTimeout(
+        () => finish({ ok: false, error: '调用超时（30s）' + (stderr ? '：' + stderr.slice(0, 160) : '') }),
+        30000
+      );
+      function send(method, params, expectResponse) {
+        const id = nextId++;
+        const msg = { jsonrpc: '2.0', method, params: params || {} };
+        if (expectResponse) { msg.id = id; pending.set(id, method); }
+        try { proc.stdin.write(JSON.stringify(msg) + '\n'); } catch (e) { finish({ ok: false, error: e.message }); }
+        return id;
+      }
+      proc.stdout.setEncoding('utf8');
+      proc.stdout.on('data', (chunk) => {
+        buf += chunk;
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line) continue;
+          let msg;
+          try { msg = JSON.parse(line); } catch { continue; }
+          if (msg.id === undefined || !pending.has(msg.id)) continue;
+          const method = pending.get(msg.id);
+          pending.delete(msg.id);
+          if (msg.error) { finish({ ok: false, error: String(msg.error.message || msg.error) }); return; }
+          if (method === 'initialize') {
+            send('notifications/initialized', {}, false);
+            send('tools/call', { name: toolName, arguments: args || {} }, true);
+          } else if (method === 'tools/call') {
+            finish({ ok: true, result: msg.result });
+          }
+        }
+      });
+      proc.stderr.on('data', (c) => { stderr += String(c).slice(0, 400); });
+      proc.on('error', (e) => finish({ ok: false, error: e.message }));
+      proc.on('exit', (code) => {
+        if (!done) finish({ ok: false, error: '进程退出 code=' + code + (stderr ? '：' + stderr.slice(0, 160) : '') });
+      });
+      send('initialize', {
+        protocolVersion: '2024-11-05',
+        capabilities: {},
+        clientInfo: { name: 'nova-workbench', version: '1.0' },
+      }, true);
+    });
+  }
+
+  return { parseServers, listServers, probeAll, callTool, setEnabled, isEnabled, stateFile };
 };

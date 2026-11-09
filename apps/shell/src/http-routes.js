@@ -155,6 +155,19 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
     if (urlPath === '/api/mcp/probe' && method === 'POST') {
       json(res, 200, await mcp.probeAll()); return;
     }
+    // MCP 工具试跑：配完立刻验证能不能真调通（agent 侧走内核常驻连接）
+    if (urlPath === '/api/mcp/call' && method === 'POST') {
+      try {
+        const b = await readBody(req);
+        if (!b || !b.server || !b.tool) {
+          json(res, 400, { ok: false, error: '需要 server 与 tool 参数' }); return;
+        }
+        json(res, 200, await mcp.callTool(String(b.server), String(b.tool), b.args || {}));
+      } catch (e) {
+        json(res, 500, { ok: false, error: e.message || String(e) });
+      }
+      return;
+    }
     if (urlPath.startsWith('/api/mcp/') && urlPath.endsWith('/enabled') && method === 'PUT') {
       const name = decodeURIComponent(urlPath.split('/')[3]);
       const b = await readBody(req);

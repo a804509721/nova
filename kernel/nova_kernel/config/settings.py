@@ -3,6 +3,7 @@
 Extended to support MCP servers, plugins, i18n, skills, and budget.
 """
 from __future__ import annotations
+import json
 import os
 import yaml
 from pathlib import Path
@@ -310,6 +311,45 @@ class Settings:
                     settings.budget.daily_limit = budget_cfg.get("daily_limit", 0.0)
                     settings.budget.monthly_limit = budget_cfg.get("monthly_limit", 0.0)
                     settings.budget.alert_threshold = budget_cfg.get("alert_threshold", 0.8)
+
+        # 6. Nova 外壳注入的 MCP 注册表（data/mcp-extra.json，数组格式）
+        #    此前 mcp-extra.json 只有外壳读（MCP 页签展示/试连），内核读不到，
+        #    于是配置了的 MCP 工具永远进不了 agent 的工具表。外壳 spawn 内核时
+        #    通过 NOVA_MCP_EXTRA_FILE 下发路径，这里合并（优先级最高）。
+        extra_path = os.environ.get("NOVA_MCP_EXTRA_FILE", "")
+        if extra_path and os.path.exists(extra_path):
+            try:
+                with open(extra_path, encoding="utf-8") as f:
+                    extra_servers = json.load(f)
+                if isinstance(extra_servers, dict):  # 兼容 {name: cfg} 写法
+                    extra_servers = [
+                        dict(cfg, name=name)
+                        for name, cfg in extra_servers.items()
+                        if isinstance(cfg, dict)
+                    ]
+                for item in extra_servers or []:
+                    if not isinstance(item, dict):
+                        continue
+                    name = str(item.get("name") or "").strip()
+                    if not name:
+                        continue
+                    env_cfg = item.get("env")
+                    if not isinstance(env_cfg, dict):
+                        env_cfg = {}
+                    settings.mcp_servers[name] = MCPServerConfig(
+                        name=name,
+                        command=str(item.get("command") or ""),
+                        args=[str(a) for a in (item.get("args") or [])],
+                        env=env_cfg,
+                        url=str(item.get("url") or ""),
+                        headers=item.get("headers") if isinstance(item.get("headers"), dict) else {},
+                        timeout=int(item.get("timeout") or 120),
+                        connect_timeout=int(item.get("connect_timeout") or 60),
+                        max_retries=int(item.get("max_retries") or 3),
+                    )
+            except Exception:
+                # 配置坏了不能拖垮内核启动，静默降级（外壳侧仍可看到原始 JSON）
+                pass
 
         return settings
 
