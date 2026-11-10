@@ -80,6 +80,25 @@ def _augment_windows_path(env: dict) -> None:
         env[key] = os.pathsep.join(extra + parts)
 
 
+def _kill_tree(pid: int) -> None:
+    """杀整个进程树。Windows 的 kill() 只杀 shell 父进程，ssh/ping 等子进程
+    继续持有 stdout 管道，communicate() 会永久阻塞（实测复现）——超时孤儿
+    和「15 分钟无输出」挂死的主要来源。POSIX 靠 setsid 进程组整组杀。"""
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                capture_output=True, timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    else:
+        try:
+            os.killpg(os.getpgid(pid), signal.SIGKILL)
+        except (ProcessLookupError, OSError):
+            pass
+
+
 def _windows_shell():
     """Windows: prefer pwsh v7, fall back to built-in PS; None = COMSPEC cmd."""
     if _WINDOWS_SHELL_CACHE:
@@ -124,6 +143,7 @@ FINISHED_TTL_SECONDS = 1800       # Keep finished processes for 30 minutes
 MAX_PROCESSES = 64                # Max concurrent tracked processes
 FOREGROUND_MAX_TIMEOUT = 600      # Max foreground timeout in seconds
 FOREGROUND_DEFAULT_TIMEOUT = 120  # Default foreground timeout
+PROCESS_WAIT_MAX_TIMEOUT = 120    # process wait 上限：模型传 900 曾让工具静默阻塞 15 分钟直到看门狗杀 run
 
 
 # =========================================================================
@@ -347,16 +367,21 @@ class ProcessRegistry:
         return session
 
     def kill(self, session_id: str) -> bool:
-        """Kill a background process."""
+        """Kill a background process (whole tree on Windows)."""
         with self._lock:
             session = self._processes.get(session_id)
             if not session or not session.process:
                 return False
             try:
-                os.killpg(os.getpgid(session.process.pid), signal.SIGTERM)
-                time.sleep(0.5)
-                if session.process.poll() is None:
-                    os.killpg(os.getpgid(session.process.pid), signal.SIGKILL)
+                if os.name == "nt":
+                    # os.killpg 在 Windows 不存在；旧实现这里直接 AttributeError，
+                    # 后台 ssh 等进程永远杀不掉
+                    _kill_tree(session.process.pid)
+                else:
+                    os.killpg(os.getpgid(session.process.pid), signal.SIGTERM)
+                    time.sleep(0.5)
+                    if session.process.poll() is None:
+                        os.killpg(os.getpgid(session.process.pid), signal.SIGKILL)
                 session.exited = True
                 session.exit_code = -15
                 return True
@@ -515,7 +540,10 @@ class ShellTool(Tool):
         argv, shell_name = _build_shell_argv(command)
 
         def _sync_run() -> "subprocess.CompletedProcess":
-            return subprocess.run(
+            # 不用 subprocess.run：它超时后只 kill 父进程再 communicate()，
+            # Windows 上孙进程（ssh/ping）持着 stdout 管道会让 communicate
+            # 永久阻塞，worker 线程泄漏、命令"挂死"。这里超时杀整棵进程树。
+            proc = subprocess.Popen(
                 argv if argv else command,
                 shell=argv is None,
                 stdout=subprocess.PIPE,
@@ -523,8 +551,20 @@ class ShellTool(Tool):
                 stdin=subprocess.DEVNULL,
                 cwd=workdir,
                 env=env,
-                timeout=timeout,
+                start_new_session=os.name != "nt",
             )
+            try:
+                out, _ = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                _kill_tree(proc.pid)
+                try:
+                    out, _ = proc.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    out = b""
+                raise subprocess.TimeoutExpired(
+                    cmd=command, timeout=timeout, output=out
+                )
+            return subprocess.CompletedProcess(proc.args, proc.returncode, out, b"")
 
         try:
             try:
@@ -534,10 +574,16 @@ class ShellTool(Tool):
                     content=f"Command timed out after {timeout}s:",
                     is_error=True,
                 )
-            except subprocess.TimeoutExpired:
+            except subprocess.TimeoutExpired as e:
+                partial = (e.output or b"")[-2000:]
+                text = partial.decode("utf-8", errors="replace") if partial else ""
                 return ToolResult(
-                    content=f"Command timed out after {timeout}s:",
+                    content=(
+                        f"Command timed out after {timeout}s (process tree killed). "
+                        f"Partial output:\n{text}"
+                    ),
                     is_error=True,
+                    metadata={"no_retry": True},
                 )
 
             raw = proc.stdout or b""
@@ -692,7 +738,8 @@ class ProcessManagementTool(Tool):
     def _wait_process(self, session_id: str, timeout: int) -> ToolResult:
         if not session_id:
             return ToolResult(content="session_id is required for 'wait' action", is_error=True)
-        session = _process_registry.wait(session_id, timeout=timeout or 30)
+        timeout = min(max(int(timeout or 30), 1), PROCESS_WAIT_MAX_TIMEOUT)
+        session = _process_registry.wait(session_id, timeout=timeout)
         if not session:
             return ToolResult(content=f"Process not found: {session_id}", is_error=True)
         if session.exited:
