@@ -1,9 +1,11 @@
 /* ============================================================
-   Nova · Workbench 设计系统 v4 — "Daylight"
+   Nova · Workbench 设计系统 v4.1 — "Daylight"
    形态：全局顶栏 + 图标导航 / 会话 / 对话 / 上下文检查器
    视觉：白底浅灰分层、1px 细线、克制阴影、单一深蓝强调
    加载顺序：最后加载，接管 app.css / desktop.css
    约束：保留全部既有 id / class，业务脚本零改动
+   v4.1：两套主题文字对比度过 WCAG AA；清理 app.css 硬编码色
+   残留（行内代码/hljs/终端/徽标等），见文件末尾"主题兼容收尾"
    ============================================================ */
 
 :root{
@@ -27,6 +29,7 @@
   --bg2:#ffffff;         /* 顶栏 / 面板 / 卡片 */
   --bg3:#f3f5f8;         /* 次级填充 */
   --bg4:#e9edf3;         /* 悬浮 / 激活 */
+  --side-bg:#fbfcfd;     /* 侧栏：比画布亮、比卡片暗一档 */
   --panel:#ffffff;
   --panel2:#f3f5f8;
   --border:#e4e7ed;
@@ -34,16 +37,19 @@
   --border-lit:#cfd7e3;
   --text:#14181f;
   --muted:#5e6673;
-  --muted2:#8a93a1;
+  --muted2:#656e7c;      /* 原 #8a93a1 只有 3.1:1，小字全看不清 */
   --accent:#2563c9;
-  --accent2:#0f8f6d;
+  --accent2:#0b7257;
   --violet:#6d5bd0;
-  --danger:#c8404c;
-  --warn:#a9741a;
+  --danger:#bf3d49;
+  --warn:#8f6410;
   --user:#e8f0fe;
   --user-text:#132a4d;
   --accentRGB:37,99,201;
-  --accent2RGB:15,143,109;
+  --accent2RGB:11,114,87;
+  --code-inline:#1b4ea8;
+  --mark-bg:rgba(245,166,35,.25);
+  --mark-text:#8a5a00;
   --surface-hover:#f1f4f8;
   --shadow:0 12px 32px rgba(16,24,40,.10);
   --shadow-sm:0 1px 2px rgba(16,24,40,.05),0 4px 12px rgba(16,24,40,.04);
@@ -57,6 +63,7 @@
   --bg2:#111927;
   --bg3:#16202f;
   --bg4:#1d2a3d;
+  --side-bg:#0d1420;
   --panel:#111927;
   --panel2:#16202f;
   --border:#22304a;
@@ -64,7 +71,7 @@
   --border-lit:#31456a;
   --text:#e9eff8;
   --muted:#98a6bb;
-  --muted2:#6b7c94;
+  --muted2:#8090a8;      /* 原 #6b7c94 只有 4.1:1，提到 5.4:1 */
   --accent:#5b9dff;
   --accent2:#35d6b8;
   --violet:#a98bff;
@@ -74,6 +81,9 @@
   --user-text:#ffffff;
   --accentRGB:91,157,255;
   --accent2RGB:53,214,184;
+  --code-inline:#cfd8ff;
+  --mark-bg:rgba(242,190,106,.22);
+  --mark-text:#ffd27b;
   --surface-hover:rgba(126,170,240,.07);
   --shadow:0 18px 44px rgba(3,8,16,.55);
   --shadow-sm:0 1px 2px rgba(3,8,16,.4);
@@ -219,7 +229,7 @@ body.nx-no-inspector .nx-inspector{display:none}
    ============================================================ */
 .convpanel.glass-panel{
   width:var(--nx-side-w);flex-shrink:0;display:flex;flex-direction:column;
-  background:#fbfcfd;border-right:var(--hair);backdrop-filter:none;z-index:12;
+  background:var(--side-bg);border-right:var(--hair);backdrop-filter:none;z-index:12;
 }
 body.panel-hidden .convpanel.glass-panel{display:none}
 .cp-model{display:flex;align-items:center;gap:7px;padding:11px 12px;border-bottom:1px solid var(--border-soft)}
@@ -415,7 +425,7 @@ body.panel-hidden .convpanel.glass-panel{display:none}
 .msg .at pre::before{content:none}
 .msg .at code,.at code{font-family:var(--mono);font-size:11.5px}
 .msg .at :not(pre)>code{
-  background:rgba(var(--accentRGB),.07);color:#1b4ea8;padding:2px 6px;border-radius:5px;
+  background:rgba(var(--accentRGB),.07);color:var(--code-inline);padding:2px 6px;border-radius:5px;
   border:1px solid rgba(var(--accentRGB),.12);font-size:11px;
 }
 .msg .at blockquote{
@@ -425,12 +435,12 @@ body.panel-hidden .convpanel.glass-panel{display:none}
 .msg .meta,.cmeta{color:var(--muted2);font-size:10px;font-family:var(--mono);margin-top:9px}
 .msg.err,.msg.error{
   background:rgba(200,64,76,.06);border:1px solid rgba(200,64,76,.22);
-  color:#a3303a;align-self:center;font-size:12px;padding:9px 14px;border-radius:var(--r-sm);
+  color:var(--danger);align-self:center;font-size:12px;padding:9px 14px;border-radius:var(--r-sm);
 }
 .msg.plan{
   background:transparent;border:none;box-shadow:none;
   color:var(--muted2);align-self:center;font-size:10.5px;padding:2px 8px;border-radius:var(--r-sm);
-  opacity:.85;line-height:1.4;
+  line-height:1.4;
 }
 /* 聊天头模型快速切换 */
 .ch-model{
@@ -706,8 +716,8 @@ input::placeholder{color:var(--muted2)}
 .apprbox{background:rgba(169,116,26,.05);border:1px solid rgba(169,116,26,.2);border-radius:var(--r-sm)}
 .appr-prompt{background:var(--bg3);border:var(--hair);border-radius:var(--r-sm);
   padding:11px;font-family:var(--mono);font-size:11px;white-space:pre-wrap;word-break:break-all}
-.termbar{background:var(--bg2);border-bottom:var(--hair)}
-.termstatus{color:var(--accent2);font-size:10px;font-family:var(--mono)}
+.termbar{border-bottom:var(--hair)}
+.termstatus{font-size:10px;font-family:var(--mono)}
 .termwrap{background:#0e1520}
 .appframe-bar{background:var(--bg2);border-bottom:var(--hair)}
 .view-search input{width:100%}
@@ -785,7 +795,6 @@ body.sheet-open .nx-scrim{display:none!important}
 .moremenu{background:var(--bg2);border:1px solid var(--border);box-shadow:var(--shadow)}
 pre{background:var(--bg3);color:var(--text)}
 .msg.asst .at pre code.hljs,.at pre code.hljs{background:transparent!important;color:inherit}
-.mtag.online,.mtag.localok{background:var(--accent2);color:#fff}
 .devchip,.apphint,.setnote{color:var(--muted2)}
 
 /* ===== run 失败收尾条：成败一眼可见，一键重试 ===== */
@@ -866,11 +875,11 @@ pre{background:var(--bg3);color:var(--text)}
 .pc-step{display:flex;align-items:flex-start;gap:8px;padding:3px 0;line-height:1.5}
 .pc-ico{flex:0 0 auto;font-size:11px}
 .pc-t{word-break:break-all}
-.ps-pend{opacity:.55}
+.ps-pend{opacity:.68}
 .ps-run .pc-ico{color:var(--accent);animation:pcPulse 1.4s ease-in-out infinite}
 .ps-run{color:var(--text)}
-.ps-done .pc-ico{color:#3fb96f}
-.ps-done .pc-t{opacity:.55;text-decoration:line-through}
+.ps-done .pc-ico{color:var(--accent2)}
+.ps-done .pc-t{opacity:.68;text-decoration:line-through}
 @keyframes pcPulse{0%,100%{opacity:1}50%{opacity:.35}}
 
 /* ===== 文件附件 chips ===== */
@@ -879,3 +888,128 @@ pre{background:var(--bg3);color:var(--text)}
   border-radius:999px;padding:4px 10px;font-size:11px;color:var(--text)}
 .fchip .fx{cursor:pointer;border:none;background:none;color:var(--text);opacity:.6;font-size:13px;line-height:1}
 .fchip .fx:hover{opacity:1}
+
+/* ============================================================
+   主题兼容收尾：app.css 里一批高优先级硬编码色只在深色下成立，
+   浅色下会隐身（行内代码 #cfd8ff、终端标题 #e6edf3、搜索高亮
+   #ffd27b…）；深色下 hljs 的 GitHub-Light token 又反过来隐身。
+   这里按主题逐一接管，选择器优先级必须压过 app.css 原规则。
+   ============================================================ */
+
+/* 行内代码：浅色深蓝 / 深色淡紫。app.css 的 (0,3,1) 写死 #cfd8ff，
+   用 :not(pre) 把 pre 里的代码块排除掉，优先级 (0,3,2) 压过它 */
+.msg.asst .at :not(pre)>code{color:var(--code-inline)}
+/* 代码块正文（未命中 hljs 时 app.css 写死 #c9d1d9，浅色下看不见） */
+.msg.asst .at pre code{color:var(--text)}
+
+/* 深色主题：hljs token 换 GitHub-Dark 系（vendor 里只有 GitHub-Light，
+   其 #032f62 字符串色在深底上对比度约 1.4:1，等于没渲染） */
+:root[data-theme="dark-blue"] .hljs-doctag,
+:root[data-theme="dark-blue"] .hljs-keyword,
+:root[data-theme="dark-blue"] .hljs-meta .hljs-keyword,
+:root[data-theme="dark-blue"] .hljs-template-tag,
+:root[data-theme="dark-blue"] .hljs-template-variable,
+:root[data-theme="dark-blue"] .hljs-type,
+:root[data-theme="dark-blue"] .hljs-variable.language_{color:#ff7b72}
+:root[data-theme="dark-blue"] .hljs-title,
+:root[data-theme="dark-blue"] .hljs-title.class_,
+:root[data-theme="dark-blue"] .hljs-title.class_.inherited__,
+:root[data-theme="dark-blue"] .hljs-title.function_{color:#d2a8ff}
+:root[data-theme="dark-blue"] .hljs-attr,
+:root[data-theme="dark-blue"] .hljs-attribute,
+:root[data-theme="dark-blue"] .hljs-literal,
+:root[data-theme="dark-blue"] .hljs-meta,
+:root[data-theme="dark-blue"] .hljs-number,
+:root[data-theme="dark-blue"] .hljs-operator,
+:root[data-theme="dark-blue"] .hljs-selector-attr,
+:root[data-theme="dark-blue"] .hljs-selector-class,
+:root[data-theme="dark-blue"] .hljs-selector-id,
+:root[data-theme="dark-blue"] .hljs-variable{color:#79c0ff}
+:root[data-theme="dark-blue"] .hljs-meta .hljs-string,
+:root[data-theme="dark-blue"] .hljs-regexp,
+:root[data-theme="dark-blue"] .hljs-string{color:#a5d6ff}
+:root[data-theme="dark-blue"] .hljs-built_in,
+:root[data-theme="dark-blue"] .hljs-symbol{color:#ffa657}
+:root[data-theme="dark-blue"] .hljs-code,
+:root[data-theme="dark-blue"] .hljs-comment,
+:root[data-theme="dark-blue"] .hljs-formula{color:#8b949e}
+:root[data-theme="dark-blue"] .hljs-name,
+:root[data-theme="dark-blue"] .hljs-quote,
+:root[data-theme="dark-blue"] .hljs-selector-pseudo,
+:root[data-theme="dark-blue"] .hljs-selector-tag{color:#7ee787}
+:root[data-theme="dark-blue"] .hljs-subst{color:#e6edf3}
+:root[data-theme="dark-blue"] .hljs-section{color:#79c0ff;font-weight:700}
+:root[data-theme="dark-blue"] .hljs-bullet{color:#f2cc60}
+:root[data-theme="dark-blue"] .hljs-emphasis{color:#e6edf3;font-style:italic}
+:root[data-theme="dark-blue"] .hljs-strong{color:#e6edf3;font-weight:700}
+:root[data-theme="dark-blue"] .hljs-addition{color:#7ee787;background-color:rgba(63,185,80,.15)}
+:root[data-theme="dark-blue"] .hljs-deletion{color:#ffa198;background-color:rgba(248,81,73,.15)}
+
+/* 搜索命中高亮：浅色下原 #ffd27b 黄字在白底只有 1.9:1 */
+.search-snip mark{background:var(--mark-bg);color:var(--mark-text)}
+
+/* 浅色下的 agent 名：app.css 那批粉彩色在白底 chip 上全部 <3:1。
+   深色保留原粉彩（深底上对比度足够） */
+:root:not([data-theme="dark-blue"]) .msg.asst .hd .m.a-codex{color:#2563c9}
+:root:not([data-theme="dark-blue"]) .msg.asst .hd .m.a-hermes{color:#7c3aed}
+:root:not([data-theme="dark-blue"]) .msg.asst .hd .m.a-deep{color:#047857}
+:root:not([data-theme="dark-blue"]) .msg.asst .hd .m.a-mini{color:#9c4a08}
+:root:not([data-theme="dark-blue"]) .msg.asst .hd .m.a-dsh{color:#b03a08}
+:root:not([data-theme="dark-blue"]) .msg.asst .hd .m.a-claw{color:#047857}
+:root:not([data-theme="dark-blue"]) .msg.asst .hd .m.a-ollama{color:#5b6684}
+:root:not([data-theme="dark-blue"]) .msg.asst .hd .m.a-huo{color:#1d4ed8}
+
+/* 群聊会话的两个徽标：app.css (0,3,0) 写死 #7ea6ff / #f0b056，
+   浅色下都只有 2:1 上下 */
+.convitem.group .cmodel{color:var(--accent);background:rgba(var(--accentRGB),.10);
+  border-color:rgba(var(--accentRGB),.25)}
+.convitem .ct .cgroup{color:var(--violet);background:rgba(109,91,208,.07);
+  border:1px solid rgba(109,91,208,.18)}
+
+/* 会话状态小图标：原 #4caf50 / #ef5350 / #ffb300 浅色下不达标 */
+.sbadge.done{color:var(--accent2)}
+.sbadge.fail{color:var(--danger)}
+.sbadge.wait{color:var(--warn)}
+
+/* 模型标签统一"浅底深字"：原实底白字在浅色下 accent2 只有 4.0:1，
+   且 .mtag.agent 的 #063 字压绿底不到 2:1 */
+.mtag.agent,.mtag.online,.mtag.localok{
+  background:rgba(var(--accent2RGB),.12);color:var(--accent2);
+  border:1px solid rgba(var(--accent2RGB),.25)}
+
+/* 更多菜单 hover：var(--hover) 从未定义，回落 #2a3140 深块，
+   浅色下深色字压深块直接消失 */
+.moremenu .moreitem:hover{background:var(--bg3)}
+.gm-btn.gm-cancel:hover{background:var(--bg3)}
+
+/* 终端抽屉恒为深色 chrome（xterm 本体在 JS 里固定 #0d1117，
+    bar 跟着深色才一体）；原浅色 termbar 上 #e6edf3 标题看不见 */
+.termbar{background:#161b22;border-bottom:1px solid #21262d}
+.termtitle{color:#e6edf3}
+.termstatus{background:#21262d;color:#8b949e}
+.termstatus.live{color:#3fb950;background:rgba(63,185,80,.12)}
+.termstatus.err{color:#f85149;background:rgba(248,81,73,.12)}
+.termbtn{color:#8b949e}
+.termbtn:hover{background:#21262d;color:#e6edf3}
+
+/* 发送按钮禁用态：原 #2a3350 深块在浅色输入区突兀 */
+#send:disabled{background:var(--bg4);color:var(--muted2);box-shadow:none;cursor:not-allowed}
+
+/* 模型卡开关轨道：原 #3a4556 写死深色 */
+.mcard .switch{background:var(--bg4);border:1px solid var(--border)}
+
+/* 审批命中规则 / 技能删除：统一走主题 danger */
+.appr-key{color:var(--danger)}
+.skillrow button.del{color:var(--danger)}
+
+/* 网关看板计数徽标（JS 模板里的 .chips 原来没有定义） */
+.chips{font-family:var(--mono);font-size:10.5px;color:var(--muted);
+  background:var(--bg3);border:1px solid var(--border);border-radius:99px;
+  padding:2px 9px;white-space:nowrap;flex-shrink:0}
+
+/* 列表 hover 补全：原来只有 :active，桌面端扫过没有反馈 */
+.fileitem:hover{background:var(--surface-hover)}
+.sp-item:hover{background:var(--surface-hover)}
+.opts .opt:hover{background:var(--surface-hover)}
+.relayopt:hover{background:var(--surface-hover)}
+.notif:hover{background:var(--surface-hover)}

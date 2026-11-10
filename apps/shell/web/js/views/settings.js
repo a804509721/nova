@@ -208,11 +208,11 @@ function openNovelReader(path, name){
   shield.innerHTML =
     '<div style="max-width:760px;margin:0 auto;padding:30px 22px 110px;">'+
       '<div style="position:sticky;top:0;z-index:6;display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px;padding:14px 0 12px;background:linear-gradient(rgba(5,5,9,.98),rgba(5,5,9,.9))">'+
-        '<div style="font-size:17px;font-weight:800;color:var(--text);overflow:hidden;white-space:nowrap;text-overflow:ellipsis">📖 '+esc(name||'阅读')+'</div>'+
+        '<div style="font-size:17px;font-weight:800;color:#e9e7f1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">📖 '+esc(name||'阅读')+'</div>'+
         '<button onclick="document.getElementById(\'readerShield\').remove()" style="flex-shrink:0;background:var(--panel);color:var(--accent);border:1px solid var(--border);border-radius:10px;padding:8px 14px;font-size:13px;cursor:pointer;font-weight:600">✕ 关闭</button>'+
       '</div>'+
       '<div id="readerBody" style="font-size:17px;line-height:2;color:#e9e7f1;text-align:justify;overflow-wrap:break-word;word-break:break-word">'+
-        '<div style="padding:40px;text-align:center;color:var(--muted);font-size:13px">加载中…</div>'+
+        '<div style="padding:40px;text-align:center;color:#98a6bb;font-size:13px">加载中…</div>'+
       '</div>'+
     '</div>';
   document.body.appendChild(shield);
@@ -221,10 +221,10 @@ function openNovelReader(path, name){
     .then(r=>r.json())
     .then(j=>{
       if(j && j.content){ body.innerHTML = renderNovelContent(j.content); }
-      else if(j && j.error){ body.innerHTML = '<div style="padding:40px;text-align:center;color:var(--muted);font-size:13px">读取失败：'+esc(j.error)+'</div>'; }
-      else { body.innerHTML = '<div style="padding:40px;text-align:center;color:var(--muted);font-size:13px">未读取到正文</div>'; }
+      else if(j && j.error){ body.innerHTML = '<div style="padding:40px;text-align:center;color:#98a6bb;font-size:13px">读取失败：'+esc(j.error)+'</div>'; }
+      else { body.innerHTML = '<div style="padding:40px;text-align:center;color:#98a6bb;font-size:13px">未读取到正文</div>'; }
     })
-    .catch(()=>{ body.innerHTML = '<div style="padding:40px;text-align:center;color:var(--muted);font-size:13px">读取失败，请确认面板服务已启动</div>'; });
+    .catch(()=>{ body.innerHTML = '<div style="padding:40px;text-align:center;color:#98a6bb;font-size:13px">读取失败，请确认面板服务已启动</div>'; });
 }
 
 function renderNovelContent(md){
@@ -522,7 +522,7 @@ function prefsPageHTML(){
       '<select id="brainSel" style="width:100%;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:9px 10px;color:var(--text);font-size:13px;margin-top:8px">'+brainOpts()+'</select>'+
       '<div class="sub" style="margin-top:6px;opacity:.7">留空则自动适配（当前默认 deepseek）</div></div>'+
     '<div class="card"><div class="lbl">重启工作台</div><div class="sub">改完配置后生效用；重启中页面会短暂断连，2 秒左右自动恢复</div>'+
-      '<button id="btnRestartShell" style="margin-top:10px;padding:9px 18px;border-radius:10px;border:1px solid rgba(232,90,90,.5);background:rgba(232,90,90,.12);color:#e85a5a;font-size:13px;font-weight:600;cursor:pointer">⟳ 重启工作台</button>'+
+      '<button id="btnRestartShell" style="margin-top:10px;padding:9px 18px;border-radius:10px;border:1px solid var(--danger);background:transparent;color:var(--danger);font-size:13px;font-weight:600;cursor:pointer">⟳ 重启工作台</button>'+
       '<div class="sub" id="restartHint" style="margin-top:8px;opacity:0;transition:.3s">✓ 已触发重启，等待服务回来…</div></div>';
 }
 
@@ -687,7 +687,7 @@ function gatewayPageHTML(){
     '<div class="setnote">Nova 可作为一个 OpenAI / Anthropic 兼容 LLM 网关，供 Hermes、codex 等外部 agent 连入，自动享受多渠道负载均衡 + 容灾 + 用量统计。下方维护各对话模型的渠道（增删改 / 费率 / 连通性测试）。</div>'+
     '<div class="sethead"><h3>🔑 网关令牌与端点</h3></div><div id="gwTokenInfo"></div>'+
     '<div class="sethead"><h3>🛠 模型与渠道</h3><button class="setadd" id="gwAddBtn">＋ 新增模型</button></div><div id="gwModelList"></div>'+
-    '<div class="sethead"><h3>📊 用量统计</h3></div><div id="gwStats"><div class="card"><div style="padding:14px;color:#888">加载中…</div></div></div>'+
+    '<div class="sethead"><h3>📊 用量统计</h3></div><div id="gwStats"><div class="card"><div style="padding:14px;color:var(--muted2)">加载中…</div></div></div>'+
     '<div class="sethead"><h3>渠道可用性</h3></div><div id="gwChannels"></div>'+
     '<div class="sethead"><h3>用量分布</h3></div><div id="gwModels"></div>'+
     '<div class="sethead"><h3>最近调用</h3></div><div id="gwRecent"></div>';
@@ -700,14 +700,14 @@ function dtStr(ts){const d=new Date(Number(ts));const p=n=>('0'+n).slice(-2);ret
 async function renderGwTokenInfo(){
   const T=document.getElementById('gwTokenInfo'); if(!T)return;
   let cfg=null;
-  try{ cfg=await api.gatewayConfig(); }catch(e){ T.innerHTML='<div class="card" style="padding:12px;color:#c66">读取网关信息失败</div>'; return; }
+  try{ cfg=await api.gatewayConfig(); }catch(e){ T.innerHTML='<div class="card" style="padding:12px;color:var(--danger)">读取网关信息失败</div>'; return; }
   const host=(location.host||'');
   const openai=`${location.protocol}//${host}/v1/chat/completions`;
   const anthropic=`${location.protocol}//${host}/v1/messages`;
   T.innerHTML='<div class="card" style="padding:12px 14px">'+
     '<div style="font-size:13px;color:var(--text);margin-bottom:6px"><b>OpenAI：</b><code style="background:var(--bg2);padding:1px 6px;border-radius:4px">'+openai+'</code></div>'+
     '<div style="font-size:13px;color:var(--text);margin-bottom:6px"><b>Anthropic：</b><code style="background:var(--bg2);padding:1px 6px;border-radius:4px">'+anthropic+'</code></div>'+
-    '<div style="font-size:13px;color:var(--text);margin-bottom:4px"><b>鉴权令牌：</b>'+(cfg.tokenSet?'已设置（Bearer 方式）':'<span style="color:#e8590c">未设置，用网页登录令牌</span>')+'</div>'+
+    '<div style="font-size:13px;color:var(--text);margin-bottom:4px"><b>鉴权令牌：</b>'+(cfg.tokenSet?'已设置（Bearer 方式）':'<span style="color:var(--warn)">未设置，用网页登录令牌</span>')+'</div>'+
     '<div style="font-size:12px;color:var(--muted)">令牌存 ~/.hermes/.env 的 GATEWAY_TOKEN。</div>'+'</div>';
 }
 
@@ -718,7 +718,7 @@ async function renderGwList(){
   const E=document.getElementById('gwModelList'); if(!E)return;
   let cfg=null,err=null;
   try{ cfg=await api.gatewayConfig(); }catch(e){ err=String(e.message||e); }
-  if(err||!cfg){ E.innerHTML='<div class="card" style="padding:12px;color:#c66">读取失败：'+(err||'')+'</div>'; return; }
+  if(err||!cfg){ E.innerHTML='<div class="card" style="padding:12px;color:var(--danger)">读取失败：'+(err||'')+'</div>'; return; }
   gwCache=cfg.models||[];
   // 网关“模型与渠道”只维护真正的对话大模型(type=openai)；agent(codex/hermes)与节点(node)不在此维护
   const llmOnly=(cfg.models||[]).filter(m=>(m.type||'openai')==='openai');
@@ -833,7 +833,7 @@ function renderGwEditChans(){
         '</div></details>'+
       '<div style="margin-top:6px;display:flex;gap:8px;align-items:center">'+
         '<button class="mini" onclick="gwEditTest('+i+')">连通性测试</button><span id="get_'+i+'"></span>'+
-        '<button class="mini" style="color:#e8590c;margin-left:auto" onclick="gwEditRemove('+i+')">删除此渠道</button>'+
+        '<button class="mini" style="color:var(--danger);margin-left:auto" onclick="gwEditRemove('+i+')">删除此渠道</button>'+
       '</div>'+
     '</div>';
   }).join('') : '<div style="color:var(--muted);font-size:12px;padding:6px 0">还没有 key 渠道，点「＋ 添加 key 渠道」</div>');
@@ -852,9 +852,9 @@ function gwEditTest(i){
   const om=(document.getElementById('ge_'+i+'_om')||{}).value||'';
   api.testChannel(editCtx.id,i,{ baseUrl:ob, apiKey:key, apiKeyTail:c.apiKeyTail, model:om }).then(r=>{
     if(T) T.innerHTML = r.ok
-      ? '<span style="font-size:12px;color:#2f9e44">✔ '+r.latency+'ms · '+(r.model||'')+'</span>'
-      : '<span style="font-size:12px;color:#e8590c">✘ '+(r.error||'失败')+'</span>';
-  }).catch(e=>{ if(T)T.innerHTML='<span style="font-size:12px;color:#e8590c">✘ '+e.message+'</span>'; });
+      ? '<span style="font-size:12px;color:var(--accent2)">✔ '+r.latency+'ms · '+(r.model||'')+'</span>'
+      : '<span style="font-size:12px;color:var(--danger)">✘ '+(r.error||'失败')+'</span>';
+  }).catch(e=>{ if(T)T.innerHTML='<span style="font-size:12px;color:var(--danger)">✘ '+e.message+'</span>'; });
 }
 async function saveGwEdit(){
   const name=(document.getElementById('geName').value||'').trim()||editCtx.id;
@@ -875,7 +875,7 @@ async function renderGatewayCards(){
     const S=document.getElementById('gwStats');
     if(!S)return;
     if(err||!data){
-      S.innerHTML='<div class="card"><div style="padding:14px;color:#c66">网关用量读取失败：'+(err||'空数据')+'</div></div>';
+      S.innerHTML='<div class="card"><div style="padding:14px;color:var(--danger)">网关用量读取失败：'+(err||'空数据')+'</div></div>';
       return;
     }
     const t=data.total||{}, today=data.today||{}, byModel=data.byModel||{}, byBase=data.byBase||{}, recent=data.recent||[];
@@ -896,9 +896,9 @@ async function renderGatewayCards(){
       C.innerHTML = urls.length
         ? urls.map(u=>{
             const h=u[0].replace(/^https?:\/\//,'');
-            return '<div class="card" style="padding:12px 14px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:13px;color:#333;word-break:break-all">'+h+'</span><span class="chips">'+fmtNum(u[1])+' 次</span></div></div>';
+            return '<div class="card" style="padding:12px 14px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:13px;color:var(--text);word-break:break-all">'+h+'</span><span class="chips">'+fmtNum(u[1])+' 次</span></div></div>';
           }).join('')
-        : '<div class="card" style="padding:14px;color:#888">暂无调用记录</div>';
+        : '<div class="card" style="padding:14px;color:var(--muted2)">暂无调用记录</div>';
     }
     // 按模型分布
     const M=document.getElementById('gwModels');
@@ -908,27 +908,27 @@ async function renderGatewayCards(){
       M.innerHTML=rows.length
         ? rows.map(r=>{
             const w=Math.round(r[1]/max*100);
-            return '<div style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;font-size:13px;color:#555;margin-bottom:3px"><span>'+r[0]+'</span><span>'+fmtNum(r[1])+' 次</span></div><div style="height:8px;background:#eef0f4;border-radius:4px"><div style="height:8px;background:#3d6eff;border-radius:4px;width:'+w+'%"></div></div></div>';
+            return '<div style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-bottom:3px"><span>'+r[0]+'</span><span>'+fmtNum(r[1])+' 次</span></div><div style="height:8px;background:var(--bg4);border-radius:4px"><div style="height:8px;background:var(--accent);border-radius:4px;width:'+w+'%"></div></div></div>';
           }).join('')
-        : '<div class="card" style="padding:14px;color:#888">暂无调用</div>';
+        : '<div class="card" style="padding:14px;color:var(--muted2)">暂无调用</div>';
     }
     // 最近 20 条
     const R=document.getElementById('gwRecent');
     if(R){
       R.innerHTML= recent.length
-        ? '<div style="overflow-x:auto"><table style="width:100%;font-size:12px;border-collapse:collapse"><tr style="color:#888;text-align:left"><th style="padding:6px">时间</th><th>模型</th><th>渠道</th><th>Tokens</th><th>耗时</th><th>容灾</th></tr>'+
+        ? '<div style="overflow-x:auto"><table style="width:100%;font-size:12px;border-collapse:collapse"><tr style="color:var(--muted2);text-align:left"><th style="padding:6px">时间</th><th>模型</th><th>渠道</th><th>Tokens</th><th>耗时</th><th>容灾</th></tr>'+
           recent.slice(-20).reverse().map(r=>{
             const ch=String(r.baseUrl||'').replace(/^https?:\/\//,'').slice(0,22);
-            return '<tr style="border-top:1px solid #eee"><td style="padding:6px;white-space:nowrap">'+dtStr(r.ts)+'</td><td>'+String(r.model||'').slice(0,16)+'</td><td>#'+r.channelIdx+' '+ch+'</td><td>'+fmtNum(r.inTokens)+'/'+fmtNum(r.outTokens)+'</td><td>'+(r.latency||0)+'ms</td><td>'+(r.fallback?'<span style="color:#e8590c">切</span>':'—')+'</td></tr>';
+            return '<tr style="border-top:1px solid var(--border)"><td style="padding:6px;white-space:nowrap">'+dtStr(r.ts)+'</td><td>'+String(r.model||'').slice(0,16)+'</td><td>#'+r.channelIdx+' '+ch+'</td><td>'+fmtNum(r.inTokens)+'/'+fmtNum(r.outTokens)+'</td><td>'+(r.latency||0)+'ms</td><td>'+(r.fallback?'<span style="color:var(--warn)">切</span>':'—')+'</td></tr>';
           }).join('')+'</table></div>'
-        : '<div class="card" style="padding:14px;color:#888">还没有网关调用</div>';
+        : '<div class="card" style="padding:14px;color:var(--muted2)">还没有网关调用</div>';
     }
   }
   await redraw();
 }
 
 function statCard(t,v,unit){
-  return '<div class="card" style="text-align:center"><div style="font-size:12px;color:#888;margin-bottom:4px">'+t+'</div><div style="font-size:20px;font-weight:700;color:#333">'+v+'</div><div style="font-size:11px;color:#aaa;margin-top:2px">'+unit+'</div></div>';
+  return '<div class="card" style="text-align:center"><div style="font-size:12px;color:var(--muted);margin-bottom:4px">'+t+'</div><div style="font-size:20px;font-weight:700;color:var(--text)">'+v+'</div><div style="font-size:11px;color:var(--muted2);margin-top:2px">'+unit+'</div></div>';
 }
 
 function bindGatewayPage(){

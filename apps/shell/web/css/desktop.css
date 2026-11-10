@@ -2,19 +2,9 @@
    Nova 桌面端布局（WorkBuddy 风格）
    左侧图标导航栏 + 会话面板 + 主工作区
    本文件在 app.css 之后加载，覆盖移动端布局
+   配色变量统一由 theme.css 定义（此处原有一份 dark-blue 覆盖，
+   同优先级下被后加载的 theme.css 全量盖掉，属死代码，已移除）
    ============================================================ */
-
-/* ---- WorkBuddy 深蓝配色（覆盖 dark-blue 主题） ---- */
-:root[data-theme="dark-blue"]{
-  --bg:#0d1117; --bg2:#11161f; --bg3:#141a26;
-  --panel:#161d2a; --panel2:#1d2636;
-  --border:#242e42; --text:#e6ebf4; --muted:#8a94ab; --muted2:#5a6478;
-  --accent:#4d8dff; --accent2:#58c4a4;
-  --accentRGB:77,141,255; --accent2RGB:88,196,164;
-  --grad:linear-gradient(160deg,#4d8dff 0%,#58c4a4 120%);
-}
-:root[data-theme="dark-blue"] body{background:var(--bg)}
-:root[data-theme="dark-blue"] body::before{opacity:.4}
 
 /* ---- 整体骨架 ---- */
 .app{display:flex;height:100vh;height:100dvh;position:relative;z-index:1}
