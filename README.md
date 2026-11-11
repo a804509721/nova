@@ -171,6 +171,10 @@ npm run ci      # 本机 CI：语法 + Node/内核测试 + ruff + 评测尺子�
 npm run eval:selfcheck  # 只验题（fixture 必失败 / solution 必通过），不需要模型
 ```
 
+**装了真实执行器之后怎么验**：见 [`docs/verification-checklist.md`](docs/verification-checklist.md)——
+按「内核工具面 → 快照回滚 → 桌面工具 → hermes → codex → 远程节点 → CI/评测」逐项跑，
+每项都写了期望输出与「不对时先看哪」。十分钟能覆盖全部无法用单测证明的部分。
+
 - `tests/store.test.js`：会话持久化、原子写、JSON 损坏备份、工具调用幂等
 - `kernel/tests/test_path_guard.py`：路径边界（穿越 / 绝对路径 / `~` / 符号链接 / 显式放行）
 
