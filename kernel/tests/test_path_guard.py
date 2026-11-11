@@ -19,9 +19,28 @@ _spec.loader.exec_module(_mod)
 resolve = _mod.resolve_within_workspace
 
 
+class _TempDir:
+    """可移植的临时目录。
+
+    不用 `tempfile.TemporaryDirectory()`：Windows 上它按 0o700 建目录，
+    在受限令牌（沙箱/服务账户）下会造出"自己都进不去"的目录——往里建子目录
+    直接 PermissionError，清理时也删不掉。同一个坑在 pip 安装、截图落盘、
+    快照目录上都踩过。`os.makedirs` 没有这个问题。
+    """
+
+    def __init__(self, prefix="nova-pathguard-"):
+        import uuid
+        self.name = os.path.join(tempfile.gettempdir(), prefix + uuid.uuid4().hex[:8])
+        os.makedirs(self.name)
+
+    def cleanup(self):
+        import shutil
+        shutil.rmtree(self.name, ignore_errors=True)
+
+
 class PathGuardTest(unittest.TestCase):
     def setUp(self):
-        self.root = tempfile.TemporaryDirectory()
+        self.root = _TempDir()
         self.addCleanup(self.root.cleanup)
         os.environ[_mod.ENV_ROOT] = self.root.name
         # 环境变量必须随测试还原，否则会泄漏给同进程后续测试：

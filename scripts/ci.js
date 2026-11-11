@@ -14,6 +14,7 @@
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { runNodeTests, runPythonTests } = require('./lib/run-suites');
 
 const root = path.join(__dirname, '..');
 const runNode = (args, opts = {}) => spawnSync(process.execPath, args, {
@@ -32,24 +33,13 @@ if (runNode([path.join('scripts', 'check-syntax.js')]).status !== 0) {
 
 /* ---------- 2. Node 测试（逐文件直跑） ---------- */
 console.log(`\n=== 2/${STEPS} Node 测试 ===`);
-const testDir = path.join(root, 'tests');
-const nodeTests = fs.existsSync(testDir)
-  ? fs.readdirSync(testDir).filter(f => f.endsWith('.test.js')).sort()
-  : [];
-let nodeOk = 0;
-for (const file of nodeTests) {
-  const r = runNode([path.join('tests', file)], { timeout: 180000 });
-  const ok = r.status === 0;
-  if (ok) nodeOk += 1;
-  else failures.push(file);
-  console.log(`${ok ? '  ok  ' : '  FAIL'} ${file}`);
-}
+const nodeRes = runNodeTests();
+if (nodeRes.failures.length) failures.push(...nodeRes.failures);
 
 /* ---------- 3. Python 测试 ---------- */
 console.log(`\n=== 3/${STEPS} Python 测试 ===`);
-if (runNode([path.join('scripts', 'run-python-tests.js')]).status !== 0) {
-  failures.push('Python 测试');
-}
+const pyRes = runPythonTests();
+if (!pyRes.ok) failures.push('Python 测试');
 
 /* ---------- 4. ruff（有就跑，没有就跳过） ---------- */
 console.log(`\n=== 4/${STEPS} ruff（语法级：E9,F63,F7,F82）===`);
@@ -66,8 +56,24 @@ if (!ruff.error) {
 // 必须跑出通过，两边都成立才算可用题。跑一次比整轮评测便宜得多（分钟级 vs 十几分钟）。
 // 想跳过（比如只想快速验一个改动）：NOVA_SKIP_EVAL_SELFCHECK=1 npm run ci
 console.log(`\n=== 5/${STEPS} 评测尺子自检（evals --self-check）===`);
-let evalNote = '跳过（NOVA_SKIP_EVAL_SELFCHECK=1）';
-if (process.env.NOVA_SKIP_EVAL_SELFCHECK !== '1') {
+
+// 受限环境（沙箱/受限令牌）禁止管道式子进程，而 --self-check 要靠管道读子进程输出。
+// 这种情况显式跳过并说明原因——假红比没门禁更糟，因为一旦常态就没人再看 CI。
+function pipesUsable() {
+  const r = spawnSync(process.execPath, ['-e', 'process.stdout.write("ok")'], {
+    encoding: 'utf8', timeout: 30000,
+  });
+  if (r.error && ['EPERM', 'EACCES', 'UNKNOWN'].includes(r.error.code)) return r.error.code;
+  if (!r.error && (r.stdout || '').trim() !== 'ok') return 'no-stdout';
+  return null;
+}
+
+let evalNote;
+if (process.env.NOVA_SKIP_EVAL_SELFCHECK === '1') {
+  evalNote = '跳过（NOVA_SKIP_EVAL_SELFCHECK=1）';
+} else if (pipesUsable()) {
+  evalNote = `跳过（当前环境禁止管道式子进程：${pipesUsable()}，自检需要读子进程输出）`;
+} else {
   const r = runNode([path.join('evals', 'run.js'), '--self-check']);
   const ok = r.status === 0;
   if (!ok) failures.push('evals self-check');
@@ -78,8 +84,8 @@ if (process.env.NOVA_SKIP_EVAL_SELFCHECK !== '1') {
 const line = '─'.repeat(56);
 console.log('\n' + line);
 console.log(`语法自检 : ${failures.includes('语法自检') ? '失败' : '通过'}`);
-console.log(`Node 测试: ${nodeOk}/${nodeTests.length} 个文件通过`);
-console.log(`Python   : ${failures.includes('Python 测试') ? '失败' : '通过'}`);
+console.log(`Node 测试: ${nodeRes.passed}/${nodeRes.total} 个文件通过`);
+console.log(`Python   : ${pyRes.ok ? '通过' : '失败'}`);
 console.log(`ruff     : ${ruffNote}`);
 console.log(`评测自检 : ${evalNote}`);
 if (failures.length) {

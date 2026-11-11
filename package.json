@@ -9,7 +9,7 @@
     "kernel:install": "node start.js --reinstall --no-open",
     "check": "node scripts/check-syntax.js",
     "ci": "node scripts/ci.js",
-    "test": "node --test tests/*.test.js && node scripts/run-python-tests.js",
+    "test": "node scripts/run-tests.js",
     "eval": "node evals/run.js",
     "eval:selfcheck": "node evals/run.js --self-check",
     "migrate": "node scripts/migrate-conversations.js",

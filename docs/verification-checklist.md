@@ -173,7 +173,14 @@ npm run ci                  # 期望 5 步全绿
 npm run eval:selfcheck      # 期望 10 道题：fixture 全部失败、solution 全部通过
 ```
 
-**期望**：`✓ CI 全绿`；self-check 每题两行 `fixture=FAIL / solution=PASS`。
+**读结果时注意三档，不要混**：
+
+- `ok` / `通过` = 真的验过了
+- `skip` = **没验**，只是环境跑不了（缺依赖、禁管道式子进程）。装了依赖会变成 ok
+- `FAIL` = 真问题
+
+**期望**：`✓ CI 全绿`；Python 那半若是 `通过 7 / 跳过 7`，说明 `kernel:install` 没跑过——
+跳过的是那 7 个需要 `aiosqlite` 的。self-check 每题两行 `fixture=FAIL / solution=PASS`。
 
 **不对时**：
 - CI 里某条 Node 测试红 = 真 bug，按提示查
@@ -184,7 +191,17 @@ npm run eval:selfcheck      # 期望 10 道题：fixture 全部失败、solution
 
 ## 8. 收尾清理
 
-远端还挂着一个探针分支 `probe/delete-test`（Gitee API 不支持删分支，返回 405）。
+远端还挂着一个探针分支 `probe/delete-test`。**这个必须手工删**——Gitee 的 OpenAPI
+没有删分支的接口，实测这几种写法全部不可用：
+
+```
+DELETE /branches/{br}              → 405 Not Allowed
+DELETE /branches/{br}?force=true   → 405 Not Allowed
+DELETE /git/refs/heads/{br}        → 404 Not Found
+POST   /branches/{br}/delete       → 405 Not Allowed
+POST   /branches/delete            → 405 Not Allowed
+```
+
 到仓库 → 分支 → 删除即可。
 
 ---

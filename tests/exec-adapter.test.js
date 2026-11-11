@@ -10,7 +10,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const {
   buildHermesArgv, parseHermesEvent, splitLines, buildCodexArgv,
-  isShim, winQuote, resolveBin,
+  isShim, winQuote, resolveBin, parseDshEvent,
 } = require('../apps/shell/src/agents/exec');
 
 /* ---------------- Hermes argv ---------------- */
@@ -154,6 +154,55 @@ test('codex 网络开关影响 sandbox 配置', () => {
 
 test('codex 缺 bin 报错', () => {
   assert.throws(() => buildCodexArgv({ prompt: 'x' }), /bin/);
+});
+
+/* ---------------- dsh（SSE） ---------------- */
+
+test('dsh：delta 与 done 的基本映射', () => {
+  assert.deepStrictEqual(parseDshEvent({ delta: '你好' }), { kind: 'delta', text: '你好' });
+  const d = parseDshEvent({ done: true, code: 2, elapsed: '1.2' });
+  assert.strictEqual(d.kind, 'done');
+  assert.strictEqual(d.code, 2);
+  assert.strictEqual(d.elapsed, '1.2');
+});
+
+test('dsh：done 缺 code 时按 0 处理（别把成功当失败）', () => {
+  assert.strictEqual(parseDshEvent({ done: true }).code, 0);
+});
+
+test('dsh：三种字段名都认（tool_call / toolCall / tool_use）', () => {
+  const shapes = [
+    { tool_call: { name: 'bash', input: { command: 'ls' } } },
+    { toolCall: { name: 'bash', input: { command: 'ls' } } },
+    { tool_use: { name: 'bash', input: { command: 'ls' } } },
+  ];
+  for (const s of shapes) {
+    const ev = parseDshEvent(s);
+    assert.strictEqual(ev.kind, 'tool', JSON.stringify(s));
+    assert.strictEqual(ev.tool, 'bash');
+    assert.match(ev.args, /command/);
+  }
+});
+
+test('dsh：有 output 视为完成，没有视为执行中', () => {
+  const running = parseDshEvent({ tool_call: { name: 'bash', input: {} } });
+  assert.strictEqual(running.status, 'running');
+  const done = parseDshEvent({ tool_call: { name: 'bash', input: {}, output: 'ok' } });
+  assert.strictEqual(done.status, 'done');
+  assert.strictEqual(done.output, 'ok');
+});
+
+test('dsh：纯文本 tool 事件退化成一行卡片，而不是丢弃', () => {
+  const ev = parseDshEvent({ tool: '⚙ ls -la' });
+  assert.strictEqual(ev.kind, 'tool');
+  assert.match(ev.tool, /ls/);
+});
+
+test('dsh：不认识的事件忽略，绝不塞进正文', () => {
+  assert.strictEqual(parseDshEvent({ whatever: 1 }).kind, 'ignore');
+  assert.strictEqual(parseDshEvent({}).kind, 'ignore');
+  assert.strictEqual(parseDshEvent(null).kind, 'ignore');
+  assert.strictEqual(parseDshEvent('字符串').kind, 'ignore');
 });
 
 /* ---------------- 平台小工具 ---------------- */

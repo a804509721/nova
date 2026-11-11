@@ -1,34 +1,120 @@
 #!/usr/bin/env node
-// 跨机器找可用的 Python 跑内核单测：Windows 常是 python / py -3，Linux 常是 python3。
-// 之前 package.json 写死 `python`，换台机器就会因为找不到解释器而红。
+// 逐文件跑内核单测：跨解释器查找 + 按失败原因分类。
 //
-// 优先用 kernel/.venv 里的解释器：内核依赖（httpx/openai/paramiko/cryptography）
-// 是装在 venv 里的，系统 Python 大概率缺，直接从系统解释器 import nova_kernel
-// 会失败 —— 那不是测试挂了，是跑错了地方。
+// 为什么不再用 `python -m unittest discover`：
+//   1. discover 一遇到 import 失败就把整轮判红。内核测试里有一半是**零第三方依赖**
+//      的（只 import 标准库），但在没装 httpx/aiosqlite 的机器上，discover 因为
+//      另外一半 import 失败而整体报错——"能不能跑"和"有没有 bug"被混成了同一件事。
+//   2. 受限环境里常常只缺一两个包，逐文件跑能明确说出"哪个文件、缺什么"。
+//
+// 分类规则（只放宽"环境缺依赖"，绝不放宽断言）：
+//   - 通过            → 计入通过
+//   - ModuleNotFoundError 且缺的不是 nova_kernel 自身 → 记「跳过：缺依赖 X」
+//   - 其他任何失败    → 计入失败，并打印尾部报错
+//
+// 子进程 stderr 重定向到**文件**而不是管道：受限环境里管道会被拒（EPERM），
+// 而写文件不会。这也是 scripts/check-syntax.js 用的同一招。
 'use strict';
 const { spawnSync } = require('child_process');
-const path = require('path');
 const fs = require('fs');
+const os = require('os');
+const path = require('path');
 
 const root = path.join(__dirname, '..');
-const args = ['-m', 'unittest', 'discover', '-s', 'kernel/tests', '-v'];
+const testsDir = path.join(root, 'kernel', 'tests');
 
 const venvCandidates = [
   path.join(root, 'kernel', '.venv', 'Scripts', 'python.exe'), // Windows
   path.join(root, 'kernel', '.venv', 'bin', 'python'),         // POSIX
-].filter((p) => { try { return fs.existsSync(p); } catch { return false; } });
+].filter(p => { try { return fs.existsSync(p); } catch { return false; } });
 
 const candidates = [
-  ...venvCandidates.map((exe) => ({ cmd: exe, args })),
-  { cmd: 'python', args },
-  { cmd: 'python3', args },
-  { cmd: 'py', args: ['-3', ...args] },
+  ...venvCandidates.map(exe => ({ cmd: exe, pre: [] })),
+  { cmd: 'python', pre: [] },
+  { cmd: 'python3', pre: [] },
+  { cmd: 'py', pre: ['-3'] },
 ];
 
-for (const c of candidates) {
-  const r = spawnSync(c.cmd, c.args, { stdio: 'inherit', cwd: root });
-  if (r.error && r.error.code === 'ENOENT') continue;
-  process.exit(r.status === null ? 1 : r.status);
+function findPython() {
+  for (const c of candidates) {
+    const r = spawnSync(c.cmd, [...c.pre, '-c', 'import sys'], { stdio: 'ignore' });
+    if (!r.error) return c;
+  }
+  return null;
 }
-console.error('[test] 未找到 python / python3 / py 解释器，跳过内核测试（请安装 Python >= 3.10）');
-process.exit(1);
+
+const py = findPython();
+if (!py) {
+  console.error('[test] 未找到 python / python3 / py 解释器（需要 Python >= 3.10）');
+  process.exit(1);
+}
+
+const files = fs.existsSync(testsDir)
+  ? fs.readdirSync(testsDir).filter(f => f.startsWith('test_') && f.endsWith('.py')).sort()
+  : [];
+if (!files.length) {
+  console.error('[test] kernel/tests 下没有找到 test_*.py');
+  process.exit(1);
+}
+
+// 不用 mkdtemp：Windows 上它按 0o700 建目录，受限令牌下会造出"自己都进不去"的目录
+const tmpDir = path.join(os.tmpdir(), 'nova-pytests-' + process.pid + '-' + Date.now());
+fs.mkdirSync(tmpDir, { recursive: true });
+const errFile = path.join(tmpDir, 'stderr.txt');
+
+const results = { pass: [], skip: [], fail: [] };
+
+try {
+  for (const file of files) {
+    const fd = fs.openSync(errFile, 'w');
+    let r;
+    try {
+      r = spawnSync(py.cmd, [...py.pre, path.join('kernel', 'tests', file)], {
+        cwd: root,
+        stdio: ['ignore', 'ignore', fd],
+        timeout: 600000,
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONPATH: path.join(root, 'kernel') },
+      });
+    } finally {
+      fs.closeSync(fd);
+    }
+
+    let err = '';
+    try { err = fs.readFileSync(errFile, 'utf8'); } catch { /* 忽略 */ }
+
+    if (r.status === 0) {
+      results.pass.push(file);
+      console.log(`  ok    ${file}`);
+      continue;
+    }
+
+    const missing = err.match(/ModuleNotFoundError: No module named '([^']+)'/);
+    if (missing && !missing[1].startsWith('nova_kernel')) {
+      results.skip.push({ file, dep: missing[1] });
+      console.log(`  skip  ${file}  ← 缺依赖 ${missing[1]}（未安装，无法验证；不是失败）`);
+      continue;
+    }
+
+    results.fail.push({ file, tail: err.split('\n').filter(Boolean).slice(-4).join('\n') });
+    console.log(`  FAIL  ${file}`);
+  }
+} finally {
+  try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+}
+
+const line = '─'.repeat(56);
+console.log('\n' + line);
+console.log(`Python 内核测试：通过 ${results.pass.length} / 跳过 ${results.skip.length} / 失败 ${results.fail.length}`);
+if (results.skip.length) {
+  const deps = [...new Set(results.skip.map(s => s.dep))].sort();
+  console.log(`跳过的文件缺这些依赖：${deps.join(', ')}`);
+  console.log('装依赖后这些会被自动跑起来：npm run kernel:install');
+}
+if (results.fail.length) {
+  console.log('\n失败详情：');
+  for (const f of results.fail) {
+    console.log(`  ${f.file}\n${f.tail.replace(/^/gm, '    ')}`);
+  }
+  process.exit(1);
+}
+process.exit(0);
