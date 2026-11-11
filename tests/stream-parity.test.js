@@ -75,6 +75,20 @@ test('resolveBin 对不存在的名字两边都不抛、返回原值', () => {
   assert.strictEqual(nodeSide.resolveBin(bogus), centre.resolveBin(bogus));
 });
 
+test('explainSpawnError 两份实现完全一致', () => {
+  const cases = [
+    ['codex', Object.assign(new Error('spawn codex ENOENT'), { code: 'ENOENT' })],
+    ['hermes', Object.assign(new Error('spawn EPERM'), { code: 'EPERM' })],
+    ['openclaw', Object.assign(new Error('nope'), { code: 'EACCES' })],
+    ['codex', new Error('weird')],
+    ['codex', null],
+  ];
+  for (const [name, err] of cases) {
+    assert.strictEqual(nodeSide.explainSpawnError(name, err), centre.explainSpawnError(name, err),
+      '不一致的输入: ' + name + ' / ' + ((err && err.code) || err));
+  }
+});
+
 /* ---------------- 源码级守卫 ---------------- */
 
 test('agent-node 里不许再出现 spawn(\'/bin/sh\'', () => {
