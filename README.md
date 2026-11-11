@@ -133,7 +133,7 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
 - **思维链分离**：`reasoning_delta` 只累积回传 API 计费/统计，绝不混入用户可见正文。
 - **审批**：三档拦截——工具声明 `approval_level`（`never`/`danger`/`always`）、外壳下发的危险关键词正则、以及内核 `approval.py` 的分级规则（含 Windows 破坏性操作，工具无关地扫 `command`/`script` 等参数字段）。默认 `danger` 模式：命中才弹窗，普通命令不打断。
 - **执行闭环**：run 收尾时把「模型的声称」与「工作区的真相」对账——声称改了文件却零改动、声称测试通过却一次命令都没跑，直接判失败并落系统消息（`apps/shell/src/completion-gate.js`）。同一工具 + 同一参数连续失败 3 次触发熔断，终止本轮而不是让模型把同一条注定失败的命令重试到迭代上限（`kernel/nova_kernel/core/fail_fast.py`）。
-- **快照与回滚**：run 里第一次要改工作区（write_file / patch_file / terminal / git）时，自动给工作区拍一份快照，落在 `<workspace>/.nova/checkpoints/`——内容寻址去重（同一内容只存一份）、跳过 `.git` / `node_modules` / `.venv` / `.nova`，保留最近 20 份。`rollback` **默认只预览**（报告会改哪些文件），`action=apply` 才真还原；删"快照之后新建的文件"要显式 `remove_created=true`。`NOVA_CHECKPOINT=0` 可关闭。**这是"关掉审批"的配套**：不拦你，但一定退得回去。
+- **快照与回滚**：run 里第一次要改工作区（write_file / patch_file / terminal / git）时，自动给工作区拍一份快照，落在 `<workspace>/.nova/checkpoints/`——内容寻址去重（同一内容只存一份）、跳过 `.git` / `node_modules` / `.venv` / `.nova`，保留最近 20 份。`rollback` **默认只预览**（报告会改哪些文件），`action=apply` 才真还原；删"快照之后新建的文件"要显式 `remove_created=true`。`NOVA_CHECKPOINT=0` 可关闭。**设置 → 快照**能看到列表、点「预览」看会改哪些文件（不写盘）、确认后「回滚」；同一套磁盘格式，界面与 `rollback` 工具等价。**这是"关掉审批"的配套**：不拦你，但一定退得回去。
 - **跨会话记忆**：三个文件分工——`SOUL.md`（你是谁、语气与底线，**人写**）、`USER.md`（用户偏好，人和模型都能追加）、`AGENTS.md`（这个仓库的约定，随 git 走）。查找顺序是 `.nova/` 覆盖 `~/.nova/`，换项目可以换人格；两者都不存在时**不注入任何东西**（不造默认人设）。**设置 → 人设与记忆**可以直接编辑这两份文件（保存前自动 `.bak` 备份、限 8KB、原子写）。内核把它写进系统提示，外壳拼在每轮 prompt 之前——所以 codex / hermes / dsh / 远程节点 也带得上。`remember` 工具可以追加一条用户事实：只加不改、重复内容不重复记、超 8KB 从最旧的开始丢。
 - **上下文压缩**：超过阈值自动压缩历史，保住长会话。
 
