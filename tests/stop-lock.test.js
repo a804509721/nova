@@ -20,6 +20,7 @@ delete process.env.NOVA_ACP_BIN;
 
 const createNovaKernelAdapter = require('../apps/shell/src/agents/nova-kernel.adapter');
 const createAgentService = require('../apps/shell/src/agent-service');
+const { pipeBlockedReason } = require('./_spawn-guard');
 
 function waitFor(fn, ms = 3000) {
   return new Promise((resolve, reject) => {
@@ -35,7 +36,9 @@ function waitFor(fn, ms = 3000) {
   });
 }
 
-test('内核适配器：cancel 必须回调 onDone，并收口在跑的工具', async () => {
+// 这条要 spawn stub-acp 子进程；管道被禁的环境里显式跳过（第二条用例不 spawn，照跑）
+test('内核适配器：cancel 必须回调 onDone，并收口在跑的工具',
+  { skip: pipeBlockedReason() }, async () => {
   const evts = [];
   const adapter = createNovaKernelAdapter({
     config: {
