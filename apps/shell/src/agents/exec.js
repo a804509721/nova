@@ -196,6 +196,43 @@ function buildCodexArgv({ bin, sandbox = 'workspace-write', network = true, resu
   return { exe: bin, args };
 }
 
+/* ============================================================
+ * dsh（DeepSeek Harness，经宿主 dsh-agent-http 的 SSE）
+ *
+ * 服务端目前只保证 delta / tool / done 三类事件；结构化工具事件各家字段名不同
+ * （tool_call / toolCall / tool_use），所以这里统一归一成一种形状，
+ * 让上层渲染工具卡。拿到不认识的事件就忽略，绝不把未知对象塞进正文。
+ * ============================================================ */
+
+function parseDshEvent(obj) {
+  if (!obj || typeof obj !== 'object') return { kind: 'ignore' };
+  if (obj.delta) return { kind: 'delta', text: String(obj.delta) };
+  if (obj.done) {
+    return {
+      kind: 'done',
+      code: typeof obj.code === 'number' ? obj.code : 0,
+      elapsed: obj.elapsed,
+    };
+  }
+  const raw = obj.tool_call || obj.toolCall || obj.tool_use;
+  if (raw) {
+    const t = typeof raw === 'object' ? raw : { name: String(raw) };
+    const name = t.name || t.tool || 'tool';
+    const input = t.input || t.arguments || t.args;
+    const output = t.output ?? t.result;
+    return {
+      kind: 'tool',
+      tool: name,
+      id: t.id,
+      args: input ? (typeof input === 'string' ? input : JSON.stringify(input)) : '',
+      output: output == null ? '' : String(output),
+      status: t.status || (output == null ? 'running' : 'done'),
+    };
+  }
+  if (obj.tool) return { kind: 'tool', tool: String(obj.tool), status: 'done' };
+  return { kind: 'ignore' };
+}
+
 module.exports = {
   IS_WIN,
   resolveBin,
@@ -207,4 +244,5 @@ module.exports = {
   parseHermesEvent,
   splitLines,
   buildCodexArgv,
+  parseDshEvent,
 };
