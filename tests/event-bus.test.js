@@ -80,7 +80,11 @@ test('旧版网关用量日志（无 usageSource）被标成推算值，不冒�
   assert.equal(rows[1].usageSource, 'provider');
 });
 
-test('未设置 NOVA_DATA_DIR 时，事件流与 config.dataDir 同目录（不落到 apps/data）', () => {
+// 管道被禁的环境（沙箱/受限令牌）里这条要 spawn 子进程读 stdout，跑不了就显式跳过
+const { pipeBlockedReason } = require('./_spawn-guard');
+
+test('未设置 NOVA_DATA_DIR 时，事件流与 config.dataDir 同目录（不落到 apps/data）',
+  { skip: pipeBlockedReason() }, () => {
   const { execFileSync } = require('node:child_process');
   const env = { ...process.env };
   delete env.NOVA_DATA_DIR;
