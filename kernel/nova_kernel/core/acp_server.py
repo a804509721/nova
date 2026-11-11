@@ -141,6 +141,8 @@ def _build_tool_registry() -> ToolRegistry:
         SSHTool,
         LoadToolsTool,
         WebSearchTool,
+        ScreenshotTool,
+        UIActionTool,
         WebFetchTool,
         URLExtractTool,
         DelegateTaskTool,
@@ -168,6 +170,8 @@ def _build_tool_registry() -> ToolRegistry:
         WebFetchTool,            # 抓单个 URL
         URLExtractTool,          # 批量摘链接
         ViewImageTool,           # 看图
+        ScreenshotTool,          # 截屏（GUI 任务的第一步）
+        UIActionTool,            # 鼠标键盘窗口（截屏的"动"配对）
         ProcessManagementTool,   # 进程管理
         ChatSearchTool,          # 搜历史对话
         TaskReportTool,          # 长跑任务汇报
