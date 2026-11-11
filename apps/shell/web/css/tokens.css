@@ -1,0 +1,158 @@
+/* ============================================================
+   Nova 设计令牌（tokens）
+   ------------------------------------------------------------
+   全站唯一的变量来源。theme.css 只保留结构规则，颜色/间距/字号/圆角/阴影
+   全部从这里取——**新代码不要再往 theme.css 里塞颜色**，那正是它变成
+   "最后一层补丁"的原因。
+
+   命名沿用既有约定（--bg/--text/--accent…），这样所有现存 CSS 无需改写：
+   换的是值，不是名字。
+
+   两套主题键集必须完全一致（31 个色彩 token），否则某个主题下会出现
+   变量悬空 → 回退成继承色 → 深色主题白底白字那类事故。改主题时请成对改。
+   ============================================================ */
+
+:root {
+  /* ── 布局骨架（结构层用，不属于视觉） ───────────────── */
+  --nx-top-h: 0px;
+  --nx-rail-w: 0px;
+  --nx-side-w: 268px;
+  --nx-ins-w: 300px;
+  --nx-tabbar-h: 0px;
+  --tabbar-h: 0px;
+  --hair: 1px solid var(--border);
+  --hi: 0 0 0 0 rgba(0, 0, 0, 0);
+
+  /* ── 间距（4pt 栅格，只允许用这套，不要写裸数字） ────── */
+  --s-1: 4px;
+  --s-2: 6px;
+  --s-3: 8px;
+  --s-4: 10px;
+  --s-5: 12px;
+  --s-6: 16px;
+  --s-7: 20px;
+  --s-8: 24px;
+  --s-9: 32px;
+
+  /* ── 圆角 ───────────────────────────────────────────── */
+  --r-xs: 4px;
+  --r-sm: 7px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-xl: 18px;
+  --r-pill: 999px;
+
+  /* ── 字号与行高（UI 12-13，正文 14，标题 16-20）─────── */
+  --fs-1: 11px;
+  --fs-2: 12px;
+  --fs-3: 12.5px;
+  --fs-4: 13.5px;
+  --fs-5: 14px;
+  --fs-6: 16px;
+  --fs-7: 20px;
+  --lh-tight: 1.35;
+  --lh-body: 1.68;
+
+  /* ── 字体 ───────────────────────────────────────────── */
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+          "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas,
+          "Liberation Mono", monospace;
+
+  /* ── 动效（短、克制；prefers-reduced-motion 会整体关掉）── */
+  --ease: cubic-bezier(.2, .7, .3, 1);
+  --dur: 150ms;
+  --dur-fast: 110ms;
+  --dur-slow: 220ms;
+}
+
+/* ---------- 浅色（默认） ---------------------------------- */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f7f8fa;          /* 应用画布 */
+  --bg2: #ffffff;         /* 阅读面 / 卡片 */
+  --bg3: #f1f3f6;         /* 内嵌块（代码、输入框底） */
+  --bg4: #e8ebf0;         /* 轨道 / 更深的内嵌 */
+  --side-bg: #f5f6f8;     /* 侧栏（比画布略深，形成层次） */
+  --panel: #ffffff;
+  --panel2: #f4f5f8;
+
+  --border: #e3e6ec;
+  --border-soft: #eef0f4;
+  --border-lit: #cfd5df;
+
+  --text: #14161c;
+  --muted: #5c6373;
+  --muted2: #666c7a;      /* 装饰性标签用；对 --bg 也是 AA（4.7），不当"次要正文"用 */
+
+  --accent: #4f46e5;
+  --accent2: #0e9f6e;
+  --violet: #7c3aed;
+  --danger: #dc2626;
+  --warn: #b45309;
+  --user: #eef0fe;
+  --user-text: #1e1b4b;
+
+  --accentRGB: 79, 70, 229;
+  --accent2RGB: 14, 159, 110;
+
+  --code-inline: #f1f3f6;
+  --mark-bg: #fef3c7;
+  --mark-text: #78350f;
+  --surface-hover: #f2f4f7;
+
+  --shadow: 0 8px 24px rgba(16, 24, 40, .08), 0 1px 2px rgba(16, 24, 40, .04);
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, .05);
+  --shadow-lg: 0 24px 60px rgba(16, 24, 40, .14), 0 2px 6px rgba(16, 24, 40, .06);
+  --glow: 0 0 0 3px rgba(79, 70, 229, .14);
+
+  --scroll-thumb: #ccd2dc;
+  --grid: rgba(16, 24, 40, .04);
+}
+
+/* ---------- 深色 ----------------------------------------- */
+:root[data-theme="dark-blue"] {
+  color-scheme: dark;
+
+  --bg: #0b0d12;
+  --bg2: #101319;
+  --bg3: #151922;
+  --bg4: #1c2130;
+  --side-bg: #0d1016;
+  --panel: #101319;
+  --panel2: #161a23;
+
+  --border: #232936;
+  --border-soft: #1b2130;
+  --border-lit: #33405a;
+
+  --text: #e9ecf3;
+  --muted: #a0a8b8;
+  --muted2: #7d8595;
+
+  --accent: #8b9cff;
+  --accent2: #45d9a0;
+  --violet: #b79bff;
+  --danger: #ff7a7a;
+  --warn: #f0b429;
+  --user: #1b2550;
+  --user-text: #e6ebff;
+
+  --accentRGB: 139, 156, 255;
+  --accent2RGB: 69, 217, 160;
+
+  --code-inline: #1a1f2b;
+  --mark-bg: #3b2f0b;
+  --mark-text: #fde68a;
+  --surface-hover: #171c26;
+
+  --shadow: 0 8px 28px rgba(0, 0, 0, .45), 0 1px 2px rgba(0, 0, 0, .5);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .5);
+  --shadow-lg: 0 28px 70px rgba(0, 0, 0, .6), 0 2px 8px rgba(0, 0, 0, .45);
+  --glow: 0 0 0 3px rgba(139, 156, 255, .22);
+
+  --scroll-thumb: #2b3446;
+  --grid: rgba(255, 255, 255, .035);
+}

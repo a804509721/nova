@@ -10,6 +10,11 @@
 <link rel="stylesheet" href="css/theme.css?v=__NOVA_VER__">
 <link rel="stylesheet" href="vendor/hljs-theme.css?v=__NOVA_VER__">
 <link rel="stylesheet" href="vendor/xterm/xterm.css?v=__NOVA_VER__">
+<!-- 设计令牌 + 现代视觉层：必须最后加载。
+     tokens.css 覆盖 theme.css 里的旧色值（单一真源，改配色只动它）；
+     modern.css 负责组件外观——新样式只往这两个文件加，别再改 theme.css 的颜色。 -->
+<link rel="stylesheet" href="css/tokens.css?v=__NOVA_VER__">
+<link rel="stylesheet" href="css/modern.css?v=__NOVA_VER__">
 <script src="vendor/highlight.min.js?v=__NOVA_VER__"></script>
 <script src="vendor/marked.min.js?v=__NOVA_VER__"></script>
 <script src="vendor/xterm/xterm.min.js?v=__NOVA_VER__"></script>

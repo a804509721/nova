@@ -6,6 +6,9 @@ import { openModal, closeModal } from '../modal.js';
 import { addErr, switchView } from './chat.js';
 import { renderModelSel, buildSheet } from './conv.js';
 import { renderSkillMgr, saveSkills } from './skills.js';
+import { pageHead } from './settings/shared.js';
+import { identityPageHTML, bindIdentityPage } from './settings/identity.js';
+import { snapshotsPageHTML, bindSnapshotsPage } from './settings/snapshots.js';
 
 export function showSettingsMenu(){
   els.settingsMenuView.style.display='';
@@ -27,12 +30,9 @@ export function showSettingsPage(name){
   else if(name==='skills'){P.innerHTML=skillsPageHTML();bindSkillsPage();}
   else if(name==='cron'){P.innerHTML=cronPageHTML();bindCronPage();}
   else if(name==='gateway'){P.innerHTML=gatewayPageHTML();bindGatewayPage();}
-  else if(name==='novel'){P.innerHTML=novelPageHTML();novelPageInit();}
-  else if(name==='dsh'){P.innerHTML=dshPageHTML();}
   else if(name==='about'){P.innerHTML=aboutPageHTML();}
 }
 
-function pageHead(title){return '<div class="setback"><button class="backbtn" onclick="showSettingsMenu()">‹</button><h3>'+title+'</h3></div>';}
 
 /* ---- 用量统计：近 14 天 token 消耗，按天 + 按模型 ---- */
 function fmtTok(n){
@@ -74,182 +74,6 @@ function bindUsagePage(){
 }
 
 /* ---- DeepSeek Harness (dsh) ---- */
-function dshPageHTML(){
-  return pageHead('DeepSeek Harness')+
-    '<div style="border-radius:12px;overflow:hidden;border:1px solid var(--border);background:#0d0d14">'+
-      '<iframe src="/dsh/" style="width:100%;height:80vh;border:0;background:#0d0d14" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-top-navigation"></iframe>'+
-    '</div>';
-}
-
-/* ---- 小说工作台 ---- */
-function novelPageHTML(){
-  return pageHead('小说工作台')+
-    // Tab 切换
-    '<div style="display:flex;gap:6px;margin-bottom:12px">'+
-      '<div class="mtab on" id="novelTabO" onclick="novelTab(0)">📊 概览</div>'+
-      '<div class="mtab" id="novelTabF" onclick="novelTab(1)">🖥 完整面板</div>'+
-    '</div>'+
-    '<div id="novelOverview"></div>'+
-    '<div id="novelFull" style="display:none"></div>';
-}
-
-/* 小说工作台 Tab 切换 */
-function novelTab(idx){
-  const o=document.getElementById('novelOverview'), f=document.getElementById('novelFull');
-  const to=document.getElementById('novelTabO'), tf=document.getElementById('novelTabF');
-  if(!o||!f) return;
-  if(idx===0){ o.style.display=''; f.style.display='none'; to.classList.add('on'); tf.classList.remove('on'); novelPageInit(); }
-  else{
-    o.style.display='none'; f.style.display='';
-    to.classList.remove('on'); tf.classList.add('on');
-    // 懒加载 iframe
-    if(!f.innerHTML){
-      f.innerHTML = '<div style="border-radius:12px;overflow:hidden;border:1px solid var(--border);background:#0d0d14">'+
-        '<iframe src="/novel/" style="width:100%;height:74vh;border:0;background:#0d0d14" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>'+
-        '</div>';
-    }
-  }
-}
-
-/* 小说工作台初始化：拉取项目数据渲染 */
-function novelPageInit(){
-  const root = document.getElementById('novelOverview');
-  if(!root) return;
-  // 封面渐变头图
-  root.innerHTML =
-    '<div style="border-radius:16px;overflow:hidden;border:1px solid var(--border);margin-bottom:14px;position:relative;background:linear-gradient(135deg,#1a1030 0%,#0f1a2e 45%,#101a22 100%)">'+
-      '<div style="position:absolute;inset:0;background:radial-gradient(700px 300px at 85% -20%,rgba(167,139,250,.25),transparent 60%),radial-gradient(500px 260px at -10% 110%,rgba(125,211,252,.15),transparent 60%)"></div>'+
-      '<div style="position:relative;padding:22px 18px;display:flex;align-items:center;gap:16px">'+
-        '<div style="width:64px;height:88px;border-radius:10px;flex-shrink:0;background:linear-gradient(160deg,#2a1a4d,#0e2a3a);border:1px solid rgba(167,139,250,.4);display:flex;align-items:center;justify-content:center;font-size:30px;box-shadow:0 8px 24px rgba(0,0,0,.4)">📖</div>'+
-        '<div style="flex:1;min-width:0">'+
-          '<div style="font-size:20px;font-weight:800;letter-spacing:.5px">概念空间</div>'+
-          '<div style="font-size:12px;color:var(--muted);margin-top:4px">第一卷 · 雾隐车站之旅</div>'+
-          '<div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap">'+
-            '<span style="font-size:10px;padding:3px 8px;border-radius:6px;background:rgba(167,139,250,.18);color:#c4b5fd;border:1px solid rgba(167,139,250,.35);font-weight:600">规则怪谈</span>'+
-            '<span style="font-size:10px;padding:3px 8px;border-radius:6px;background:rgba(125,211,252,.16);color:#bae6fd;border:1px solid rgba(125,211,252,.3);font-weight:600">都市脑洞</span>'+
-            '<span style="font-size:10px;padding:3px 8px;border-radius:6px;background:rgba(74,222,128,.14);color:#86efac;border:1px solid rgba(74,222,128,.3);font-weight:600">智力流</span>'+
-          '</div>'+
-        '</div>'+
-        '<div style="text-align:right;flex-shrink:0">'+
-          '<div style="font-size:11px;color:var(--muted2)">进度</div>'+
-          '<div style="font-size:22px;font-weight:800;color:var(--accent)">40%</div>'+
-          '<div style="font-size:10px;color:var(--muted)">21/50 章</div>'+
-        '</div>'+
-      '</div>'+
-    '</div>'+
-    // 统计卡片
-    '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px">'+
-      '<div style="background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px;text-align:center">'+
-        '<div style="font-size:20px;font-weight:800;color:var(--text)" id="stTotal">—</div>'+
-        '<div style="font-size:11px;color:var(--muted);margin-top:3px">总字数</div></div>'+
-      '<div style="background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px;text-align:center">'+
-        '<div style="font-size:20px;font-weight:800;color:var(--text)" id="stAvg">—</div>'+
-        '<div style="font-size:11px;color:var(--muted);margin-top:3px">平均字数/章</div></div>'+
-      '<div style="background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px;text-align:center">'+
-        '<div style="font-size:20px;font-weight:800;color:var(--accent)" id="stCur">—</div>'+
-        '<div style="font-size:11px;color:var(--muted);margin-top:3px">当前副本</div></div>'+
-    '</div>'+
-    // 章节列表标题
-    '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">'+
-      '<div style="font-size:13px;font-weight:700">章节列表</div>'+
-      '<a href="/novel/" target="_blank" style="font-size:11px;color:var(--accent);text-decoration:none;font-weight:600">打开完整面板 ↗</a>'+
-    '</div>'+
-    '<div id="chapterList" style="display:flex;flex-direction:column;gap:8px"></div>'+
-    '<div style="margin-top:14px;font-size:10px;color:var(--muted2);text-align:center">上游由 NOVA_NOVEL_UPSTREAM 配置；未配置时此面板显示「未配置」</div>';
-  // 拉取章节数据
-  novelLoadChapters();
-}
-
-async function novelLoadChapters(){
-  const listEl = document.getElementById('chapterList');
-  if(!listEl) return;
-  // 从 dashboard 项目文件树读章节（走 Nova 反代 /novel）
-  try{
-    const r = await fetch('/novel/api/files/tree');
-    const j = await r.json();
-    // 结构: {"正文":[{"name":..,"size":..},...], "大纲":[...]}
-    const zh = j && j['正文'] || j && j.zhengwen;
-    if(zh && Array.isArray(zh)){ renderNovelChapters(zh, listEl); return; }
-    // 兼容返回数组
-    if(Array.isArray(j)){ renderNovelChapters(j, listEl); return; }
-  }catch(e){}
-  listEl.innerHTML = '<div style="padding:24px;text-align:center;color:var(--muted);font-size:12px">章节数据加载失败，请确认面板服务已启动</div>';
-}
-
-function renderNovelChapters(files, listEl){
-  const list = Array.isArray(files)?files:[];
-  const md = list.filter(f=>/\.md$/i.test(String(f.name||f)) && /第\d+章/.test(String(f.name||f)))
-    .sort((a,b)=>(parseInt(String(a.name||a).match(/第(\d+)章/)?.[1]||0)) - (parseInt(String(b.name||b).match(/第(\d+)章/)?.[1]||0)));
-  if(!md.length){ listEl.innerHTML='<div style="padding:20px;text-align:center;color:var(--muted);font-size:12px">暂无重写章节</div>'; return; }
-  const items = md.map(f=>{
-    const name = String(f.name||f).replace(/\.md$/i,'');
-    const path = f.path || ('正文/'+f.name);
-    const wc = f.size||0;
-    return '<div onclick="openNovelReader(\''+path.replace(/'/g,"\\'")+'\',\''+name.replace(/'/g,"\\'")+'\')" style="display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:10px 12px;cursor:pointer;transition:background .15s,border-color .15s" onmouseover="this.style.background=\'var(--panel2)\';this.style.borderColor=\'rgba(var(--accentRGB),.5)\'" onmouseout="this.style.background=\'\';this.style.borderColor=\'\'">'+
-      '<div style="width:28px;height:28px;border-radius:8px;background:var(--bg2);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--accent);flex-shrink:0">📄</div>'+
-      '<div style="flex:1;min-width:0;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(name)+'</div>'+
-      '<div style="font-size:11px;color:var(--muted);flex-shrink:0">'+Math.round(wc/3)+'字</div>'+
-      '<div style="font-size:13px;color:var(--accent);flex-shrink:0;font-weight:700">📖</div>'+
-    '</div>';
-  }).join('');
-  listEl.innerHTML = items;
-  // 更新统计
-  try{
-    const blocks = md;
-    const words = blocks.map(b=>Math.round((b.size||0)/3)).reduce((a,b)=>a+b,0);
-    const elT=document.getElementById('stTotal'); if(elT&&words)elT.textContent=words.toLocaleString();
-    const elA=document.getElementById('stAvg'); if(elA&&blocks.length)elA.textContent=Math.round(words/blocks.length);
-  }catch(e){}
-}
-
-/* ---- 小说阅读器 ---- */
-function openNovelReader(path, name){
-  const shield = document.createElement('div');
-  shield.id = 'readerShield';
-  shield.style.cssText='position:fixed;top:0;left:0;right:0;bottom:0;z-index:9999;background:rgba(5,5,9,.95);overflow-y:auto;';
-  shield.innerHTML =
-    '<div style="max-width:760px;margin:0 auto;padding:30px 22px 110px;">'+
-      '<div style="position:sticky;top:0;z-index:6;display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px;padding:14px 0 12px;background:linear-gradient(rgba(5,5,9,.98),rgba(5,5,9,.9))">'+
-        '<div style="font-size:17px;font-weight:800;color:#e9e7f1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">📖 '+esc(name||'阅读')+'</div>'+
-        '<button onclick="document.getElementById(\'readerShield\').remove()" style="flex-shrink:0;background:var(--panel);color:var(--accent);border:1px solid var(--border);border-radius:10px;padding:8px 14px;font-size:13px;cursor:pointer;font-weight:600">✕ 关闭</button>'+
-      '</div>'+
-      '<div id="readerBody" style="font-size:17px;line-height:2;color:#e9e7f1;text-align:justify;overflow-wrap:break-word;word-break:break-word">'+
-        '<div style="padding:40px;text-align:center;color:#98a6bb;font-size:13px">加载中…</div>'+
-      '</div>'+
-    '</div>';
-  document.body.appendChild(shield);
-  const body = document.getElementById('readerBody');
-  fetch('/novel/api/files/read?path='+encodeURIComponent(path))
-    .then(r=>r.json())
-    .then(j=>{
-      if(j && j.content){ body.innerHTML = renderNovelContent(j.content); }
-      else if(j && j.error){ body.innerHTML = '<div style="padding:40px;text-align:center;color:#98a6bb;font-size:13px">读取失败：'+esc(j.error)+'</div>'; }
-      else { body.innerHTML = '<div style="padding:40px;text-align:center;color:#98a6bb;font-size:13px">未读取到正文</div>'; }
-    })
-    .catch(()=>{ body.innerHTML = '<div style="padding:40px;text-align:center;color:#98a6bb;font-size:13px">读取失败，请确认面板服务已启动</div>'; });
-}
-
-function renderNovelContent(md){
-  const lines = String(md||'').split(/\r?\n/);
-  let html='', para=[];
-  const flush=()=>{ if(para.length){ html+='<p style="margin:0 0 1.15em;text-indent:2em;">'+para.join('')+'</p>'; para=[]; } };
-  for(let i=0;i<lines.length;i++){
-    const t=lines[i].trim();
-    if(!t){ flush(); continue; }
-    if(/^#{1,6}\s/.test(t)){
-      flush();
-      const lvl=t.indexOf(' ');
-      const fs={1:23,2:20,3:17,4:16}[lvl]||15;
-      html+='<div style="font-size:'+fs+'px;font-weight:800;color:var(--text);margin:30px 0 14px;text-indent:0;letter-spacing:.5px;text-align:left">'+esc(t.replace(/^#+\s*/,''))+'</div>';
-    } else {
-      para.push(esc(t));
-    }
-  }
-  flush();
-  return html || '<div style="color:var(--muted);text-align:center;font-size:13px">（空章节）</div>';
-}
-
-/* ---- 远程节点 ---- */
 function nodesPageHTML(){
   return pageHead('远程节点')+
     '<div class="setnote">这里显示所有连回 Nova 的分布式 agent 节点（远程机器上跑 agent-node 并注册）。节点在线才能被选中执行任务。</div>'+
@@ -637,126 +461,6 @@ async function renderGrants(){
   }catch(e){
     box.innerHTML='<span style="color:var(--danger)">读取失败：'+esc(String((e&&e.message)||e))+'</span>';
   }
-}
-
-/* ---- 人设与用户画像（SOUL.md / USER.md）----
- * 这两个文件此前只能手动去 ~/.nova/ 里找——功能是有的，但没人知道。
- * 读完整内容（要编辑）、保存时体积限制 + .bak 备份 + 原子写。 */
-function identityPageHTML(){
-  return pageHead('人设与记忆')+
-    '<div class="card">'+
-    '<div class="sub" style="margin-bottom:10px">这两个文件每轮对话都会带上：'+
-    '<b>SOUL.md</b> 决定它怎么说话、什么不做（由你来写）；<b>USER.md</b> 记录关于你的长期偏好（你和 agent 都能往里加）。'+
-    '项目内 <code>.nova/</code> 覆盖全局 <code>~/.nova/</code>——换项目可以换人格。</div>'+
-    '<div class="mfield"><label>保存到</label><select id="idScope">'+
-    '<option value="workspace">当前项目（.nova/，随项目走）</option>'+
-    '<option value="global">全局（~/.nova/，所有项目生效）</option></select></div>'+
-    '<div class="mfield"><label>SOUL.md —— 它是谁</label><textarea id="idSoul" rows="8" '+
-    'style="width:100%;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);font-size:12px;font-family:ui-monospace,Menlo,monospace" '+
-    'placeholder="例：&#10;说话直接，不要客套。&#10;不确定就说不确定，不要编。&#10;删东西、发消息这类不可逆操作，先问我。"></textarea></div>'+
-    '<div class="mfield"><label>USER.md —— 我是谁</label><textarea id="idUser" rows="8" '+
-    'style="width:100%;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);font-size:12px;font-family:ui-monospace,Menlo,monospace" '+
-    'placeholder="例：&#10;提交信息用中文。&#10;不要动 vendor/。&#10;回答先给结论再给理由。"></textarea></div>'+
-    '<button class="savebtn" id="idSave">保存</button><div class="savemsg" id="idMsg">✓ 已保存</div>'+
-    '<div class="sub" id="idPaths" style="margin-top:12px;color:var(--muted2);font-size:12px;line-height:1.7"></div>'+
-    '</div>';
-}
-
-async function bindIdentityPage(){
-  let data=null;
-  try{ data=await api.identity(); }catch(e){ addErr('读取失败：'+((e&&e.message)||e)); }
-  els.settingsPage.innerHTML=identityPageHTML();
-  const soul=document.getElementById('idSoul');
-  const user=document.getElementById('idUser');
-  const scope=document.getElementById('idScope');
-  const paths=document.getElementById('idPaths');
-  if(data&&data.content){
-    soul.value=data.content.soul||'';
-    user.value=data.content.user||'';
-    scope.value=data.content.soulScope||'workspace';
-    const p=data.paths||{};
-    const line=(k,label)=>{
-      const e=(p[k]||{});
-      const ws=e.workspaceExists?'项目内（生效中）':(e.globalExists?'全局回落':'尚未创建');
-      return label+'：<code>'+esc(e.workspace||'')+'</code> · '+ws;
-    };
-    paths.innerHTML=line('soul','SOUL')+'<br>'+line('user','USER');
-  }
-  document.getElementById('idSave').onclick=async()=>{
-    const btn=document.getElementById('idSave');
-    btn.disabled=true;
-    try{
-      const r=await api.saveIdentity({scope:scope.value, soul:soul.value, user:user.value});
-      if(r&&r.ok){
-        const m=document.getElementById('idMsg');
-        m.style.display='block';setTimeout(()=>{m.style.display='none';},2000);
-        await bindIdentityPage();
-      }else{
-        addErr((r&&r.error)||'保存失败');
-      }
-    }catch(e){ addErr('保存失败：'+((e&&e.message)||e)); }
-    finally{ const b2=document.getElementById('idSave'); if(b2)b2.disabled=false; }
-  };
-}
-
-/* ---- 快照与回滚 ----
- * agent 第一次要改工作区时会自动打点；此前只能靠 agent 调工具，界面上看不到。
- * 回滚是破坏性操作：先预览（不写盘），再确认。 */
-function snapshotsPageHTML(items){
-  const rows = (items && items.length) ? items.map(it=>{
-    const kb = (Number(it.bytes)||0)/1024;
-    return '<div class="gitem" data-id="'+esc(it.id)+'">'+
-      '<div><b>'+esc(it.label||'（无标签）')+'</b> <span style="color:var(--muted2);font-size:11px">'+esc(it.id)+'</span></div>'+
-      '<div style="color:var(--muted2);font-size:12px">'+it.files+' 个文件 · '+kb.toFixed(0)+'KB · '+esc(fmtTime(it.created))+
-      (it.truncated?' · <span style="color:var(--warn)">已截断</span>':'')+'</div>'+
-      '<div style="margin-top:6px;display:flex;gap:8px">'+
-      '<button class="savebtn" data-prev="'+esc(it.id)+'" style="flex:0 0 auto;padding:6px 14px">预览</button>'+
-      '<button class="savebtn" data-apply="'+esc(it.id)+'" style="flex:0 0 auto;padding:6px 14px;background:var(--bg2);color:var(--danger)">回滚</button>'+
-      '</div></div>';
-  }).join('') : '<div class="sub" style="color:var(--muted2)">还没有快照。让 agent 改一次文件就会自动创建。</div>';
-  return pageHead('快照')+
-    '<div class="card">'+
-    '<div class="sub" style="margin-bottom:10px">每次改动前自动打点，落在 <code>.nova/checkpoints/</code>（内容去重、跳过 .git/node_modules）。'+
-    '<b>回滚前先点预览</b>——预览不写任何文件。</div>'+
-    rows+
-    '<div id="ckptMsg" class="sub" style="margin-top:12px;color:var(--muted);font-size:12px;line-height:1.7"></div>'+
-    '</div>';
-}
-
-async function bindSnapshotsPage(){
-  let items=[];
-  try{
-    const r=await api.checkpoints();
-    items=(r&&r.checkpoints)||[];
-  }catch(e){ addErr('快照列表读取失败：'+((e&&e.message)||e)); }
-  els.settingsPage.innerHTML=snapshotsPageHTML(items);
-  const msg=document.getElementById('ckptMsg');
-
-  document.querySelectorAll('[data-prev]').forEach(b=>b.onclick=async()=>{
-    msg.textContent='预览中…';
-    try{
-      const p=await api.previewCheckpoint({id:b.dataset.prev});
-      const parts=['快照 '+esc(p.checkpoint)+'：会还原 '+p.toRestore.length+' 个，删除 '+p.toDelete.length+' 个，'+p.unchanged+' 个本来就一致。'];
-      if(p.truncated) parts.push('注意：打点时被上限截断过，只覆盖了一部分文件。');
-      if(p.missingBlob&&p.missingBlob.length) parts.push('缺内容（无法还原）：'+p.missingBlob.slice(0,5).map(esc).join('、'));
-      if(p.toRestore.length) parts.push('待还原：'+p.toRestore.slice(0,8).map(esc).join('、')+(p.toRestore.length>8?' …':''));
-      msg.innerHTML=parts.join('<br>');
-    }catch(e){ msg.textContent='预览失败：'+((e&&e.message)||e); }
-  });
-
-  document.querySelectorAll('[data-apply]').forEach(b=>b.onclick=async()=>{
-    const id=b.dataset.apply;
-    if(!confirm('真的回滚到 '+id+' ？\n\n当前这些文件的改动会被覆盖。')) return;
-    msg.textContent='回滚中…';
-    try{
-      const r=await api.restoreCheckpoint({id, dryRun:false});
-      if(r&&r.ok){
-        msg.textContent='已回滚：写入 '+r.restored+' 个文件，删除 '+r.deleted+' 个。';
-      }else{
-        msg.textContent='回滚有错误：'+(((r&&r.errors)||[]).slice(0,3).join('；')||'未知');
-      }
-    }catch(e){ msg.textContent='回滚失败：'+((e&&e.message)||e); }
-  });
 }
 
 /* ---- 快捷指令 ---- */
