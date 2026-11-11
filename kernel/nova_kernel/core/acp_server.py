@@ -143,6 +143,8 @@ def _build_tool_registry() -> ToolRegistry:
         WebSearchTool,
         ScreenshotTool,
         UIActionTool,
+        CheckpointTool,
+        RollbackTool,
         WebFetchTool,
         URLExtractTool,
         DelegateTaskTool,
@@ -172,6 +174,8 @@ def _build_tool_registry() -> ToolRegistry:
         ViewImageTool,           # 看图
         ScreenshotTool,          # 截屏（GUI 任务的第一步）
         UIActionTool,            # 鼠标键盘窗口（截屏的"动"配对）
+        CheckpointTool,          # 快照
+        RollbackTool,            # 回滚（默认只预览）
         ProcessManagementTool,   # 进程管理
         ChatSearchTool,          # 搜历史对话
         TaskReportTool,          # 长跑任务汇报
