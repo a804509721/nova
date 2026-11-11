@@ -31,6 +31,7 @@ from nova_kernel.tools.plan_tool import UpdatePlanTool
 from nova_kernel.tools.view_image_tool import ViewImageTool
 from nova_kernel.tools.screenshot_tool import ScreenshotTool
 from nova_kernel.tools.ui_action_tool import UIActionTool
+from nova_kernel.tools.checkpoint_tools import CheckpointTool, RollbackTool
 from nova_kernel.tools.ssh_tool import SSHTool
 from nova_kernel.tools.load_tools_tool import LoadToolsTool
 
@@ -59,6 +60,9 @@ __all__ = [
     # Desktop（截图 + 鼠标键盘）
     "ScreenshotTool",
     "UIActionTool",
+    # 快照与回滚
+    "CheckpointTool",
+    "RollbackTool",
     # Remote
     "SSHTool",
     # Tool loading (Tool Search 简化版)

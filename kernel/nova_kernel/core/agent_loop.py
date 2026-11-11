@@ -30,6 +30,10 @@ from nova_kernel.core.interfaces import (
 )
 from nova_kernel.core.tool_registry import ToolRegistry
 from nova_kernel.core.fail_fast import failure_key, note_failure
+
+# 会改动工作区的工具：run 里第一次碰到它们，就自动给工作区拍一份快照。
+# 审批可以关，但"关了之后必须能退回去"——快照是审批的替代品，不是它的补充。
+_WRITE_TOOLS = {"write_file", "patch_file", "terminal", "git"}
 from nova_kernel.core.event_bus import EventBus
 from nova_kernel.core.memory import MemoryManager
 from nova_kernel.core.prompt_builder import PromptBuilder
@@ -590,6 +594,7 @@ class AgentRunLoop:
         # 没有这条，模型会把同一个注定失败的命令一直重试到迭代上限，
         # 每轮都烧 token、每轮都拿到同样的错误，最后还可能报「完成」。
         self._failure_counts: dict[str, int] = {}
+        self._auto_checkpointed = False
         self._healer.reset_no_tool_call_count()
 
         # Capture original task
@@ -811,6 +816,11 @@ class AgentRunLoop:
                                 "is_error": True,
                             })
                         continue
+
+                # 改文件前自动打点（每个 run 只打一次，失败不阻塞任务）
+                if not self._auto_checkpointed and tc.name in _WRITE_TOOLS:
+                    self._auto_checkpointed = True
+                    await self._auto_checkpoint()
 
                 # Execute with self-healing (retry + auto-repair)
                 try:
@@ -1048,6 +1058,33 @@ class AgentRunLoop:
     # ------------------------------------------------------------------
     # Approval
     # ------------------------------------------------------------------
+
+    async def _auto_checkpoint(self) -> None:
+        """第一次要改工作区时拍一份快照，并把 id 告诉用户。
+
+        失败只记日志 + 提示"本次不可回滚"，绝不让快照问题拖垮任务——
+        回滚是安全网，不是前置条件。
+        """
+        if os.environ.get("NOVA_CHECKPOINT") == "0":
+            return
+        try:
+            from nova_kernel.core import checkpoint as _ckpt
+
+            started = time.monotonic()
+            meta = _ckpt.create(
+                getattr(self.config, "workspace", None) or os.getcwd(),
+                label="auto: " + (self._original_task or "")[:60],
+            )
+            cost = time.monotonic() - started
+            logger.info("auto checkpoint %s: %d files, %.1fs",
+                        meta["id"], meta["files"], cost)
+            await self._emit_notice(
+                f"改动前已创建快照 {meta['id']}（{meta['files']} 个文件，{cost:.1f}s）；"
+                "需要时用 rollback 还原（默认只预览）。"
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning("auto checkpoint failed: %s", e)
+            await self._emit_notice(f"快照创建失败（{e}）——本次改动不可回滚，请谨慎操作。")
 
     def _failure_key(self, tool_call: ToolCall) -> str:
         """同一工具 + 同一份参数 = 同一个失败键（实现在 core/fail_fast.py）。"""
