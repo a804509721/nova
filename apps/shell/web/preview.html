@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nova 视觉预览 · 设计系统</title>
+<!-- 与正式页面同一套 CSS，加载顺序也一致：预览有效 = 线上有效 -->
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/desktop.css">
+<link rel="stylesheet" href="css/theme.css">
+<link rel="stylesheet" href="vendor/hljs-theme.css">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/modern.css">
+<style>
+  /* 预览页自己的悬浮工具条——不属于产品样式 */
+  .pv-bar{position:fixed;right:16px;top:16px;z-index:9999;display:flex;gap:8px;
+    padding:8px;border-radius:12px;background:var(--panel);border:1px solid var(--border);
+    box-shadow:var(--shadow-lg)}
+  .pv-bar button{font-size:12px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);
+    background:var(--bg2);color:var(--text);cursor:pointer}
+  .pv-bar button.on{background:var(--accent);border-color:transparent;color:#fff}
+  /* .view 默认 display:none + absolute；这里强制成"当前可见"，但保留 flex 布局，
+     否则 #msgs 的 flex:1 会失去父级高度，看起来像空白页 */
+  .pv-section{display:none!important}
+  .pv-section.on{display:flex!important;flex-direction:column}
+  #pvChatView{background:var(--bg2)}
+  #pvSetView.on{flex-direction:row;align-items:flex-start;overflow:auto;gap:8px}
+  #pvSetView .settingsmenu{width:300px;flex-shrink:0}
+  #pvSetView .settingspage{flex:1;min-width:0}
+</style>
+</head>
+<body>
+<div class="pv-bar">
+  <button id="pvLight" class="on">浅色</button>
+  <button id="pvDark">深色</button>
+  <button id="pvChat" class="on">对话</button>
+  <button id="pvSet">设置</button>
+</div>
+
+<div class="app">
+  <!-- ================= 侧栏 ================= -->
+  <aside class="convpanel glass-panel">
+    <div class="cp-brand">
+      <span class="cp-mark">N</span><span class="cp-name">Nova</span>
+    </div>
+    <div class="cp-model">
+      <div class="sel">
+        <span class="sec">模型</span>
+        <span class="mname">Nova 内核 (DeepSeek)</span>
+        <span class="grp">agent</span>
+        <span class="caret">▾</span>
+      </div>
+    </div>
+    <div class="nx-side-search">
+      <input type="text" placeholder="筛选会话…" value="">
+      <kbd>/</kbd>
+    </div>
+    <div class="sidelist" id="convList">
+      <div class="convitem active">
+        <div class="ct">
+          <div class="ctitle">重构执行器启动层 <span class="cmodel">Nova 内核</span></div>
+          <div class="cmeta">改了 agent-service.js · 12 条 · 3 分钟前</div>
+        </div>
+        <button class="fork" title="分支">⑂</button>
+        <button class="del">✕</button>
+      </div>
+      <div class="convitem">
+        <div class="ct">
+          <div class="ctitle">给桌面工具加控件树 <span class="cmodel">Codex</span></div>
+          <div class="cmeta">9 条 · 昨天</div>
+        </div>
+      </div>
+      <div class="convitem">
+        <div class="ct">
+          <div class="ctitle">评测题目自检 <span class="cgroup">群聊</span></div>
+          <div class="cmeta">Hermes + 内核 · 21 条 · 昨天</div>
+        </div>
+      </div>
+      <div class="empty"><span class="eico">💬</span>暂无更多会话</div>
+    </div>
+    <nav class="cp-nav">
+      <button class="tabitem on">◧ 会话</button>
+      <button class="tabitem">▤ 任务</button>
+      <button class="tabitem">▣ 文件</button>
+      <button class="tabitem">✦ 技能</button>
+      <button class="tabitem">⚙ 设置</button>
+    </nav>
+    <div class="cp-foot">
+      <button class="railitem">⚡<span class="badge">2</span></button>
+      <button class="railitem">◔</button>
+      <button class="nx-tb-icon">◐</button>
+    </div>
+  </aside>
+
+  <!-- ================= 主区 ================= -->
+  <main class="main">
+
+    <!-- ---------- 对话 ---------- -->
+    <div class="view active pv-section on" id="pvChatView">
+      <div class="composer" style="order:-1;display:none"></div>
+      <div class="chathead glass-head">
+        <span class="nx-ch-title">重构执行器启动层</span>
+        <span class="nx-ch-id">c-9f2a</span>
+        <span class="status"><i class="dot live"></i> 已连接</span>
+      </div>
+
+      <div id="msgs">
+        <div class="msg user">帮我把执行器启动层改成 argv 直起，别再依赖 /bin/sh</div>
+
+        <div class="msg asst">
+          <div class="hd"><span class="av">N</span><span class="m">Nova 内核</span></div>
+          <div class="at">
+            <p>改好了。核心是新增 <code>agents/exec.js</code>，把「起进程」和「拼参数」从业务里拆出来：</p>
+            <h3>改动要点</h3>
+            <ul>
+              <li><strong>argv 直起</strong>：默认 <code>spawn(exe, argv)</code>，不经 shell</li>
+              <li><strong>shim 兜底</strong>：只有 Windows 的 <code>.cmd/.bat</code> 才退回 <code>cmd.exe</code></li>
+              <li><strong>PATH 解析</strong>：优先 <code>.exe</code>，找不到再回落</li>
+            </ul>
+            <pre><code>const { exe, args } = buildCodexArgv({
+  bin: resolveBin(config.codexBin || 'codex'),
+  sandbox: 'workspace-write',
+  prompt,
+});
+const proc = spawnTool(exe, args, { cwd });
+</code></pre>
+            <p>回归测试 22 条全过：</p>
+            <table>
+              <thead><tr><th>用例</th><th>结果</th></tr></thead>
+              <tbody>
+                <tr><td>hermes 不带 -z/--stream</td><td>✓</td></tr>
+                <tr><td>resume 时 id 在 prompt 之前</td><td>✓</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="msg toolcard">
+          <div class="tc-head">⚙ terminal · node --test tests/exec-adapter.test.js</div>
+          <pre class="tc-pre">ℹ tests 22
+ℹ pass 22
+ℹ fail 0</pre>
+        </div>
+
+        <div class="plan-card">
+          <div class="pc-head">📋 任务计划</div>
+          <div><span class="pc-ico">✓</span> 抽出 exec.js</div>
+          <div><span class="pc-ico">✓</span> 重写 hermes 通道</div>
+          <div><span class="pc-ico">◌</span> 同步 agent-node</div>
+        </div>
+
+        <div class="runlog">
+          <div class="runlog-t">⚙ 运行过程（3 条）<button class="rl-ev">⏱</button><span class="rl-toggle">▾</span></div>
+          <div class="runlog-b">
+            <div class="rl-item"><span class="rl-time">16:04:12</span><span class="rl-text">write_file agents/exec.js</span></div>
+            <div class="rl-item"><span class="rl-time">16:04:19</span><span class="rl-text">terminal node --test</span></div>
+            <div class="rl-item"><span class="rl-time">16:04:23</span><span class="rl-text">run.end ok=true</span></div>
+          </div>
+        </div>
+
+        <div class="runfail">✗ 本次任务失败
+          <span class="rf-reason">完成度校验未通过：声称已修改，但工作区零改动（changed=0）</span>
+          <button class="rf-retry">↻ 重试/续跑</button>
+        </div>
+      </div>
+
+      <div class="composer">
+        <div class="inputbar">
+          <div class="inputwrap">
+            <button class="iconbtn">⌗</button>
+            <button class="iconbtn">↻</button>
+            <textarea id="q" rows="1" placeholder="输入任务，/ 选技能或指令，回车发送…"></textarea>
+            <button class="iconbtn">⤢</button>
+          </div>
+          <button id="send">➤</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ---------- 设置 ---------- -->
+    <div class="view pv-section" id="pvSetView">
+      <div class="settingsmenu" style="max-width:none">
+        <div class="menu-group">通用</div>
+        <div class="menu-item"><span class="mi">⚙</span><div><div class="mt">偏好</div><div class="md">通知、显示等体验设置</div></div><span class="arr">›</span></div>
+        <div class="menu-item"><span class="mi">◉</span><div><div class="mt">人设与记忆</div><div class="md">SOUL.md / USER.md：它怎么说话、记得你什么</div></div><span class="arr">›</span></div>
+        <div class="menu-item"><span class="mi">⟲</span><div><div class="mt">快照</div><div class="md">改动前自动打点，可预览并回滚</div></div><span class="arr">›</span></div>
+        <div class="menu-group">Agent</div>
+        <div class="menu-item"><span class="mi">▤</span><div><div class="mt">Agent</div><div class="md">所有 agent，含本地与远程节点</div></div><span class="arr">›</span></div>
+        <div class="menu-item"><span class="mi">◈</span><div><div class="mt">审批</div><div class="md">危险操作确认规则</div></div><span class="arr">›</span></div>
+      </div>
+
+      <div class="settingspage" style="max-width:none">
+        <div class="setback"><button class="backbtn">‹</button><h3 style="display:inline;margin-left:8px;font-size:16px">人设与记忆</h3></div>
+        <div class="card">
+          <div class="sub" style="margin-bottom:12px">这两个文件每轮对话都会带上：<strong>SOUL.md</strong> 决定它怎么说话、什么不做；<strong>USER.md</strong> 记录关于你的长期偏好。</div>
+          <div class="mfield">
+            <label>保存到</label>
+            <select><option>当前项目（.nova/，随项目走）</option><option>全局（~/.nova/）</option></select>
+          </div>
+          <div class="mfield">
+            <label>SOUL.md —— 它是谁</label>
+            <textarea rows="4">说话直接，不要客套。
+不确定就说不确定，不要编。
+删东西、发消息这类不可逆操作，先问我。</textarea>
+          </div>
+          <div class="mfield">
+            <label>USER.md —— 我是谁</label>
+            <textarea rows="3">提交信息用中文。
+不要动 vendor/。
+回答先给结论再给理由。</textarea>
+          </div>
+          <button class="savebtn btn-primary">保存</button>
+          <span class="savemsg" style="margin-left:10px">✓ 已保存</span>
+        </div>
+
+        <div class="card" style="margin-top:12px">
+          <div class="sub" style="margin-bottom:8px">已记住的授权</div>
+          <div class="gitem"><code>danger:递归/强制删除 (Remove-Item -Recurse)</code></div>
+          <div class="gitem"><code>tool:ssh_exec</code></div>
+        </div>
+
+        <div class="card" style="margin-top:12px">
+          <div class="sub" style="margin-bottom:10px">审批模式</div>
+          <div class="apprmode on" style="margin-bottom:8px"><div class="mt">仅危险操作（推荐）</div><div class="md">命中危险规则或工具要求 always 时才弹窗</div></div>
+          <div class="apprmode"><div class="mt">全部确认</div><div class="md">每个工具调用都问一次</div></div>
+        </div>
+      </div>
+    </div>
+
+  </main>
+</div>
+
+<script>
+  const html = document.documentElement;
+  const bLight = document.getElementById('pvLight');
+  const bDark = document.getElementById('pvDark');
+  const bChat = document.getElementById('pvChat');
+  const bSet = document.getElementById('pvSet');
+  const vChat = document.getElementById('pvChatView');
+  const vSet = document.getElementById('pvSetView');
+
+  function theme(t, on, off) {
+    html.dataset.theme = t;
+    on.classList.add('on'); off.classList.remove('on');
+  }
+  bLight.onclick = () => theme('light', bLight, bDark);
+  bDark.onclick = () => theme('dark-blue', bDark, bLight);
+  bChat.onclick = () => {
+    vChat.classList.add('on'); vSet.classList.remove('on');
+    bChat.classList.add('on'); bSet.classList.remove('on');
+  };
+  bSet.onclick = () => {
+    vSet.classList.add('on'); vChat.classList.remove('on');
+    bSet.classList.add('on'); bChat.classList.remove('on');
+  };
+</script>
+</body>
+</html>
