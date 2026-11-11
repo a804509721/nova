@@ -92,3 +92,56 @@ test('crypto 只是为了生成随机目录名，不参与逻辑', () => {
   // 防止有人误以为这里对内容做了哈希——内容是按原文注入的
   assert.ok(typeof crypto.randomUUID === 'function');
 });
+
+/* ---------------- 设置页读写（人设与记忆） ---------------- */
+
+const { readIdentityRaw, saveIdentity, EDIT_CAP } = require('../apps/shell/src/memory-files');
+
+test('saveIdentity 写项目内 .nova，并留下 .bak', () => {
+  const ws = dir(), home = dir();
+  const r1 = saveIdentity({ workspace: ws, home, scope: 'workspace', soul: 'v1' });
+  assert.strictEqual(r1.ok, true);
+  assert.strictEqual(fs.readFileSync(path.join(ws, '.nova', 'SOUL.md'), 'utf8'), 'v1');
+
+  const r2 = saveIdentity({ workspace: ws, home, scope: 'workspace', soul: 'v2' });
+  assert.strictEqual(r2.ok, true);
+  assert.strictEqual(fs.readFileSync(path.join(ws, '.nova', 'SOUL.md'), 'utf8'), 'v2');
+  assert.strictEqual(fs.readFileSync(path.join(ws, '.nova', 'SOUL.md.bak'), 'utf8'), 'v1',
+    '改之前要留一份备份——手滑清空等于抹掉人格');
+});
+
+test('saveIdentity 拒绝超长内容（而不是悄悄截断）', () => {
+  const ws = dir(), home = dir();
+  const r = saveIdentity({ workspace: ws, home, scope: 'workspace', soul: 'x'.repeat(EDIT_CAP + 1) });
+  assert.strictEqual(r.ok, false);
+  assert.match(r.error, /超过/);
+  assert.ok(!fs.existsSync(path.join(ws, '.nova', 'SOUL.md')));
+});
+
+test('saveIdentity scope=global 写到 ~/.nova', () => {
+  const ws = dir(), home = dir();
+  saveIdentity({ workspace: ws, home, scope: 'global', user: '全局偏好' });
+  assert.strictEqual(fs.readFileSync(path.join(home, '.nova', 'USER.md'), 'utf8'), '全局偏好');
+  assert.ok(!fs.existsSync(path.join(ws, '.nova', 'USER.md')));
+});
+
+test('readIdentityRaw 返回完整内容（不截断）并给出两个落点', () => {
+  const ws = dir(), home = dir();
+  const long = 'y'.repeat(EDIT_CAP); // 设定页要能编辑全文，所以这里不能被截断
+  writeFile(ws, 'SOUL.md', long);
+  const r = readIdentityRaw({ workspace: ws, home });
+  assert.strictEqual(r.content.soul.length, long.length);
+  assert.strictEqual(r.paths.soul.workspaceExists, true);
+  assert.ok(r.paths.soul.workspace.includes('.nova'));
+  assert.ok(r.paths.soul.global.includes('.nova'));
+});
+
+test('项目内没有时，readIdentityRaw 回落到全局内容', () => {
+  const ws = dir(), home = dir();
+  writeFile(home, 'USER.md', '全局内容');
+  const r = readIdentityRaw({ workspace: ws, home });
+  assert.strictEqual(r.content.user, '全局内容');
+  assert.strictEqual(r.content.userScope, 'global');
+  assert.strictEqual(r.paths.user.workspaceExists, false);
+  assert.strictEqual(r.paths.user.globalExists, true);
+});

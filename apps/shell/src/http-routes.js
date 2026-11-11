@@ -5,9 +5,11 @@
 // ============================================================
 const http = require('http');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { resolveInside } = require('./path-guard');
+const { readIdentityRaw, saveIdentity } = require('./memory-files');
 
 module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, indexHtml, tts, nodes, llm, plugins }) {
   const { readBody, qp, json, readJson, writeJson } = utils;
@@ -219,6 +221,26 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
     // ===== 通知 API =====
     if (urlPath === '/api/notifications' && method === 'GET') { json(res, 200, store.listNotifications()); return; }
     if (urlPath === '/api/notifications/read' && method === 'POST') { store.markNotificationsRead(); json(res, 200, { ok: true }); return; }
+
+    // ===== 人设与用户画像（SOUL.md / USER.md）=====
+    // 这两个文件此前只能手动去 ~/.nova/ 找——等于「有这功能但没人知道」。
+    // 读返回完整内容（界面要编辑）；写做体积限制 + .bak 备份 + 原子写。
+    if (urlPath === '/api/identity' && method === 'GET') {
+      json(res, 200, readIdentityRaw({ workspace: currentProjectRoot(), home: os.homedir() }));
+      return;
+    }
+    if (urlPath === '/api/identity' && method === 'PUT') {
+      const b = await readBody(req);
+      const r = saveIdentity({
+        workspace: currentProjectRoot(),
+        home: os.homedir(),
+        scope: b.scope === 'global' ? 'global' : 'workspace',
+        soul: b.soul,
+        user: b.user,
+      });
+      json(res, r.ok ? 200 : 400, r);
+      return;
+    }
 
     // ===== 记忆库 API =====
     if (urlPath === '/api/memory' && method === 'GET') { json(res, 200, store.listMemory()); return; }

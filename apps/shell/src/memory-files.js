@@ -75,4 +75,77 @@ function sourceName(entry) {
   return path.basename(dir) === '.nova' ? path.join(path.basename(path.dirname(dir)), '.nova', path.basename(src)) : src;
 }
 
-module.exports = { loadIdentity, formatIdentity, candidates, readLimited, DEFAULT_BUDGET };
+/* ============================================================
+ * 设置页读写（人设与记忆）
+ *
+ * 读取返回**完整内容**（不截断）——界面上要能编辑；注入时才按预算截断。
+ * 保存要三件事：限制体积、留一份 .bak、原子写。前两条是为了让人敢在这里改：
+ * 一个手滑清空 SOUL.md，等于把 agent 的人格抹了。
+ * ============================================================ */
+
+const EDIT_CAP = 8192;
+
+function pathFor(scope, name, workspace, home) {
+  const base = scope === 'global' ? (home || os.homedir()) : (workspace || process.cwd());
+  return path.join(base, '.nova', name);
+}
+
+function readRaw(file) {
+  try {
+    return { text: fs.readFileSync(file, 'utf8'), exists: true };
+  } catch {
+    return { text: '', exists: false };
+  }
+}
+
+/** 给设置页用：完整内容 + 每份文件的落点与是否已存在。 */
+function readIdentityRaw(opts = {}) {
+  const { workspace, home } = opts;
+  const out = { paths: {}, content: {} };
+  for (const [key, name] of [['soul', 'SOUL.md'], ['user', 'USER.md']]) {
+    const wsPath = pathFor('workspace', name, workspace, home);
+    const glPath = pathFor('global', name, workspace, home);
+    const ws = readRaw(wsPath);
+    const gl = readRaw(glPath);
+    out.paths[key] = { workspace: wsPath, global: glPath, workspaceExists: ws.exists, globalExists: gl.exists };
+    // 编辑目标默认用「当前生效的那一份」：项目内有就用项目，否则全局
+    out.content[key] = ws.exists ? ws.text : (gl.exists ? gl.text : '');
+    out.content[key + 'Scope'] = ws.exists ? 'workspace' : 'global';
+  }
+  return out;
+}
+
+/**
+ * 保存人设 / 用户画像。
+ * @returns {{ok:boolean, written?:string[], error?:string}}
+ */
+function saveIdentity(opts = {}) {
+  const { workspace, home, scope, soul, user } = opts;
+  const written = [];
+  for (const [key, name, value] of [['soul', 'SOUL.md', soul], ['user', 'USER.md', user]]) {
+    if (value === undefined || value === null) continue;
+    const text = String(value);
+    if (text.length > EDIT_CAP) {
+      return { ok: false, error: `${name} 超过 ${EDIT_CAP} 字符（当前 ${text.length}），请精简后再存` };
+    }
+    const file = pathFor(scope || 'workspace', name, workspace, home);
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      if (fs.existsSync(file)) {
+        try { fs.copyFileSync(file, file + '.bak'); } catch {}
+      }
+      const tmp = file + '.tmp';
+      fs.writeFileSync(tmp, text, 'utf8');
+      fs.renameSync(tmp, file);
+      written.push(file);
+    } catch (e) {
+      return { ok: false, error: `${name} 写入失败：${e.message}` };
+    }
+  }
+  return { ok: true, written };
+}
+
+module.exports = {
+  loadIdentity, formatIdentity, candidates, readLimited,
+  readIdentityRaw, saveIdentity, EDIT_CAP, DEFAULT_BUDGET,
+};
