@@ -166,10 +166,15 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
 
 ```bash
 npm run check   # JS 语法自检（覆盖所有改动过的外层入口）
-npm test        # Node 回归测试 + Python 回归测试
+npm test        # Node 回归测试 + Python 回归测试（逐文件跑，缺依赖会标「跳过」而不是判红）
 npm run ci      # 本机 CI：语法 + Node/内核测试 + ruff + 评测尺子自检，任一红即非零退出
 npm run eval:selfcheck  # 只验题（fixture 必失败 / solution 必通过），不需要模型
 ```
+
+**为什么是逐文件跑**：`node --test` 和 `unittest discover` 都是"一个文件出错整轮判红"，
+而"环境缺依赖"和"代码有 bug"是两件事。现在每个文件单独跑：通过 / 跳过（缺依赖 X）/
+失败 三种结果分开报，**跳过不会被算成通过**。装完依赖（`npm run kernel:install`）
+之后被跳过的文件会自动跑起来。
 
 **装了真实执行器之后怎么验**：见 [`docs/verification-checklist.md`](docs/verification-checklist.md)——
 按「内核工具面 → 快照回滚 → 桌面工具 → hermes → codex → 远程节点 → CI/评测」逐项跑，
