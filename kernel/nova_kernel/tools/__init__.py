@@ -32,6 +32,7 @@ from nova_kernel.tools.view_image_tool import ViewImageTool
 from nova_kernel.tools.screenshot_tool import ScreenshotTool
 from nova_kernel.tools.ui_action_tool import UIActionTool
 from nova_kernel.tools.checkpoint_tools import CheckpointTool, RollbackTool
+from nova_kernel.tools.memory_tool import RememberTool
 from nova_kernel.tools.ssh_tool import SSHTool
 from nova_kernel.tools.load_tools_tool import LoadToolsTool
 
@@ -63,6 +64,8 @@ __all__ = [
     # 快照与回滚
     "CheckpointTool",
     "RollbackTool",
+    # 跨会话记忆
+    "RememberTool",
     # Remote
     "SSHTool",
     # Tool loading (Tool Search 简化版)

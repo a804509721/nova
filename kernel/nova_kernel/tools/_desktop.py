@@ -81,11 +81,32 @@ def _clean_ps_error(text: str) -> str:
     return " ".join(text.split())[:600]
 
 
+def _kill_tree(pid: int) -> None:
+    """杀掉整棵进程树。
+
+    Windows 上 `proc.kill()` 只杀 PowerShell 本体，UIA 的 COM 线程/子进程
+    还持着 stdout 管道，之后 `communicate()` 会永久阻塞——`subprocess.run`
+    的超时分支正是这么写的，所以"超时"实际变成了"挂死"。
+    """
+    try:
+        if IS_WINDOWS:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)],
+                           capture_output=True, timeout=10)
+        else:
+            import signal
+            os.killpg(os.getpgid(pid), signal.SIGKILL)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def run_ps(script: str, timeout: int = PS_TIMEOUT, env: dict[str, str] | None = None) -> str:
-    """执行一段 PowerShell，返回 stdout；非零退出抛 RuntimeError。
+    """执行一段 PowerShell，返回 stdout；非零退出/超时抛 RuntimeError。
 
     参数统一走环境变量传（env），不拼进脚本文本——中文、引号、`$`、反引号
-    全部原样到达，不会被 PowerShell 解析，也不会被 PowerShell 的插值规则吃掉。
+    全部原样到达，不会被 PowerShell 插值规则吃掉。
+
+    超时必须杀**整棵树**：只杀父进程的话，UIA 的 COM 线程还持着管道，
+    后面读 stdout 会无限等（实测过一次 21 分钟挂死）。
     """
     exe = _ps_exe()
     if not exe:
@@ -95,26 +116,35 @@ def run_ps(script: str, timeout: int = PS_TIMEOUT, env: dict[str, str] | None = 
     if env:
         full_env = {k: str(v) for k, v in os.environ.items()}
         full_env.update({k: str(v) for k, v in env.items()})
+
+    proc = subprocess.Popen(
+        [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+         "-EncodedCommand", encoded],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+        env=full_env, start_new_session=not IS_WINDOWS,
+    )
     try:
-        proc = subprocess.run(
-            [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-             "-EncodedCommand", encoded],
-            capture_output=True, timeout=timeout, env=full_env,
-            # 中文输出：显式按 UTF-8 解，避免 GBK 系统默认编码把路径解成乱码
-            encoding="utf-8", errors="replace",
-        )
+        out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        raise RuntimeError(f"PowerShell 超时（{timeout}s）") from None
+        _kill_tree(proc.pid)
+        try:
+            out, err = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            out, err = b"", b""
+        raise RuntimeError(f"PowerShell 超时（{timeout}s，已杀进程树）") from None
+
+    stdout = (out or b"").decode("utf-8", "replace")
+    stderr = (err or b"").decode("utf-8", "replace")
     if proc.returncode != 0:
         detail = ""
-        for line in (proc.stdout or "").splitlines():
+        for line in stdout.splitlines():
             if line.startswith("NOVA_ERR:"):
                 detail = line[len("NOVA_ERR:"):].strip()
                 break
         if not detail:
-            detail = _clean_ps_error(proc.stderr or proc.stdout or "")
+            detail = _clean_ps_error(stderr or stdout)
         raise RuntimeError(f"{detail or 'PowerShell 执行失败'}（rc={proc.returncode}）")
-    return proc.stdout or ""
+    return stdout
 
 
 def ps_available() -> bool:

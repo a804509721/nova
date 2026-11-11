@@ -121,7 +121,7 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
 
 - **Agent 循环**：模型输出 → 工具调用 → 结果回填 → 继续生成，支持最大迭代数与总 token 预算双限制。
 - **工具集**：读/写/补丁文件、Shell（Windows 兼容后台模式）、Git、Web 抓取、截图与鼠标键盘（桌面操作）、代码分析与影响面评估、子 Agent 派生、任务报告（longrun 用）。
-- **桌面与应用操作**：`screenshot` 截屏后**直接注入对话**（模型真的看得见界面，不是读文字描述）。`ui_action` 优先走 **UI Automation 控件级定位**——`find_controls` 按名字/类型列出按钮与输入框（含真实矩形），`click_control` / `set_control_value` 按**控件名**操作，不依赖坐标，应用改版或换分辨率都不受影响；控件树为空时（Electron 未开可访问性、提权窗口、沙箱限制）自动带诊断并退回窗口矩形 + 坐标点击。配合内置 `desktop-control` 技能，GUI 任务走「先看 → 定位 → 动一下 → 再看」的闭环。截图落在 `<workspace>/.nova/screenshots/`（已被 gitignore、且不进"本次改动"卡片）。目前只在 Windows 实现，POSIX 上明确报错而不是静默失败。
+- **桌面与应用操作**：`screenshot` 截屏后**直接注入对话**（模型真的看得见界面，不是读文字描述）。`ui_action` 优先走 **UI Automation 控件级定位**——`find_controls` 按名字/类型列出按钮与输入框（含真实矩形），`click_control` / `set_control_value` 按**控件名**操作，不依赖坐标，应用改版或换分辨率都不受影响；控件树为空时（Electron 未开可访问性、提权窗口、沙箱限制）自动带诊断并退回窗口矩形 + 坐标点击。配合内置 `desktop-control` 技能，GUI 任务走「先看 → 定位 → 动一下 → 再看」的闭环。截图落在 `<workspace>/.nova/screenshots/`（已被 gitignore、且不进"本次改动"卡片）。目前只在 Windows 实现，POSIX 上明确报错而不是静默失败。控件枚举有超时，超时会**杀整棵进程树**——只杀父进程的话，UIA 的 COM 线程还持着 stdout 管道，读操作会永久阻塞（实测踩过一次 21 分钟挂死）。
 - **工作区边界**：所有路径类工具经 `tools/path_guard.py` 校验，绝对路径、`..` 穿越、`~` 展开、符号链接逃逸都会被拒绝；确需操作工作区外路径时设 `NOVA_ALLOW_OUTSIDE_WORKSPACE=1`。
 - **编辑后校验**：写文件成功后自动做语法校验，产出 `[校验]`/`[影响面]` 段回传外壳展示；语法错误模型会自己修。
 - **SOUL 记忆体系**：语义记忆（semantic_memory）、相似经验检索（experience_engine，历史成功/失败任务带相似度注入提示词）、规则按任务匹配注入（rules_manager）。
@@ -130,6 +130,7 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
 - **审批**：三档拦截——工具声明 `approval_level`（`never`/`danger`/`always`）、外壳下发的危险关键词正则、以及内核 `approval.py` 的分级规则（含 Windows 破坏性操作，工具无关地扫 `command`/`script` 等参数字段）。默认 `danger` 模式：命中才弹窗，普通命令不打断。
 - **执行闭环**：run 收尾时把「模型的声称」与「工作区的真相」对账——声称改了文件却零改动、声称测试通过却一次命令都没跑，直接判失败并落系统消息（`apps/shell/src/completion-gate.js`）。同一工具 + 同一参数连续失败 3 次触发熔断，终止本轮而不是让模型把同一条注定失败的命令重试到迭代上限（`kernel/nova_kernel/core/fail_fast.py`）。
 - **快照与回滚**：run 里第一次要改工作区（write_file / patch_file / terminal / git）时，自动给工作区拍一份快照，落在 `<workspace>/.nova/checkpoints/`——内容寻址去重（同一内容只存一份）、跳过 `.git` / `node_modules` / `.venv` / `.nova`，保留最近 20 份。`rollback` **默认只预览**（报告会改哪些文件），`action=apply` 才真还原；删"快照之后新建的文件"要显式 `remove_created=true`。`NOVA_CHECKPOINT=0` 可关闭。**这是"关掉审批"的配套**：不拦你，但一定退得回去。
+- **跨会话记忆**：三个文件分工——`SOUL.md`（你是谁、语气与底线，**人写**）、`USER.md`（用户偏好，人和模型都能追加）、`AGENTS.md`（这个仓库的约定，随 git 走）。查找顺序是 `.nova/` 覆盖 `~/.nova/`，换项目可以换人格；两者都不存在时**不注入任何东西**（不造默认人设）。内核把它写进系统提示，外壳拼在每轮 prompt 之前——所以 codex / hermes / dsh / 远程节点 也带得上。`remember` 工具可以追加一条用户事实：只加不改、重复内容不重复记、超 8KB 从最旧的开始丢。
 - **上下文压缩**：超过阈值自动压缩历史，保住长会话。
 
 ## 外壳能力（apps/shell）
