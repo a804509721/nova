@@ -121,7 +121,7 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
 
 - **Agent 循环**：模型输出 → 工具调用 → 结果回填 → 继续生成，支持最大迭代数与总 token 预算双限制。
 - **工具集**：读/写/补丁文件、Shell（Windows 兼容后台模式）、Git、Web 抓取、截图与鼠标键盘（桌面操作）、代码分析与影响面评估、子 Agent 派生、任务报告（longrun 用）。
-- **桌面与应用操作**：`screenshot` 截屏后**直接注入对话**（模型真的看得见界面，不是读文字描述），`ui_action` 负责窗口枚举（带屏幕坐标）、聚焦、点击、拖拽、滚动、输入与按键。配合内置 `desktop-control` 技能，GUI 任务走「先看 → 定位 → 动一下 → 再看」的闭环，不靠猜坐标。截图落在 `<workspace>/.nova/screenshots/`（已被 gitignore、且不进"本次改动"卡片）。目前只在 Windows 实现，POSIX 上明确报错而不是静默失败。
+- **桌面与应用操作**：`screenshot` 截屏后**直接注入对话**（模型真的看得见界面，不是读文字描述）。`ui_action` 优先走 **UI Automation 控件级定位**——`find_controls` 按名字/类型列出按钮与输入框（含真实矩形），`click_control` / `set_control_value` 按**控件名**操作，不依赖坐标，应用改版或换分辨率都不受影响；控件树为空时（Electron 未开可访问性、提权窗口、沙箱限制）自动带诊断并退回窗口矩形 + 坐标点击。配合内置 `desktop-control` 技能，GUI 任务走「先看 → 定位 → 动一下 → 再看」的闭环。截图落在 `<workspace>/.nova/screenshots/`（已被 gitignore、且不进"本次改动"卡片）。目前只在 Windows 实现，POSIX 上明确报错而不是静默失败。
 - **工作区边界**：所有路径类工具经 `tools/path_guard.py` 校验，绝对路径、`..` 穿越、`~` 展开、符号链接逃逸都会被拒绝；确需操作工作区外路径时设 `NOVA_ALLOW_OUTSIDE_WORKSPACE=1`。
 - **编辑后校验**：写文件成功后自动做语法校验，产出 `[校验]`/`[影响面]` 段回传外壳展示；语法错误模型会自己修。
 - **SOUL 记忆体系**：语义记忆（semantic_memory）、相似经验检索（experience_engine，历史成功/失败任务带相似度注入提示词）、规则按任务匹配注入（rules_manager）。

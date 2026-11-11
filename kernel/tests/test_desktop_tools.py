@@ -160,5 +160,67 @@ class RealScreenTest(unittest.TestCase):
         self.assertIn("找不到", str(ctx.exception))
 
 
+class PSErrorCleanupTest(unittest.TestCase):
+    """PowerShell 的 CLIXML 错误流必须还原成人话。
+
+    子进程重定向 stderr 时 PS 会把错误序列化成 `#< CLIXML <Objs ...>`，
+    直接塞进异常里用户看到的是乱码，真正的错误藏在 <S S="Error"> 里。
+    """
+
+    def test_clixml_is_unwrapped(self):
+        raw = ('#< CLIXML\r\n<Objs Version="1.1.0.1" '
+               'xmlns="http://schemas.microsoft.com/powershell/2004/04">'
+               '<S S="Error">找不到窗口_x000D__x000A_</S></Objs>')
+        out = _d._clean_ps_error(raw)
+        self.assertIn("找不到窗口", out)
+        self.assertNotIn("CLIXML", out)
+        self.assertNotIn("Objs", out)
+
+    def test_plain_text_passes_through(self):
+        self.assertEqual(_d._clean_ps_error("  普通错误  "), "普通错误")
+        self.assertEqual(_d._clean_ps_error(""), "")
+
+
+@unittest.skipUnless(_d.ps_available(), "需要 Windows + PowerShell")
+class UiAutomationTest(unittest.TestCase):
+    """控件树：只读枚举 + 失败路径。不点击任何真实控件。"""
+
+    def _first_window(self):
+        wins = _d.list_windows()
+        if not wins:
+            self.skipTest("当前没有可见窗口")
+        return wins[0]["title"]
+
+    def test_health_reports_verdict_shape(self):
+        h = _d.uia_health()
+        self.assertIn(h["verdict"], {"ok", "thin", "empty", "unavailable"})
+        self.assertIn("hint", h)
+        self.assertLessEqual(h["named"], h["elements"])
+
+    def test_missing_window_error_is_readable(self):
+        with self.assertRaises(RuntimeError) as ctx:
+            _d.find_controls(window="绝对不存在的窗口-zzz-9874")
+        msg = str(ctx.exception)
+        self.assertIn("找不到", msg)
+        self.assertNotIn("CLIXML", msg)
+
+    def test_find_respects_limit_and_shape(self):
+        ctrls = _d.find_controls(window=self._first_window(), limit=5)
+        self.assertIsInstance(ctrls, list)
+        self.assertLessEqual(len(ctrls), 5)
+        for c in ctrls:
+            for key in ("name", "type", "x", "y", "width", "height"):
+                self.assertIn(key, c)
+
+    def test_invoke_missing_control_suggests_find(self):
+        with self.assertRaises(RuntimeError) as ctx:
+            _d.invoke_control("绝对不存在的控件-zzz", window=self._first_window())
+        self.assertIn("find_controls", str(ctx.exception))
+
+    def test_set_value_missing_control_raises(self):
+        with self.assertRaises(RuntimeError):
+            _d.set_control_value("绝对不存在的控件-zzz", "x", window=self._first_window())
+
+
 if __name__ == "__main__":
     unittest.main()
