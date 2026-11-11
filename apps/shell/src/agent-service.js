@@ -10,6 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn, execSync, execFileSync } = require('child_process');
 const createNovaKernelAdapter = require('./agents/nova-kernel.adapter');
+const { verifyCompletion, classifyTool } = require('./completion-gate');
 
 module.exports = function createAgentService({ config, store, models, skills, utils, nodeService, broadcast, storeV2 }) {
   const { shellQuote, safeSend, findDanger } = utils;
@@ -541,9 +542,6 @@ ${prompt}`;
       return { text, files };
     } catch (e) { return null; }
   }
-  // 能改动工作区的工具：只有这类工具跑过，才可能产生"本次改动"
-  const MUTATING_TOOL_RE = /^(write_file|edit_file|multi_edit|apply_patch|patch|create_file|delete_file|move_file|copy_file|rename|terminal|shell|bash|powershell|run_command)/i;
-
   // ===== 待审批任务：id -> { ws, prompt, model, convId } =====
   const pendingApprovals = new Map();
 
@@ -676,7 +674,10 @@ function startRun(ws, modelCfg, prompt, convId) {
     // 适配器回退到 process.cwd()，所以这里也用 cwd，别用 currentProjectDir()（那是另一个仓库）。
     const diffDir = process.cwd();
     const diffBase = gitSnapshot(diffDir);
-    let wroteFiles = false;
+    // 完成度校验的输入侧计数：只统计「成功发生」的调用（工具卡 status=done 才算），
+    // 失败调用不参与判定，避免把「试着调了但被拒」也算成证据。
+    let fileWriteCalls = 0;
+    let shellCalls = 0;
     emitRun('run.start', convId, { runId, model: modelCfg.id, mode: 'agent', prompt: String(prompt || '').slice(0, 120) });
     // codex 走"真会话记忆"(runCodex 内部用 codex session resume 续聊)，不用静态 buildContext 拼历史
     // 其它 agent(hermes 等)仍走静态历史注入
@@ -711,24 +712,53 @@ function startRun(ws, modelCfg, prompt, convId) {
       console.log(`[agent] doneCb model=${modelCfg.id} code=${code} elapsed=${elapsed}${stopNote ? ' stopped' : ''}`);
       try {
         untrackTask(convId);
+        // ===== 完成度校验 =====
+        // 在收尾之前把「模型的声称」和「工作区的真相」对一次账：有矛盾就不认完成。
+        // 这一步以前完全不存在——真值只拿去展示，不参与成败判定。
+        const dNow = diffBase ? projectDiff(diffDir, diffBase) : null;
+        const gate = verifyCompletion({
+          rc: code,
+          stopped: !!stopNote,
+          text: full,
+          hasGit: !!diffBase,
+          changedFiles: dNow ? dNow.files : 0,
+          fileWriteCalls,
+          shellCalls,
+        });
         flushAssistant(code, elapsed, stopNote);
-        store.setConversationStatus(convId, (code === 0 || stopNote) ? 'done' : 'failed');
+        const okRun = (code === 0 || !!stopNote) && gate.ok;
+        if (!gate.ok) {
+          console.log('[agent] 完成度校验未通过: ' + gate.code + ' — ' + gate.reason);
+          try {
+            store.appendMessage(convId, {
+              role: 'assistant', model: 'system', mode: 'system', rc: 3, at: Date.now(),
+              content: gate.message,
+            });
+            safeSend(ws, { type: 'assistant_flush', convId });
+          } catch {}
+          emitRun('run.reject', convId, {
+            runId, model: modelCfg.id, code: gate.code, reason: gate.reason,
+            changedFiles: dNow ? dNow.files : 0, fileWriteCalls, shellCalls,
+          });
+        }
+        store.setConversationStatus(convId, okRun ? 'done' : 'failed');
         emitRun('run.end', convId, {
           runId, model: modelCfg.id, mode: 'agent',
-          rc: code, elapsed, ok: code === 0 || !!stopNote,
-          reason: code === 0 ? null : (stopNote || lastErr || ('exit=' + code)),
+          rc: code, elapsed, ok: okRun,
+          verify: { verdict: gate.verdict, code: gate.code, reason: gate.reason },
+          reason: okRun ? null : (gate.ok ? (stopNote || lastErr || ('exit=' + code)) : gate.reason),
         });
-        if (code === 0) {
-          const d = wroteFiles ? projectDiff(diffDir, diffBase) : null;
-          if (d) {
-            store.appendMessage(convId, { role: 'assistant', content: d.text, at: Date.now(), model: modelCfg.id, mode: 'diff', rc: 0 });
-            safeSend(ws, { type: 'diff', convId });
-          }
+        if (dNow) {
+          store.appendMessage(convId, { role: 'assistant', content: dNow.text, at: Date.now(), model: modelCfg.id, mode: 'diff', rc: 0 });
+          safeSend(ws, { type: 'diff', convId });
         }
         const notif = store.addNotification('task',
-          code === 0 ? '任务完成' : (stopNote ? '任务已停止' : '任务失败'),
-          String(prompt || '').slice(0, 30) + (code === 0 ? ' ✓' : (stopNote ? ' ⏹' : ' ✗')), convId);
-        safeSend(ws, { type: 'done', mode: 'agent', rc: code, elapsed, convId, reason: (code === 0 ? undefined : (stopNote || lastErr || undefined)) });
+          okRun ? '任务完成' : (stopNote ? '任务已停止' : (gate.ok ? '任务失败' : '任务未通过验收')),
+          String(prompt || '').slice(0, 30) + (okRun ? ' ✓' : (stopNote ? ' ⏹' : ' ✗')), convId);
+        safeSend(ws, {
+          type: 'done', mode: 'agent', rc: okRun ? code : 3, elapsed, convId,
+          reason: okRun ? undefined : (gate.ok ? (stopNote || lastErr || undefined) : gate.reason),
+        });
         console.log('[agent] doneCb sent done');
         safeSend(ws, { type: 'notify', notif });
       } catch (e) {
@@ -740,11 +770,6 @@ function startRun(ws, modelCfg, prompt, convId) {
       touchTask(convId);
       lastActivity = Date.now();
       const s = String(tool);
-      // 记录本 run 有没有动过工作区（决定收尾要不要出"本次改动"卡片）
-      if (!wroteFiles) {
-        const m = /^(?:▸\s*)?([A-Za-z_][\w.-]*)/.exec(s.replace(/^\s+/, ''));
-        if (m && MUTATING_TOOL_RE.test(m[1])) wroteFiles = true;
-      }
       if (s.startsWith('__plan__')) {
         // update_plan 清单快照：推前端卡片渲染，不进 runLog / 不显示原始行
         try { safeSend(ws, { type: 'planUpdate', convId, steps: JSON.parse(s.slice(8)) }); } catch {}
@@ -758,6 +783,12 @@ function startRun(ws, modelCfg, prompt, convId) {
       lastActivity = Date.now();
       if (!tc || !tc.id) tc = Object.assign({}, tc, { id: 'tc_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
       const isEnd = tc.status && tc.status !== 'running';
+      // 完成度校验计数：只认「工具真的成功跑完」的那次回填。
+      if (isEnd && tc.status !== 'error' && !tc.isError) {
+        const kind = classifyTool(tc.tool);
+        if (kind === 'write') fileWriteCalls++;
+        else if (kind === 'shell') shellCalls++;
+      }
       if (liveText) {
         store.appendMessage(convId, { role: 'assistant', content: liveText, at: Date.now(), model: modelCfg.id, mode: 'agent' });
         liveText = '';
