@@ -75,6 +75,8 @@ export const api = {
   memory: () => getJSON('/api/memory'),
   addMemory: (text) => sendJSON('/api/memory', 'POST', { text }),
   delMemory: (id) => del('/api/memory/' + id),
+  identity: () => getJSON('/api/identity'),
+  saveIdentity: (body) => sendJSON('/api/identity', 'PUT', body),
   search: (q) => getJSON('/api/search?q=' + encodeURIComponent(q)),
   templates: () => getJSON('/api/templates'),
   newTemplate: (body) => sendJSON('/api/templates', 'POST', body),
