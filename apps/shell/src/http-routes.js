@@ -10,6 +10,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { resolveInside } = require('./path-guard');
 const { readIdentityRaw, saveIdentity } = require('./memory-files');
+const ckpt = require('./checkpoint-store');
 
 module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, indexHtml, tts, nodes, llm, plugins }) {
   const { readBody, qp, json, readJson, writeJson } = utils;
@@ -239,6 +240,37 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
         user: b.user,
       });
       json(res, r.ok ? 200 : 400, r);
+      return;
+    }
+
+    // ===== 快照（与内核 checkpoint.py 同一套磁盘格式）=====
+    // 之前只有 agent 能用工具列表/还原，界面上看不到——又一个「后端有、前端没入口」。
+    // GET 只读；POST 预览不写盘，只有 dry_run=false 才真的动文件。
+    if (urlPath === '/api/checkpoints' && method === 'GET') {
+      const root = currentProjectRoot();
+      json(res, 200, { checkpoints: ckpt.list(root, 20), root });
+      return;
+    }
+    if (urlPath === '/api/checkpoints/preview' && method === 'POST') {
+      const b = await readBody(req);
+      try {
+        json(res, 200, ckpt.preview(currentProjectRoot(), b.id || 'latest',
+          { removeCreated: !!b.removeCreated }));
+      } catch (e) {
+        json(res, 404, { error: e.message });
+      }
+      return;
+    }
+    if (urlPath === '/api/checkpoints/restore' && method === 'POST') {
+      const b = await readBody(req);
+      if (b.dryRun !== false) { json(res, 400, { error: '还原是破坏性操作：请先预览，再显式传 dryRun=false' }); return; }
+      try {
+        const r = ckpt.restore(currentProjectRoot(), b.id || 'latest',
+          { removeCreated: !!b.removeCreated });
+        json(res, r.ok ? 200 : 500, r);
+      } catch (e) {
+        json(res, 404, { error: e.message });
+      }
       return;
     }
 
