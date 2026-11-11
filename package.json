@@ -1,6 +1,6 @@
 {
   "name": "nova",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Nova — 编码 agent 工作台：Node 外壳 + 自有 Python 内核",
   "scripts": {
