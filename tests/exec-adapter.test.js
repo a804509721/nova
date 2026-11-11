@@ -10,7 +10,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const {
   buildHermesArgv, parseHermesEvent, splitLines, buildCodexArgv,
-  isShim, winQuote, resolveBin, parseDshEvent,
+  isShim, winQuote, resolveBin, parseDshEvent, probeBin, explainSpawnError,
 } = require('../apps/shell/src/agents/exec');
 
 /* ---------------- Hermes argv ---------------- */
@@ -224,4 +224,74 @@ test('winQuote 只在真的需要时加引号', () => {
 
 test('resolveBin 解析不到就原样返回（不抛）', () => {
   assert.strictEqual(resolveBin('definitely-not-a-real-binary-xyz'), 'definitely-not-a-real-binary-xyz');
+});
+
+/* ---------------- 可用性探测（probeBin）----------------
+ * 起因：没装 codex 的机器上，用户一点发送就收获一屏「spawn EPERM」。
+ * 探测必须是纯 fs 的（不起子进程），这样在连 spawn 都被拒的环境里也能诚实回答。 */
+
+test('probeBin：PATH 里存在的可执行文件 → true；不存在 → false', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-probe-'));
+  const IS_WIN = process.platform === 'win32';
+  const name = 'nova-probe-fake';
+  fs.writeFileSync(path.join(dir, name + (IS_WIN ? '.exe' : '')), IS_WIN ? 'MZ' : '#!/bin/sh\n');
+  const oldPath = process.env.PATH;
+  try {
+    process.env.PATH = IS_WIN ? (dir + ';' + oldPath) : (dir + ':' + oldPath);
+    assert.strictEqual(probeBin(name), true, '刚放进 PATH 的假二进制必须能找到');
+    assert.strictEqual(probeBin('definitely-not-a-real-binary-xyz'), false);
+    assert.strictEqual(probeBin(''), false);
+  } finally {
+    process.env.PATH = oldPath;
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+});
+
+test('probeBin：显式路径存在 → true；不存在时按 basename 退回 PATH 找（与 resolveBin 同语义）', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-probe2-'));
+  const IS_WIN = process.platform === 'win32';
+  const name = 'nova-probe-fake2';
+  const file = path.join(dir, name + (IS_WIN ? '.exe' : ''));
+  fs.writeFileSync(file, IS_WIN ? 'MZ' : '#!/bin/sh\n');
+  const oldPath = process.env.PATH;
+  try {
+    assert.strictEqual(probeBin(file), true, '绝对路径直指文件必须 true');
+    process.env.PATH = IS_WIN ? (dir + ';' + oldPath) : (dir + ':' + oldPath);
+    // 配置的默认路径不存在（如 ~/.npm-global/bin/codex 之于 Windows）→ 退回 PATH 找同名
+    const bogus = path.join(IS_WIN ? 'C:\\' : '/', 'definitely-missing-dir', name);
+    assert.strictEqual(probeBin(bogus), true, '显式路径缺失时应退回 PATH 按 basename 探测');
+  } finally {
+    process.env.PATH = oldPath;
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+});
+
+/* ---------------- 报错翻译（explainSpawnError）----------------
+ * 「spawn EPERM」是天书；每种错误码都要给出用户能执行的下一步。 */
+
+test('explainSpawnError：ENOENT → 说清"没找到"+ 去哪配置', () => {
+  const s = explainSpawnError('codex', Object.assign(new Error('spawn codex ENOENT'), { code: 'ENOENT' }));
+  assert.match(s, /codex/);
+  assert.match(s, /没有找到|ENOENT/);
+  assert.match(s, /设置|安装/);
+});
+
+test('explainSpawnError：EPERM/EACCES → 说清"被拒"+ 给替代出路', () => {
+  for (const code of ['EPERM', 'EACCES']) {
+    const s = explainSpawnError('hermes', Object.assign(new Error('spawn ' + code), { code }));
+    assert.match(s, /hermes/);
+    assert.match(s, /拒绝/);
+    assert.match(s, /nova-kernel|其它/);
+  }
+});
+
+test('explainSpawnError：未知错误保留原始信息，不吞', () => {
+  const s = explainSpawnError('codex', Object.assign(new Error('weird failure'), { code: 'EWEIRD' }));
+  assert.match(s, /weird failure/);
 });
