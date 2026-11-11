@@ -176,11 +176,16 @@ npm run eval:selfcheck      # 期望 10 道题：fixture 全部失败、solution
 **读结果时注意三档，不要混**：
 
 - `ok` / `通过` = 真的验过了
-- `skip` = **没验**，只是环境跑不了（缺依赖、禁管道式子进程）。装了依赖会变成 ok
+- `skip` / `跳过` = **没验**，只是环境跑不了（缺依赖、禁管道式子进程）。装了依赖会变成 ok
 - `FAIL` = 真问题
 
-**期望**：`✓ CI 全绿`；Python 那半若是 `通过 7 / 跳过 7`，说明 `kernel:install` 没跑过——
-跳过的是那 7 个需要 `aiosqlite` 的。self-check 每题两行 `fixture=FAIL / solution=PASS`。
+**期望**：
+- `npm run ci` → `✓ CI 全绿`；其中「评测自检」应显示 `通过 N/10`。
+  如果显示 `通过 9/10，1 条无法验证`，说明 t10（客户端↔服务端按行收发 JSON）需要
+  **双向管道**，而当前环境禁止——这是环境限制，不是题目坏了。
+- Python 那半若是 `通过 7 / 跳过 7`，说明 `kernel:install` 没跑过：跳过的是需要
+  `aiosqlite` 的那 7 个。
+- `npm run eval:selfcheck` 单独跑时的退出码：`0`=全部可用，`1`=有坏题，`2`=有题无法验证。
 
 **不对时**：
 - CI 里某条 Node 测试红 = 真 bug，按提示查
