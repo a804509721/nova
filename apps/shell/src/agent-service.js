@@ -14,6 +14,7 @@ const createNovaKernelAdapter = require('./agents/nova-kernel.adapter');
 const { verifyCompletion, classifyTool } = require('./completion-gate');
 const {
   resolveBin, spawnTool, buildHermesArgv, writeQueryFile, parseHermesEvent, splitLines, buildCodexArgv,
+  parseDshEvent,
 } = require('./agents/exec');
 const { loadIdentity, formatIdentity } = require('./memory-files');
 
@@ -365,11 +366,18 @@ ${prompt}`;
   }
 
   // ===== dsh (DeepSeek Harness) agent 执行 —— 经宿主 dsh-agent-http 服务（容器内 node20 跑不了 dsh，由宿主 node22 跑 headless）=====
+  // 工具卡：服务端若在 SSE 里给结构化事件（tool_call / toolCall / tool_use），
+  // 就渲染成卡片；只给文本 tool 时退回一行日志。之前这里完全没有 onToolCall，
+  // dsh 任务的工具调用永远是"一行灰字"，和 hermes/node 修之前一样。
   const DSH_AGENT_URL = process.env.DSH_AGENT_URL || '';
-  function runDsh(prompt, onDelta, onTool, onDone) {
+  function runDsh(prompt, onDelta, onTool, onToolCall, onDone) {
     const started = Date.now();
-    let doneSent = false, aborted = false;
+    let doneSent = false, aborted = false, toolSeq = 0;
     const finish = (code, elapsed) => { if (doneSent) return; doneSent = true; try { onDone(code, elapsed); } catch {} };
+    const emitTool = payload => {
+      if (onToolCall) { try { onToolCall(payload); return; } catch {} }
+      if (payload && payload.tool) onTool('⚙ ' + payload.tool + (payload.args ? ' ' + payload.args : ''));
+    };
     (async () => {
       try {
         const resp = await fetch(DSH_AGENT_URL, {
@@ -390,9 +398,18 @@ ${prompt}`;
             const dl = evt.split('\n').find(l => l.startsWith('data: '));
             if (!dl) continue;
             let j; try { j = JSON.parse(dl.slice(6)); } catch { continue; }
-            if (j.delta) onDelta(j.delta);
-            else if (j.tool) onTool(j.tool);
-            else if (j.done) finish(j.code ?? 0, j.elapsed ?? ((Date.now()-started)/1000).toFixed(1));
+            const ev = parseDshEvent(j);
+            if (ev.kind === 'delta') { if (ev.text) onDelta(ev.text); }
+            else if (ev.kind === 'done') finish(ev.code, ev.elapsed ?? ((Date.now()-started)/1000).toFixed(1));
+            else if (ev.kind === 'tool') {
+              const id = ev.id || ('d' + (++toolSeq) + '_' + Date.now().toString(36));
+              emitTool({
+                type: 'tool_call', id, tool: ev.tool,
+                args: String(ev.args || '').slice(0, 500),
+                output: String(ev.output || '').slice(0, 5000),
+                status: ev.status || 'done',
+              });
+            }
           }
         }
         finish(0, ((Date.now()-started)/1000).toFixed(1));
@@ -421,7 +438,7 @@ ${prompt}`;
   // 内置 agent（包装掉旧的 (prompt,...) 签名，统一为 (modelCfg,...)）
   registerAgent('hermes', (mc, p, d, t, tc, o, conv) => runHermes(mc, p, d, t, tc, o, conv));
   registerAgent('codex',  (mc, p, d, t, tc, o, conv, dh) => runCodex(p, d, t, o, conv, tc, dh));
-  registerAgent('dsh',    (mc, p, d, t, tc, o) => runDsh(p, d, t, o));
+  registerAgent('dsh',    (mc, p, d, t, tc, o) => runDsh(p, d, t, tc, o));
   registerAgent('node',   (mc, p, d, t, tc, o) => runOnNode(mc, p, d, t, tc, o));
 
   // ===== nova-kernel 执行器（独立 Python 内核，走 ACP JSON-RPC over stdio）=====
