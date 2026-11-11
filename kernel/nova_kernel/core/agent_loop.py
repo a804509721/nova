@@ -43,7 +43,6 @@ from nova_kernel.core.self_healer import SelfHealer, get_healer
 # === Soul modules ===
 from nova_kernel.core.experience_engine import ExperienceEngine
 from nova_kernel.core.task_reflection import TaskReflector
-from nova_kernel.core.meta_agent import MetaAgent
 from nova_kernel.core.rules_manager import RulesManager
 
 logger = logging.getLogger(__name__)
@@ -190,7 +189,6 @@ class AgentRunLoop:
         config: AgentConfig,
         experience_engine: ExperienceEngine | None = None,
         task_reflector: TaskReflector | None = None,
-        meta_agent: MetaAgent | None = None,
         rules_manager: RulesManager | None = None,
     ):
         self.provider = provider
@@ -205,7 +203,6 @@ class AgentRunLoop:
         # Soul modules
         self.experience_engine = experience_engine
         self.task_reflector = task_reflector
-        self.meta_agent = meta_agent
         self.rules_manager = rules_manager
         self._current_task_context: str = ""
 

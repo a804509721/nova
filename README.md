@@ -65,17 +65,21 @@ nova/
 │   ├── models.json          # 本地模型配置（不入库，见下）
 │   └── DEPLOY.md            # Linux/Docker 部署文档
 ├── kernel/                  # Python 内核
-│   └── nova-kernel/
+│   └── nova_kernel/         # 包名 nova_kernel（入口 nova-acp = core.acp_server:main）
 │       ├── core/            # agent_loop / acp_server(协议) / prompt_builder /
 │       │                    # self_healer / context_compressor / cost_tracker /
-│       │                    # memory_manager / semantic_memory / experience_engine /
-│       │                    # rules_manager / meta_agent / sub_agent / task_reflection
+│       │                    # memory_manager / identity(SOUL/USER) / checkpoint /
+│       │                    # semantic_memory / experience_engine / rules_manager /
+│       │                    # sub_agent / task_reflection / post_edit
+│       │                    # code_agent/ —— 只剩 build_validator + impact_analyzer
+│       │                    # code_analyzer/ —— 符号表与依赖图（impact_analyzer 依赖）
 │       ├── providers/       # openai_provider（OpenAI 兼容流式，含思维链分离）
 │       ├── tools/           # file_tools / shell_tool / git_tool / web_tools /
-│       │                    # code_agent_tool / code_analyzer_tool / sub_agent_tool /
-│       │                    # task_report / approval
+│       │                    # screenshot / ui_action / checkpoint / memory(remember) /
+│       │                    # sub_agent_tool / task_report / approval
 │       │                    # path_guard.py —— 所有文件工具的工作区边界
-│       └── skills/          # 内置技能包
+│       │                    # _desktop.py —— PowerShell 桌面控制底层
+│       └── skills/          # 内置技能包（唯一一套；旧的 kernel/skills 已删）
 ├── tests/                   # Node 回归测试（node:test）
 ├── kernel/tests/            # Python 回归测试（unittest，零第三方依赖）
 ├── workspace/               # Agent 默认工作区（不入库）
