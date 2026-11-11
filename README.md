@@ -56,10 +56,14 @@ nova/
 │   ├── plugins/             # 内置插件：cron（定时）/ longrun（长跑）/ tasks / proxies
 │   ├── agent-node/          # 远程节点代理（把别的机器挂成 agent 节点）
 │   ├── web/                 # 前端（原生 ES Module，无构建、无框架）
-│   │   ├── css/theme.css    # Aurora 设计系统（最后加载的视觉层）
-│   │   ├── css/app.css      # 组件基础层
-│   │   ├── css/desktop.css  # 桌面布局与响应式
+│   │   ├── css/tokens.css   # **设计令牌：颜色/间距/字号/圆角/阴影的唯一来源**
+│   │   ├── css/modern.css   # **视觉层：组件外观（新样式只往这两个文件加）**
+│   │   ├── css/app.css      # 基础组件层（历史）
+│   │   ├── css/desktop.css  # 桌面布局与响应式（历史）
+│   │   ├── css/theme.css    # 结构与历史规则（颜色已被 tokens.css 接管）
+│   │   ├── preview.html     # 设计系统预览：不开 Nova 也能看整套组件
 │   │   └── js/views/        # 各视图模块（chat / conv / tasks / settings …）
+│   │       └── settings/    # 设置子页，一页一个文件（新页请放这里）
 │   ├── store.js             # 会话/通知/任务落盘（原子写 + 损坏备份）
 │   ├── server.js            # 独立部署入口（Docker）
 │   ├── models.json          # 本地模型配置（不入库，见下）
@@ -189,6 +193,35 @@ npm run eval:selfcheck  # 只验题（fixture 必失败 / solution 必通过）�
 - `kernel/tests/test_path_guard.py`：路径边界（穿越 / 绝对路径 / `~` / 符号链接 / 显式放行）
 
 Python 测试只用标准库，不需要装 pytest。
+
+## 设计系统（前端样式）
+
+样式分三层，**从下往上只允许新增，不允许回头改上层的颜色**：
+
+| 文件 | 职责 | 能不能改颜色 |
+|---|---|---|
+| `css/tokens.css` | 颜色 / 间距 / 字号 / 圆角 / 阴影 / 动效 | **只能改这里** |
+| `css/modern.css` | 组件外观（侧栏、消息、输入框、卡片、弹层…） | 用 token，不写裸色值 |
+| `css/app.css` · `desktop.css` · `theme.css` | 历史层：基础结构与旧规则 | 不要再加新样式 |
+
+加载顺序：`app → desktop → theme → hljs → xterm → tokens → modern`。
+`tokens.css` 在 `theme.css` 之后加载，所以它覆盖旧色值是**有意的**——单一真源。
+
+两条硬规矩：
+
+1. **视觉改动只改 `modern.css`，只动外观**（颜色/间距/字号/圆角/阴影/动效），
+   不碰 `display` / `position` / `flex`——那些属于结构层，改了容易在没有浏览器的
+   情况下把布局弄崩。
+2. **新样式不许新增 class**：目标选择器都用既有 class（含 JS 动态生成的），
+   否则要连带改 JS，那是另一类改动。
+
+改完怎么看效果：直接打开 `apps/shell/web/preview.html`——它用同一套 CSS 渲染
+侧栏、对话、工具卡、失败条、输入框、设置页、审批卡，右上角可切明暗。
+**预览页对了，线上基本就对了**；预览页不对，线上一定不对。
+
+配色约束：两套主题的 token 键集必须完全一致（各 25 个颜色 token），
+正文与次要文字对背景的对比度不低于 WCAG AA（4.5）——`scripts/ci.js` 之前用
+一次性脚本核过，改动配色后请重跑同类检查。
 
 ## 常用运维
 
