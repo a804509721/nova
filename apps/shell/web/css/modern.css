@@ -445,6 +445,23 @@ select { cursor: pointer; }
 }
 .tc-spin { color: var(--warn); }
 
+/* ✗/⚠ 错误行：和 ⚙ 工具进度行一眼区分。
+   之前报错也顶着齿轮混在灰色工具流里，失败时整屏噪音分不清主次 */
+.msg.tool.bad {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 6%, var(--bg2));
+  border-left: 2px solid var(--danger);
+}
+.msg.tool.bad .tick { color: var(--danger); }
+
+/* 模型选择器：本机未安装的执行器压暗 + 警示徽标（悬停有 title 说明怎么装） */
+.sheetopt.unavail { opacity: .55; }
+.sheetopt.unavail:hover { opacity: .9; }
+.sheetopt .nm .tag.warn {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+}
+
 /* 运行过程折叠块 */
 .runlog {
   margin: 0 auto var(--s-6);
