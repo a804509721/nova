@@ -8,12 +8,15 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { spawn, execSync, execFileSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 const createNovaKernelAdapter = require('./agents/nova-kernel.adapter');
 const { verifyCompletion, classifyTool } = require('./completion-gate');
+const {
+  resolveBin, spawnTool, buildHermesArgv, writeQueryFile, parseHermesEvent, splitLines, buildCodexArgv,
+} = require('./agents/exec');
 
 module.exports = function createAgentService({ config, store, models, skills, utils, nodeService, broadcast, storeV2 }) {
-  const { shellQuote, safeSend, findDanger } = utils;
+  const { safeSend, findDanger } = utils;
   const findModel = models.findModel;
 
   // ===== 工作区初始化（项目目录 + git 仓库）=====
@@ -117,24 +120,27 @@ ${prompt}`;
       // 破坏面被圈禁在工作区内。恢复旧行为：NOVA_CODEX_SANDBOX=off。
       // 注意 exec resume 子命令不接受 -s/--approve-for-me，但 -c 配置覆盖两种模式通用。
       const sbx = String(config.codexSandbox || 'workspace-write');
-      const sandboxFlags = sbx === 'off'
-        ? '--dangerously-bypass-approvals-and-sandbox'
-        : `-c sandbox_mode="${sbx}" -c approval_policy="never" -c sandbox_workspace_write.network_access=${config.codexSandboxNet === false ? 'false' : 'true'}`;
-      const base = resumable
-        ? `exec ${config.codexBin} exec resume --json --skip-git-repo-check ${sandboxFlags} ${resumable.id}`
-        : `exec ${config.codexBin} exec --json --skip-git-repo-check ${sandboxFlags}`;
       let buf = '';
       let doneSent = false;
       let sawTurnEnd = false;
       let pausedForApproval = false;
-      const spawnCmd = `${base} ${shellQuote(attemptPrompt)} < /dev/null`;
       const env = {
         ...process.env,
         GIT_CONFIG_COUNT: '1',
         GIT_CONFIG_KEY_0: 'safe.directory',
         GIT_CONFIG_VALUE_0: proj
       };
-      const proc = spawn('/bin/sh', ['-c', spawnCmd], { cwd: proj, env, stdio: ['ignore', 'pipe', 'pipe'] });
+      // 起进程：argv 直起，不再经 /bin/sh（Windows 上根本不存在这个 shell，
+      // 老实现等于让 codex 通道在 Windows 上必然失败）。沙箱用 -c key=value
+      // 两个独立参数，引号由我们自己掌握，不需要 shell 帮我们剥。
+      const { exe, args } = buildCodexArgv({
+        bin: resolveBin(config.codexBin || 'codex'),
+        sandbox: sbx,
+        network: config.codexSandboxNet !== false,
+        resumeId: resumable ? resumable.id : null,
+        prompt: attemptPrompt,
+      });
+      const proc = spawnTool(exe, args, { cwd: proj, env, stdio: ['ignore', 'pipe', 'pipe'] });
       activeProc = proc;
 
       const finish = (code, elapsed) => {
@@ -253,18 +259,107 @@ ${prompt}`;
     };
   }
 
-  // ===== Hermes agent 执行（非交互 -z）=====
-  function runHermes(prompt, onDelta, onTool, onDone) {
+  // ===== Hermes agent 执行（chat --query-file + stream-json）=====
+  // 旧实现 spawn('/bin/sh', ['-c', `exec hermes -z ... --stream`]) 三个问题都是致命的：
+  //   ① `/bin/sh` 在 Windows 上不存在 → 通道必然 ENOENT（"启动失败"）；
+  //   ② `hermes -z` 没有 `--stream` 选项（文档里 -z 只接 -m / --provider /
+  //      --usage-file），argparse 会以 2 退出；
+  //   ③ 就算跑通，`-z` 的契约是"只输出最终文本"，stdout 没有工具事件——
+  //      前端全程只有一个"正在思考"，一张工具卡都不会有。
+  // 改用 `chat --query-file --format stream-json`：prompt 走文件（零转义），
+  // 事件是结构化 JSONL，工具卡、失败原因、token 用量都拿得到。
+  function runHermes(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId) {
     ensureWorkspace();
-    const proc = spawn('/bin/sh', ['-c',
-      `exec ${config.hermesBin} -z ${shellQuote(prompt)} --stream`
-    ], { cwd: currentProjectDir(), env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
     const started = Date.now();
-    proc.stdout.on('data', chunk => { const s = chunk.toString('utf8'); if (s.trim()) onDelta(s); });
-    proc.stderr.on('data', chunk => { const s = chunk.toString('utf8').trim(); if (s) onTool(s); });
-    proc.on('close', code => { onDone(code, ((Date.now() - started) / 1000).toFixed(1)); });
-    proc.on('error', err => { onTool('✗ 启动失败: ' + err.message); onDone(-1, '0'); });
-    return proc;
+    let queryFile = '';
+    let doneSent = false;
+    let buf = '';
+    let toolSeq = 0;
+    const pending = new Map(); // 工具名 → 最近一次 tool_start 的 id
+
+    const finish = (code, extra) => {
+      if (doneSent) return;
+      doneSent = true;
+      const elapsed = ((Date.now() - started) / 1000).toFixed(1);
+      try { onDone(code, elapsed, extra); } catch {}
+      if (queryFile) { try { fs.unlinkSync(queryFile); } catch {} queryFile = ''; }
+    };
+
+    const emitToolCall = payload => {
+      if (onToolCall) onToolCall(payload);
+      else if (payload.tool) onTool('⚙ ' + payload.tool + (payload.args ? ' ' + payload.args : ''));
+    };
+
+    let proc;
+    try {
+      queryFile = writeQueryFile(prompt, 'hermes');
+      const { exe, args } = buildHermesArgv({
+        bin: resolveBin(config.hermesBin || 'hermes'),
+        queryFile,
+        model: (modelCfg && modelCfg.model) || undefined,
+        provider: (modelCfg && modelCfg.hermesProvider) || undefined,
+        source: 'nova',
+      });
+      proc = spawnTool(exe, args, { cwd: currentProjectDir(), env: process.env });
+    } catch (e) {
+      onTool('✗ hermes 启动失败：' + ((e && e.message) || e));
+      finish(-1);
+      return { kill() {}, cancel() {} };
+    }
+
+    proc.stdout.on('data', chunk => {
+      const [lines, rest] = splitLines(buf + chunk.toString('utf8'));
+      buf = rest;
+      for (const line of lines) {
+        const ev = parseHermesEvent(line);
+        if (ev.kind === 'delta') {
+          if (ev.text) onDelta(ev.text);
+        } else if (ev.kind === 'session') {
+          if (convId && ev.sessionId) {
+            try { store.setConversationMeta(convId, { hermesSession: { id: ev.sessionId } }); } catch {}
+          }
+        } else if (ev.kind === 'tool_start') {
+          const id = 'h' + (++toolSeq) + '_' + Date.now().toString(36);
+          pending.set(ev.name, id);
+          emitToolCall({
+            type: 'tool_call', id, tool: ev.name,
+            args: ev.input ? JSON.stringify(ev.input).slice(0, 500) : '',
+            output: '', status: 'running',
+          });
+        } else if (ev.kind === 'tool_result') {
+          const id = pending.get(ev.name) || ('h' + (++toolSeq) + '_' + Date.now().toString(36));
+          pending.delete(ev.name);
+          emitToolCall({
+            type: 'tool_call', id, tool: ev.name,
+            output: String(ev.output || '').slice(0, 5000),
+            status: ev.isError ? 'error' : 'done',
+          });
+        } else if (ev.kind === 'result') {
+          if (ev.text) onDelta(ev.text);
+          if (ev.error) onTool('✗ ' + ((ev.error && ev.error.message) || ev.error));
+          if (ev.replayGap) onTool('⚠ 上游流曾经断开，正文可能不完整（hermes 报 replay_gap）');
+          finish(typeof ev.exitCode === 'number' ? ev.exitCode : 0, { tokens: ev.tokens });
+        }
+        // kind === 'log' / 'ignore'：不进正文。日志塞进回答会污染结论。
+      }
+    });
+    proc.stderr.on('data', chunk => {
+      const s = chunk.toString('utf8').trim();
+      if (s) onTool(s.slice(0, 400));
+    });
+    proc.on('error', err => {
+      onTool('✗ hermes 启动失败：' + err.message);
+      finish(-1);
+    });
+    proc.on('close', code => { finish(code == null ? 0 : code); });
+
+    return {
+      kill() {
+        try { proc.kill('SIGTERM'); } catch {}
+        setTimeout(() => { try { proc.kill('SIGKILL'); } catch {} }, 1500);
+      },
+      cancel() { this.kill(); },
+    };
   }
 
   // ===== dsh (DeepSeek Harness) agent 执行 —— 经宿主 dsh-agent-http 服务（容器内 node20 跑不了 dsh，由宿主 node22 跑 headless）=====
@@ -322,7 +417,7 @@ ${prompt}`;
   function registerAgent(type, run) { AGENTS.set(type, run); }
   const DEFAULT_AGENT = 'nova-kernel';
   // 内置 agent（包装掉旧的 (prompt,...) 签名，统一为 (modelCfg,...)）
-  registerAgent('hermes', (mc, p, d, t, tc, o) => runHermes(p, d, t, o));
+  registerAgent('hermes', (mc, p, d, t, tc, o, conv) => runHermes(mc, p, d, t, tc, o, conv));
   registerAgent('codex',  (mc, p, d, t, tc, o, conv, dh) => runCodex(p, d, t, o, conv, tc, dh));
   registerAgent('dsh',    (mc, p, d, t, tc, o) => runDsh(p, d, t, o));
   registerAgent('node',   (mc, p, d, t, tc, o) => runOnNode(mc, p, d, t, o));
