@@ -163,6 +163,7 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
 ```bash
 npm run check   # JS 语法自检（覆盖所有改动过的外层入口）
 npm test        # Node 回归测试 + Python 回归测试
+npm run ci      # 本机 CI：语法 + Node/内核测试 + ruff（有则跑），任一红即非零退出
 ```
 
 - `tests/store.test.js`：会话持久化、原子写、JSON 损坏备份、工具调用幂等
