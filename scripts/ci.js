@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 本机 CI：把「改完要自己跑一遍」的四件事串成一条命令，任何一环红了就非零退出。
+// 本机 CI：把「改完要自己跑一遍」的五件事串成一条命令，任何一环红了就非零退出。
 //
 //   npm run ci
 //
@@ -22,15 +22,16 @@ const runNode = (args, opts = {}) => spawnSync(process.execPath, args, {
 });
 
 const failures = [];
+const STEPS = 5;
 
 /* ---------- 1. JS 语法 ---------- */
-console.log('\n=== 1/4 语法自检 ===');
+console.log(`\n=== 1/${STEPS} 语法自检 ===`);
 if (runNode([path.join('scripts', 'check-syntax.js')]).status !== 0) {
   failures.push('语法自检');
 }
 
 /* ---------- 2. Node 测试（逐文件直跑） ---------- */
-console.log('\n=== 2/4 Node 测试 ===');
+console.log(`\n=== 2/${STEPS} Node 测试 ===`);
 const testDir = path.join(root, 'tests');
 const nodeTests = fs.existsSync(testDir)
   ? fs.readdirSync(testDir).filter(f => f.endsWith('.test.js')).sort()
@@ -45,19 +46,32 @@ for (const file of nodeTests) {
 }
 
 /* ---------- 3. Python 测试 ---------- */
-console.log('\n=== 3/4 Python 测试 ===');
+console.log(`\n=== 3/${STEPS} Python 测试 ===`);
 if (runNode([path.join('scripts', 'run-python-tests.js')]).status !== 0) {
   failures.push('Python 测试');
 }
 
 /* ---------- 4. ruff（有就跑，没有就跳过） ---------- */
-console.log('\n=== 4/4 ruff（语法级：E9,F63,F7,F82）===');
+console.log(`\n=== 4/${STEPS} ruff（语法级：E9,F63,F7,F82）===`);
 let ruffNote = '跳过（未安装 ruff）';
 const ruff = spawnSync('ruff', ['check', 'kernel/nova_kernel', '--select', 'E9,F63,F7,F82'],
   { cwd: root, stdio: 'inherit', timeout: 180000 });
 if (!ruff.error) {
   if (ruff.status !== 0) failures.push('ruff');
   ruffNote = ruff.status === 0 ? '通过' : '有问题';
+}
+
+/* ---------- 5. 评测尺子自检（不需要模型，只验题目本身） ---------- */
+// 这一步挡的是"题目坏了"而不是"模型变差了"：fixture 必须跑出失败、solution
+// 必须跑出通过，两边都成立才算可用题。跑一次比整轮评测便宜得多（分钟级 vs 十几分钟）。
+// 想跳过（比如只想快速验一个改动）：NOVA_SKIP_EVAL_SELFCHECK=1 npm run ci
+console.log(`\n=== 5/${STEPS} 评测尺子自检（evals --self-check）===`);
+let evalNote = '跳过（NOVA_SKIP_EVAL_SELFCHECK=1）';
+if (process.env.NOVA_SKIP_EVAL_SELFCHECK !== '1') {
+  const r = runNode([path.join('evals', 'run.js'), '--self-check']);
+  const ok = r.status === 0;
+  if (!ok) failures.push('evals self-check');
+  evalNote = ok ? '通过' : '失败';
 }
 
 /* ---------- 汇总 ---------- */
@@ -67,6 +81,7 @@ console.log(`语法自检 : ${failures.includes('语法自检') ? '失败' : '�
 console.log(`Node 测试: ${nodeOk}/${nodeTests.length} 个文件通过`);
 console.log(`Python   : ${failures.includes('Python 测试') ? '失败' : '通过'}`);
 console.log(`ruff     : ${ruffNote}`);
+console.log(`评测自检 : ${evalNote}`);
 if (failures.length) {
   console.log(`\n✗ CI 未通过：${failures.join(', ')}`);
   process.exit(1);
