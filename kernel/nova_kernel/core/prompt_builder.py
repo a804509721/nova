@@ -284,6 +284,18 @@ class PromptBuilder:
                     pass
                 break
 
+        # 跨会话身份与用户画像：项目内 .nova/ 覆盖全局 ~/.nova/。
+        # 和 AGENTS.md 的分工：AGENTS 管"这个仓库怎么写代码"，
+        # SOUL 管"你是谁"，USER 管"我在跟谁说话"。
+        try:
+            from nova_kernel.core.identity import format_block, load_identity
+
+            _ident_block = format_block(load_identity(workspace))
+            if _ident_block:
+                parts.append(_ident_block)
+        except Exception:  # noqa: BLE001 - 身份文件损坏不能拦住主流程
+            pass
+
         # Shell environment fact: which interpreter the terminal tool actually uses
         if os.name == "nt":
             from nova_kernel.tools.shell_tool import _windows_shell
