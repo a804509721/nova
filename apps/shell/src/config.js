@@ -112,12 +112,18 @@ const config = {
   ],
 
   // 默认审批配置（mode: all=全部都要审批 / danger=仅危险操作 / none=默认通过）
+  // 默认值站在「严」的一侧：danger 模式下，命中危险规则（关键词表 + 内核分级规则）
+  // 或工具声明 approval_level=always 时才弹窗，普通命令不打断工作流。
+  // 此前默认 enabled:false → mode 'none' → autoApprove=true → 一次都不问，
+  // 等于把「模型会不会执行破坏性命令」完全交给运气。
   defaultApprovals: {
     mode: 'danger',
-    enabled: false,
+    enabled: true,
     requireConfirm: true,
     dangerousKeywords: ['rm -rf', 'shutdown', 'mkfs', 'dd if=', 'drop database', 'git push --force', 'sudo rm',
-      'taskkill', 'taskkill /IM node', 'Stop-Process'],
+      'taskkill', 'taskkill /IM node', 'Stop-Process',
+      'Remove-Item -Recurse', 'rd /s', 'del /s', 'format ', 'diskpart', 'Stop-Computer',
+      'Set-ExecutionPolicy', 'reg delete'],
   },
 };
 

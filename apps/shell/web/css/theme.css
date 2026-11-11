@@ -25,6 +25,12 @@
 
 /* ---------- Daylight：默认浅色 ---------- */
 :root,:root[data-theme="light"]{
+  /* 让原生控件（select 下拉、日期选择器、自动填充高亮、系统滚动条）
+     跟随主题：不声明的话，深色主题下原生控件仍是白底，滚动条也是浅色 */
+  color-scheme:light;
+  /* 滚动条颜色按主题给：此前 app.css 把滚动条写死成近黑色，
+     浅色主题下白面板配黑滚动条非常显眼（Firefox/Chrome 都受影响） */
+  --scroll-thumb:#c9d0db;
   --bg:#f7f8fa;          /* 画布 */
   --bg2:#ffffff;         /* 顶栏 / 面板 / 卡片 */
   --bg3:#f3f5f8;         /* 次级填充 */
@@ -59,6 +65,8 @@
 
 /* ---------- 深色保留：可手动切换 ---------- */
 :root[data-theme="dark-blue"]{
+  color-scheme:dark;
+  --scroll-thumb:#2b3d59;
   --bg:#0b111b;
   --bg2:#111927;
   --bg3:#16202f;

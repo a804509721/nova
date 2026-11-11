@@ -126,13 +126,14 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
 - **SOUL 记忆体系**：语义记忆（semantic_memory）、相似经验检索（experience_engine，历史成功/失败任务带相似度注入提示词）、规则按任务匹配注入（rules_manager）。
 - **自愈（self_healer）**：健康状态自诊断；无工具调用看门狗只对"任务中途只动嘴"提醒一次，纯问答不干扰；警告走内部上下文不进对话流。
 - **思维链分离**：`reasoning_delta` 只累积回传 API 计费/统计，绝不混入用户可见正文。
-- **审批**：工具可声明 `needs_approval`，配合外壳的 `denyPatterns`（正则）与危险关键词（如 `taskkill`）双层拦截，拒绝时命令不执行。
+- **审批**：三档拦截——工具声明 `approval_level`（`never`/`danger`/`always`）、外壳下发的危险关键词正则、以及内核 `approval.py` 的分级规则（含 Windows 破坏性操作，工具无关地扫 `command`/`script` 等参数字段）。默认 `danger` 模式：命中才弹窗，普通命令不打断。
+- **执行闭环**：run 收尾时把「模型的声称」与「工作区的真相」对账——声称改了文件却零改动、声称测试通过却一次命令都没跑，直接判失败并落系统消息（`apps/shell/src/completion-gate.js`）。同一工具 + 同一参数连续失败 3 次触发熔断，终止本轮而不是让模型把同一条注定失败的命令重试到迭代上限（`kernel/nova_kernel/core/fail_fast.py`）。
 - **上下文压缩**：超过阈值自动压缩历史，保住长会话。
 
 ## 外壳能力（apps/shell）
 
 - **多 Agent 接入**：本仓库 Python 内核（nova-kernel）之外，还能挂 codex（会话 resume 真记忆）、hermes、DeepSeek Harness、远程节点（agent-node）。
-- **审批模式**：每条危险命令弹卡片确认，或全局 `approve_all`；`config.js` 的 `dangerousKeywords` 控制必审词表。
+- **审批模式**：默认 `danger`（命中危险规则才弹卡片确认；`all` = 全部确认，`none` = 全放行）。`config.js` 的 `dangerousKeywords` 是用户可改的词表，内核分级规则与它并行生效。
 - **看门狗**：交互式任务 15 分钟无任何输出自动收尾并落系统消息；longrun/task 型任务有自己的轮次心跳，不受此管。
 - **启动自愈**：服务重启后自动把遗留的 `running` 会话清扫为 `failed`，界面不再永远转圈。
 - **交接式自重启**：`POST /api/shell/restart` → 落"⟳ 重启中"消息 → 生成 respawn.bat detached 拉新壳 → 新壳消费 `restart-pending.json` 后向原会话推"✅ 重启完成"。模型改配置后可让 Agent 自己触发（内核提示词已教，且禁止 taskkill 自杀式重启）。
@@ -185,6 +186,8 @@ Python 测试只用标准库，不需要装 pytest。
 **默认配置**
 
 - 服务只绑 `127.0.0.1`；`authToken` 每次启动随机生成并注入首页，REST `/api/*` 与 WebSocket 都校验它。
+- **审批默认开启**：`defaultApprovals.mode = 'danger'`——命中内核分级规则（含 `Remove-Item -Recurse`、`rd /s`、`format`、`diskpart`、`Set-ExecutionPolicy`、`powershell -enc` 等 Windows 破坏性操作）或用户词表时弹卡片确认。`all` 更严，`none` 全放行（不建议）。`ssh_exec` 等工具声明 `approval_level=always`，无论参数如何都要点头。
+- **完成度校验**：run 结束时若「声称已修改」但工作区零改动、或「声称测试通过」但本次未执行任何命令，该 run 判为失败并写系统消息，事件流记 `run.reject`。这不是正确性证明，只是拒绝接受无证据的完成声明。
 - CORS 不再全开：无 `Origin` 或同源放行，跨站来源需写进 `NOVA_ALLOWED_ORIGINS`（逗号分隔）。
 - 静态资源与首页本身不需要令牌；`/uploads/` 作为静态资源放行，请勿在其中放敏感内容。
 - 对外 LLM 网关**默认关闭**。启用必须同时设 `GATEWAY_ENABLED=1` 和 `GATEWAY_TOKEN`，两者缺一不可用；网关令牌与网页令牌相互独立。
