@@ -37,8 +37,12 @@ const candidates = [
 
 function findPython() {
   for (const c of candidates) {
-    const r = spawnSync(c.cmd, [...c.pre, '-c', 'import sys'], { stdio: 'ignore' });
-    if (!r.error) return c;
+    const r = spawnSync(c.cmd, [...c.pre, '-c', 'import sys; print(sys.version)'], { stdio: 'ignore' });
+    // 必须同时满足：起得来（!r.error）且跑得通（status===0）。
+    // 只查 !r.error 会踩 Windows 的 Microsoft Store python 存根——
+    // 它能被 spawn，但只会打一句"去商店安装"然后退出 9009，
+    // 选上它的后果是全部测试文件"FAIL 且 stderr 为空"（实测踩过）。
+    if (!r.error && r.status === 0) return c;
   }
   return null;
 }
@@ -81,6 +85,12 @@ try {
 
     let err = '';
     try { err = fs.readFileSync(errFile, 'utf8'); } catch { /* 忽略 */ }
+    // 解释器本身起不来（沙箱拒 spawn 等）≠ 测试失败，报错要说清楚，别给空 FAIL
+    if (r.error) {
+      results.fail.push({ file, tail: `解释器启动失败: ${r.error.message}` });
+      console.log(`  FAIL  ${file}  ← 解释器启动失败: ${r.error.message}`);
+      continue;
+    }
 
     if (r.status === 0) {
       results.pass.push(file);
