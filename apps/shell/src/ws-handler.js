@@ -104,12 +104,25 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         // 指挥 agent 干活（codex/hermes）；auto=true 时 Nova 自主规划+智能路由
         const rawPrompt = (msg.prompt || '').trim();
         if (!rawPrompt) return;
-        let modelCfg = findModel(msg.model) || findModel('huoshan') || findModel('codex');
+        let modelCfg = findModel(msg.model) || findModel('huoshan')
+          || (agents.firstAvailableAgent && agents.firstAvailableAgent()) || findModel('codex');
         // 智能路由：Nova 读任务，自己判断该派给谁
         if (msg.auto) {
           const route = planner.routeTask(rawPrompt) || await planner.classifyTask(rawPrompt);
           const t = findModel(route.doer);
           if (t && t.canChat) modelCfg = t;
+          // 路由不能派给本机没装的执行器（否则用户看到的是启动失败刷屏）。
+          // 命中不可用 agent → 明示一句"为什么换人"，然后换第一个真能跑的。
+          try {
+            if (modelCfg && modelCfg.canAgent && agents.checkExecutor) {
+              const why = agents.checkExecutor(modelCfg);
+              if (why) {
+                const alt = agents.firstAvailableAgent && agents.firstAvailableAgent();
+                safeSend(ws, { type: 'plan', text: `⚠ ${modelCfg.name || modelCfg.id} 当前不可用（${why}）` + (alt ? `，改派 ${alt.name || alt.id}` : '，且本机没有其它可用 Agent'), convId: msg.convId || null });
+                if (alt) modelCfg = alt;
+              }
+            }
+          } catch {}
           // 路由结果去重：同一会话连续同路由不再刷「Nova 判断」胶囊（每条都发太吵）
           const routeSig = route.kind + '→' + modelCfg.id;
           if (!msg.convId || _lastPlan.get(msg.convId) !== routeSig) {
