@@ -33,9 +33,10 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
 
   // ---- 鉴权与跨站防护 --------------------------------------------------
   // 静态资源与首页放行（首页注入 token，浏览器拿到后由 api.js 带在请求头里）。
+  // preview.html 是纯静态的设计系统预览页（无数据、无接口），和 promo/report 同类，一并放行。
   // /v1/* 走网关自己的 GATEWAY_TOKEN 校验，不走这里。
   const STATIC_PREFIXES = ['/css/', '/js/', '/vendor/', '/uploads/'];
-  const PUBLIC_PAGES = new Set(['/', '/index.html', '/promo.html', '/report.html']);
+  const PUBLIC_PAGES = new Set(['/', '/index.html', '/promo.html', '/report.html', '/preview.html']);
   function isPublicPath(p) {
     return PUBLIC_PAGES.has(p) || STATIC_PREFIXES.some(x => p.startsWith(x));
   }
@@ -415,7 +416,19 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
     }
 
     // ===== 模型列表（新建会话选择器）=====
-    if (urlPath === '/api/models') { json(res, 200, models.listPublic()); return; }
+    // available/availWhy：本机执行器可用性（没装 codex/hermes 时前端标"未安装"，
+    // 避免用户选了才在聊天里收获一屏启动失败）。探测是纯 fs 的，10s 缓存，不会拖慢接口。
+    if (urlPath === '/api/models') {
+      let list = models.listPublic();
+      try {
+        const av = (agents && agents.availability) ? agents.availability() : {};
+        list = list.map(m => {
+          const a = av[m.id];
+          return a ? { ...m, available: a.available !== false, availWhy: a.reason || '' } : m;
+        });
+      } catch {}
+      json(res, 200, list); return;
+    }
     if (urlPath === '/api/nodes') { json(res, 200, nodes.listNodes()); return; }
 
     // ===== 模型配置（设置页读写）=====
