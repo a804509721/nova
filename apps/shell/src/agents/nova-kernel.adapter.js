@@ -24,6 +24,7 @@
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { explainSpawnError } = require('./exec');
 
 // ---- JSON-RPC over stdio 的极简客户端 ----
 class AcpClient {
@@ -39,12 +40,19 @@ class AcpClient {
     this.inited = null;
     this.seq = 0;
 
-    this.proc = spawn(bin, args || [], {
-      cwd,
-      env,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
+    // spawn 可能同步抛（EPERM/ENOENT），翻成人话再往上抛——
+    // 调用方（agent-service 的 dispatchRun try）负责把这一次 run 收尾，不伤服务。
+    try {
+      this.proc = spawn(bin, args || [], {
+        cwd,
+        env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+    } catch (e) {
+      this.alive = false;
+      throw new Error(explainSpawnError('nova-acp', e));
+    }
 
     this.proc.stdout.setEncoding('utf8');
     this.proc.stdout.on('data', (chunk) => this._onData(chunk));
@@ -59,7 +67,7 @@ class AcpClient {
 
     this.proc.on('error', (err) => {
       this.alive = false;
-      this._failAll('nova-acp 启动失败: ' + err.message);
+      this._failAll(explainSpawnError('nova-acp', err));
       // 进程起不来同样要收尾名下的 run，否则会话永远"运行中"
       if (typeof this.onExit === 'function') { try { this.onExit(err); } catch {} }
     });

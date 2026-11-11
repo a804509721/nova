@@ -48,6 +48,55 @@ function resolveBin(name) {
   }
 }
 
+/**
+ * 纯 fs 探测可执行文件是否存在（不起子进程）。
+ * 与 resolveBin 同一套语义：显式路径先看存不存在，不存在退化成 PATH 找 basename。
+ * 为什么不用 resolveBin + spawn 试跑：探测发生在每次 /api/models 请求里，
+ * 既不能慢，也不能在受限环境里因为"起进程被拒"而误报/抛错——
+ * 文件在不在，statSync 说了算。
+ */
+function probeBin(name) {
+  if (!name) return false;
+  const isFile = p => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+  let base = String(name);
+  if (base.includes('/') || base.includes('\\')) {
+    if (isFile(base)) return true;
+    const exe = base.replace(/\.(cmd|bat)$/i, '.exe');
+    if (exe !== base && isFile(exe)) return true;
+    // 配置的默认路径（如 ~/.npm-global/bin/codex）在本机不存在时，
+    // 和 resolveBin 一样退回 PATH 找同名命令，而不是直接判死。
+    base = path.basename(base).replace(/\.(cmd|bat|exe)$/i, '');
+    if (!base) return false;
+  }
+  const dirs = String(process.env.PATH || '').split(IS_WIN ? ';' : ':').filter(Boolean);
+  const exts = IS_WIN
+    ? ['', ...String(process.env.PATHEXT || '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean)]
+    : [''];
+  for (const d of dirs) {
+    for (const e of exts) {
+      if (isFile(path.join(d, base + e))) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 把 spawn 错误翻译成人话 + 下一步动作。
+ * 起因：界面上直接甩「spawn EPERM」，用户只能看到天书（实测截图：一屏 ✗）。
+ * 错误码就三种常见情况，每种都给出用户能执行的动作。
+ */
+function explainSpawnError(name, err) {
+  const code = (err && err.code) || '';
+  const raw = (err && err.message) || String(err || '');
+  if (code === 'ENOENT') {
+    return `${name} 启动失败：本机没有找到 ${name}（ENOENT）。请先安装它，或在「设置 → Agent」把可执行文件指到绝对路径`;
+  }
+  if (code === 'EPERM' || code === 'EACCES') {
+    return `${name} 启动失败：系统拒绝启动 ${name}（${code}），通常是没安装或被安全策略/沙箱拦截。可先切换到其它已安装的 Agent（如 nova-kernel）继续`;
+  }
+  return `${name} 启动失败：${raw}`;
+}
+
 function isShim(p) { return /\.(cmd|bat)$/i.test(String(p || '')); }
 
 /** Windows 命令行参数加引号（只在不得不走 cmd.exe 时用）。 */
@@ -236,6 +285,8 @@ function parseDshEvent(obj) {
 module.exports = {
   IS_WIN,
   resolveBin,
+  probeBin,
+  explainSpawnError,
   isShim,
   winQuote,
   spawnTool,

@@ -25,7 +25,7 @@ const fs = require('fs');
 const path = require('path');
 const {
   resolveBin, spawnTool, buildHermesArgv, writeQueryFile,
-  parseHermesEvent, splitLines, buildCodexArgv,
+  parseHermesEvent, splitLines, buildCodexArgv, explainSpawnError,
 } = require('./lib/streams');
 
 const NOVA_CENTER_URL = process.env.NOVA_CENTER_URL || ('ws://127.0.0.1:' + (process.env.NOVA_PORT || '53888') + '/node-ws');
@@ -93,7 +93,7 @@ function runHermes(prompt, model, onDelta, onTool, onToolCall, onDone) {
     });
     proc = spawnTool(exe, args, { cwd: WORKDIR, env: process.env });
   } catch (e) {
-    onTool('✗ hermes 启动失败：' + ((e && e.message) || e));
+    onTool('✗ ' + explainSpawnError('hermes', e));
     finish(-1);
     return { kill() {} };
   }
@@ -133,7 +133,7 @@ function runHermes(prompt, model, onDelta, onTool, onToolCall, onDone) {
     if (s) onTool(s.slice(0, 400));
   });
   proc.on('close', code => finish(code == null ? 0 : code));
-  proc.on('error', err => { onTool('✗ hermes 启动失败：' + err.message); finish(-1); });
+  proc.on('error', err => { onTool('✗ ' + explainSpawnError('hermes', err)); finish(-1); });
   return proc;
 }
 
@@ -159,7 +159,7 @@ function runCodex(prompt, model, onDelta, onTool, onToolCall, onDone) {
     });
     proc = spawnTool(exe, args, { cwd: WORKDIR, env: process.env });
   } catch (e) {
-    onTool('✗ codex 启动失败：' + ((e && e.message) || e));
+    onTool('✗ ' + explainSpawnError('codex', e));
     finish(-1);
     return { kill() {} };
   }
@@ -215,7 +215,7 @@ function runCodex(prompt, model, onDelta, onTool, onToolCall, onDone) {
     if (s && !noise.some(n => s.includes(n))) onTool(s);
   });
   proc.on('close', code => finish(code == null ? 0 : code));
-  proc.on('error', err => { onTool('✗ codex 启动失败：' + err.message); finish(-1); });
+  proc.on('error', err => { onTool('✗ ' + explainSpawnError('codex', err)); finish(-1); });
   return proc;
 }
 
@@ -235,7 +235,7 @@ function runOpenclaw(prompt, model, onDelta, onTool, onToolCall, onDone) {
   try {
     proc = spawnTool(resolveBin(OPENCLAW_BIN), args, { cwd: WORKDIR, env: process.env });
   } catch (e) {
-    onTool('✗ openclaw 启动失败：' + ((e && e.message) || e));
+    onTool('✗ ' + explainSpawnError('openclaw', e));
     finish(-1);
     return { kill() {} };
   }
@@ -253,7 +253,7 @@ function runOpenclaw(prompt, model, onDelta, onTool, onToolCall, onDone) {
     if (final) onDelta(final + '\n');
     finish(code == null ? 0 : code);
   });
-  proc.on('error', err => { onTool('✗ openclaw 启动失败：' + err.message); finish(-1); });
+  proc.on('error', err => { onTool('✗ ' + explainSpawnError('openclaw', err)); finish(-1); });
   return proc;
 }
 

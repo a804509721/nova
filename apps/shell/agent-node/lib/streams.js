@@ -44,6 +44,22 @@ function resolveBin(name) {
   }
 }
 
+/**
+ * 把 spawn 错误翻译成人话 + 下一步动作（与主仓 src/agents/exec.js 逐字一致，
+ * 两边由 tests/stream-parity.test.js 钉住对等性）。
+ */
+function explainSpawnError(name, err) {
+  const code = (err && err.code) || '';
+  const raw = (err && err.message) || String(err || '');
+  if (code === 'ENOENT') {
+    return `${name} 启动失败：本机没有找到 ${name}（ENOENT）。请先安装它，或在「设置 → Agent」把可执行文件指到绝对路径`;
+  }
+  if (code === 'EPERM' || code === 'EACCES') {
+    return `${name} 启动失败：系统拒绝启动 ${name}（${code}），通常是没安装或被安全策略/沙箱拦截。可先切换到其它已安装的 Agent（如 nova-kernel）继续`;
+  }
+  return `${name} 启动失败：${raw}`;
+}
+
 function isShim(p) { return /\.(cmd|bat)$/i.test(String(p || '')); }
 
 function winQuote(arg) {
@@ -144,6 +160,6 @@ function buildCodexArgv({ bin, sandbox = 'workspace-write', network = true, resu
 }
 
 module.exports = {
-  IS_WIN, resolveBin, isShim, winQuote, spawnTool,
+  IS_WIN, resolveBin, explainSpawnError, isShim, winQuote, spawnTool,
   buildHermesArgv, writeQueryFile, parseHermesEvent, splitLines, buildCodexArgv,
 };

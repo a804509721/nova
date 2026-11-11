@@ -61,7 +61,17 @@ export async function openConv(id){
   const r=await api.conversation(id);const c=await r;
   if(!c||!c.id){addErr('会话不存在或已删除');return}
   els.msgs.innerHTML='';
-  if(c.model&&state.models.some(mm=>mm.id===c.model)){state.currentModel=c.model;renderModelSel();}
+  if(c.model&&state.models.some(mm=>mm.id===c.model)){
+    const mm=state.models.find(x=>x.id===c.model);
+    if(mm&&mm.available===false){
+      // 会话记住的 Agent 本机没装：不硬切过去（否则一发送就是启动失败），先回智能路由
+      state.currentModel='auto';
+      setStat((mm.name||c.model)+' 本机未安装，已临时改用智能路由；'+(mm.availWhy||'安装后可切回'),'err');
+    }else{
+      state.currentModel=c.model;
+    }
+    renderModelSel();
+  }
   if(c.groupAgents&&c.groupAgents.length){
     state.curGroupAgents=c.groupAgents;state.curGroupRounds=2;state.groupMode=true;
     const names=c.groupAgents.map(id=>modelName(state.models,id)).join(' + ');
@@ -138,7 +148,9 @@ export function syncChModel(){
   sel.style.display='';
   if(sel.options.length!==state.models.length+1){
     sel.innerHTML='<option value="auto">🤖 智能路由</option>'+
-      state.models.filter(m=>m.canChat).map(m=>'<option value="'+esc(m.id)+'">'+esc(m.name||m.id)+'</option>').join('');
+      state.models.filter(m=>m.canChat).map(m=>m.available===false
+        ? '<option value="'+esc(m.id)+'" disabled title="'+esc(m.availWhy||'本机未安装')+'">'+esc(m.name||m.id)+'（未安装）</option>'
+        : '<option value="'+esc(m.id)+'">'+esc(m.name||m.id)+'</option>').join('');
   }
   const cur=state.currentModel||'auto';
   sel.value=cur;
@@ -176,8 +188,8 @@ function groupModels(list){
   list.forEach(m=>{const g=m.group||'其他';(groups[g]=groups[g]||[]).push(m)});
   return Object.keys(groups).map(g=>
     '<div class="sheetgrp">'+esc(g)+'</div>'+groups[g].map(m=>
-      `<div class="sheetopt ${m.id===state.currentModel?'sel':''}" data-id="${m.id}">
-        <span class="nm">${esc(m.name)}${m.canAgent?'<span class="tag">干</span>':''}</span>
+      `<div class="sheetopt ${m.id===state.currentModel?'sel':''}${m.available===false?' unavail':''}" data-id="${m.id}"${m.available===false&&m.availWhy?' title="'+esc(m.availWhy)+'"':''}>
+        <span class="nm">${esc(m.name)}${m.canAgent?'<span class="tag">干</span>':''}${m.available===false?'<span class="tag warn">未安装</span>':''}</span>
         <span class="ck">✓</span></div>`
     ).join('')
   ).join('');
@@ -299,6 +311,9 @@ export async function selectModel(id){
   renderModelSel();buildSheet();
   els.sheet.classList.remove('show');
   updateImgBtnState();
+  // 选了本机没有的执行器：不拦（也许用户刚装好、探测缓存旧了），但把话说在前面
+  const mm=state.models.find(x=>x.id===id);
+  if(mm&&mm.available===false)setStat((mm.name||id)+' 本机未检测到：'+(mm.availWhy||'需先安装')+'。直接发送会失败','err');
   // 只切换模型，不再强制新建会话（对齐主流产品：新建零选择，模型随时切）
   if(state.currentConv)return;
   // 没有任何会话时才顺手建一个
