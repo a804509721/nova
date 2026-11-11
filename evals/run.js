@@ -20,6 +20,7 @@
 
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const net = require('net');
 const crypto = require('crypto');
@@ -281,14 +282,76 @@ function driveRun({ url, prompt, timeoutMs, answers, onEvent }) {
 }
 
 // ── 校验 ────────────────────────────────────────────────────
+// 子进程输出走**文件**而不是管道。
+//
+// 原因：`spawnSync(..., {encoding})` 内部用管道抓 stdout/stderr，而受限环境
+// （沙箱、受限令牌、部分 CI 容器）会拒绝为子进程建管道，直接抛 EPERM。
+// 那会让 `--self-check` 在整个环境里失败——但题目其实是好的，只是"没法读输出"。
+// 写文件没有这个限制，所以把 fd 指到临时文件再读回来。
+//
+// 临时目录用 os.makedirs 而不是 mkdtemp：Windows 上 mkdtemp 按 0o700 建目录，
+// 受限令牌下会造出"自己都进不去"的目录（这个坑在 pip、截图、快照上都踩过）。
+function makeScratch(tag) {
+  const dir = path.join(os.tmpdir(), `nova-eval-${tag}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function runShellToFiles(cmd, workdir, timeout = 120000) {
+  const scratch = makeScratch('verify');
+  const outFile = path.join(scratch, 'stdout.txt');
+  const errFile = path.join(scratch, 'stderr.txt');
+  let outFd, errFd;
+  try {
+    outFd = fs.openSync(outFile, 'w');
+    errFd = fs.openSync(errFile, 'w');
+    const r = spawnSync(cmd, {
+      cwd: workdir, shell: true, timeout,
+      stdio: ['ignore', outFd, errFd],
+      // PATH 里补上"跑这个脚本的那个 node"所在目录：任务的 verify 都写成
+      // `node test/xxx.test.js`，如果调用者不是用系统 Node 启动（nvm、内置运行时、
+      // 直接把 exe 路径传进来的情况），`node` 就解析不到——十道题会瞬间全红，
+      // 看起来像"题目全坏了"，实际是环境里没有 `node` 这个名字。
+      env: {
+        ...process.env,
+        NO_COLOR: '1',
+        PATH: path.dirname(process.execPath) + path.delimiter + (process.env.PATH || ''),
+        // 校验脚本内部往往还要再起子进程（`node build.js` 之类）。受限环境里
+        // 那一次 spawn 会返回 status:null，校验脚本只会报「退出码 null」，
+        // 看起来像被测代码坏了。注入垫片：管道不可用时自动改走临时文件。
+        NODE_OPTIONS: [
+          process.env.NODE_OPTIONS || '',
+          `--require ${JSON.stringify(path.join(EVALS_DIR, 'lib', 'pipe-shim.js'))}`,
+        ].filter(Boolean).join(' '),
+      },
+    });
+    fs.closeSync(outFd); outFd = null;
+    fs.closeSync(errFd); errFd = null;
+    const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return ''; } };
+    const timedOut = !!(r.error && r.error.code === 'ETIMEDOUT');
+    return {
+      status: timedOut ? 124 : (typeof r.status === 'number' ? r.status : (r.error ? -1 : 0)),
+      spawned: !r.error || r.error.code === 'ETIMEDOUT',
+      error: r.error ? String(r.error.code || r.error.message) : null,
+      stdout: read(outFile),
+      stderr: read(errFile),
+    };
+  } finally {
+    if (outFd !== null && outFd !== undefined) { try { fs.closeSync(outFd); } catch {} }
+    if (errFd !== null && errFd !== undefined) { try { fs.closeSync(errFd); } catch {} }
+    rmrf(scratch);
+  }
+}
+
 function runVerify(cmd, workdir) {
-  const r = spawnSync(cmd, {
-    cwd: workdir, shell: true, encoding: 'utf8', timeout: 120000,
-    env: { ...process.env, NO_COLOR: '1' },
-  });
+  const r = runShellToFiles(cmd, workdir);
   return {
+    // 起不来进程（EPERM 之类）不能算"通过"，也不能伪装成"断言失败"——
+    // 单独暴露 spawned=false，让 --self-check 能如实报告"没验成"。
     ok: r.status === 0,
+    spawned: r.spawned,
     code: r.status,
+    spawnError: r.error,
     stdout: String(r.stdout || '').slice(-3000),
     stderr: String(r.stderr || '').slice(-2000),
   };
@@ -330,17 +393,48 @@ async function runOne(task) {
         solved.stderr = 'solution 文件不存在: ' + src;
       } else {
         fs.copyFileSync(src, dst);
-        const ap = spawnSync(`node .nova-solution.js`, { cwd: workdir, shell: true, encoding: 'utf8', timeout: 120000 });
+        const ap = runShellToFiles('node .nova-solution.js', workdir);
         rmrf(dst);
         if (ap.status !== 0) {
-          solved.stderr = 'solution 执行失败: ' + String(ap.stderr || ap.stdout || '').slice(-600);
+          solved.spawnError = ap.error;
+          solved.spawned = ap.spawned;
+          solved.stderr = 'solution 执行失败: ' + String(ap.stderr || ap.stdout || ap.error || '').slice(-600);
         } else {
           solved = runVerify(task.verify, workdir);
         }
       }
     }
     if (!KEEP) rmrf(workdir);
+
+    // 子进程根本没起来（EPERM 等）：这不是"题目坏了"，是"这个环境没法验"。
+    // 必须单独成一档，否则会把环境问题报成题目问题，误导人去改 fixture。
+    const spawnErr = rawFail.spawnError || solved.spawnError;
+    if (spawnErr) {
+      return {
+        task, status: 'unverifiable',
+        rawFail, solvedNow: solved,
+        elapsedMs: Date.now() - t0,
+        reason: `无法起子进程（${spawnErr}）：本环境禁止用管道/子进程执行校验命令，题目未验证`,
+      };
+    }
+
     const good = !rawFail.ok && solved.ok;
+
+    // 校验脚本**内部**起子进程失败（外层跑得起来，里面报 spawn EPERM）。
+    // 典型是 t10 这类"客户端 ↔ 服务端按行收发 JSON"的题，需要**双向管道**，
+    // 文件重定向救不了。归到"无法验证"，同样不能算坏题。
+    const innerEperm = /spawn EPERM|EPERM/i.test(
+      String(rawFail.stderr || '') + String(rawFail.stdout || '') +
+      String(solved.stderr || '') + String(solved.stdout || ''));
+    if (!good && innerEperm) {
+      return {
+        task, status: 'unverifiable',
+        rawFail, solvedNow: solved,
+        elapsedMs: Date.now() - t0,
+        reason: '校验需要双向管道（起子进程并按行收发），本环境禁止：题目未验证',
+      };
+    }
+
     return {
       task, status: good ? 'ok' : 'bad-task',
       rawFail, solvedNow: solved,
@@ -431,6 +525,7 @@ async function main() {
       pass: c.green('PASS'), ok: c.green('OK'),
       fail: c.red('FAIL'), 'bad-task': c.yellow('坏题'),
       'boot-error': c.red('BOOT'), crash: c.red('CRASH'), broken: c.red('BROKEN'),
+      unverifiable: c.yellow('跳过'),
     }[r.status] || r.status;
     const extra = r.stats
       ? c.dim(` ${(r.elapsedMs / 1000).toFixed(0)}s · 工具${r.stats.toolCalls} · 弹框${r.stats.askUser + r.stats.approval}`)
@@ -472,13 +567,30 @@ async function main() {
       status: r.status, elapsedMs: r.elapsedMs,
       stats: r.stats, changed: r.changed, outOfScope: r.outOfScope,
       verify: r.verify, reason: r.reason, bootError: r.bootError,
+      // 自检模式下把两阶段的真实输出也落盘：只存 status 的话，事后完全看不出
+      // "为什么这题坏了"——是 fixture 没红、解法没绿，还是命令压根没跑起来。
+      rawFail: r.rawFail, solvedNow: r.solvedNow,
     })),
   }, null, 2));
 
   console.log('');
   if (SELF_CHECK) {
     const okCount = results.filter(r => r.status === 'ok').length;
-    console.log(c.bold(`  验题结果：${okCount}/${results.length} 条题可用`));
+    const badCount = results.filter(r => r.status === 'bad-task' || r.status === 'broken' || r.status === 'crash').length;
+    const unverCount = results.filter(r => r.status === 'unverifiable').length;
+    console.log(c.bold(`  验题结果：${okCount}/${results.length} 条题可用`) +
+      (badCount ? c.red(`  · 坏题 ${badCount}`) : '') +
+      (unverCount ? c.yellow(`  · 无法验证 ${unverCount}`) : ''));
+    console.log(c.dim('  明细 ' + path.relative(process.cwd(), outFile)));
+    console.log('');
+    // 退出码必须能区分三件事，否则这道门永远拦不住任何东西
+    // （改之前这里无条件 exit 0，等于 --self-check 永远不会失败）：
+    //   0 = 全部题目可用
+    //   1 = 有坏题（fixture 没红 / solution 没绿 / 缺文件）
+    //   2 = 没能验证（环境禁止子进程），既不是通过也不是坏题
+    if (badCount) process.exit(1);
+    if (unverCount) process.exit(2);
+    process.exit(0);
   } else {
     console.log(c.bold(`  得分：${summary.pass}/${summary.total}`) +
       c.dim(`  ${summary.score ?? '-'}%  ·  耗时 ${summary.totalElapsedSec}s  ·  工具调用 ${summary.totalToolCalls}  ·  弹框 ${summary.totalAskUser + summary.totalApproval}`));
