@@ -6,6 +6,7 @@
 // 依赖注入：factory({ config, store, models, skills, utils }) → agentService
 // ============================================================
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execSync, execFileSync } = require('child_process');
@@ -14,6 +15,7 @@ const { verifyCompletion, classifyTool } = require('./completion-gate');
 const {
   resolveBin, spawnTool, buildHermesArgv, writeQueryFile, parseHermesEvent, splitLines, buildCodexArgv,
 } = require('./agents/exec');
+const { loadIdentity, formatIdentity } = require('./memory-files');
 
 module.exports = function createAgentService({ config, store, models, skills, utils, nodeService, broadcast, storeV2 }) {
   const { safeSend, findDanger } = utils;
@@ -439,6 +441,14 @@ ${prompt}`;
   // ===== 群聊上下文：把会话历史注入 prompt，让每个 agent 能看到群里说了什么 =====
   function buildContext(convId, prompt) {
     let out = prompt;
+    // 跨会话身份：SOUL.md（你是谁）+ USER.md（我在跟谁说话）。
+    // 内核那边是写进系统提示；外壳这边没有系统提示，只能在每轮 prompt 前拼上——
+    // 否则 codex / hermes / dsh / 远程节点 这些执行器永远看不到这两个文件，
+    // "跨会话记忆"就只对内核对生效。两个文件都不存在时什么都不加。
+    try {
+      const identBlock = formatIdentity(loadIdentity({ workspace: currentProjectDir(), home: os.homedir() }));
+      if (identBlock) out = identBlock + '\n\n' + out;
+    } catch {}
     // 跨会话记忆：用户在记忆库里存的常驻信息，随每轮注入（上限 20 条，防 prompt 膨胀）
     try {
       const mems = (store.listMemory() || []).slice(0, 20).map(m => String(m.text || '').trim()).filter(Boolean);
