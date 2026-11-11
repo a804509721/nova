@@ -56,25 +56,64 @@ def _ps_exe() -> str | None:
     return None
 
 
-def run_ps(script: str, timeout: int = PS_TIMEOUT) -> str:
-    """执行一段 PowerShell，返回 stdout；非零退出抛 RuntimeError。"""
+_PS_WRAP = (
+    '$ErrorActionPreference = "Stop"\n'
+    'trap { [Console]::Out.WriteLine("NOVA_ERR:" + $_.Exception.Message); exit 1 }\n'
+)
+
+
+def _clean_ps_error(text: str) -> str:
+    """把 PowerShell 的 CLIXML 错误流还原成一行可读中文。
+
+    子进程重定向 stderr 时，PS 会把错误序列化成 `#< CLIXML <Objs ...>`，
+    直接塞进异常里用户看到的是乱码——真正的错误藏在 <S S="Error"> 里。
+    """
+    if not text:
+        return ""
+    if "<Objs" in text or "CLIXML" in text:
+        parts = []
+        for seg in text.split('<S S="Error">')[1:]:
+            body = seg.split("</S>")[0]
+            body = (body.replace("_x000D_", "").replace("_x000A_", "\n")
+                        .replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
+            parts.append(body.strip())
+        text = "\n".join(p for p in parts if p)
+    return " ".join(text.split())[:600]
+
+
+def run_ps(script: str, timeout: int = PS_TIMEOUT, env: dict[str, str] | None = None) -> str:
+    """执行一段 PowerShell，返回 stdout；非零退出抛 RuntimeError。
+
+    参数统一走环境变量传（env），不拼进脚本文本——中文、引号、`$`、反引号
+    全部原样到达，不会被 PowerShell 解析，也不会被 PowerShell 的插值规则吃掉。
+    """
     exe = _ps_exe()
     if not exe:
         raise RuntimeError("找不到 PowerShell（pwsh / powershell 都不在），无法执行桌面操作")
-    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    encoded = base64.b64encode((_PS_WRAP + script).encode("utf-16-le")).decode("ascii")
+    full_env = None
+    if env:
+        full_env = {k: str(v) for k, v in os.environ.items()}
+        full_env.update({k: str(v) for k, v in env.items()})
     try:
         proc = subprocess.run(
             [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
              "-EncodedCommand", encoded],
-            capture_output=True, timeout=timeout,
+            capture_output=True, timeout=timeout, env=full_env,
             # 中文输出：显式按 UTF-8 解，避免 GBK 系统默认编码把路径解成乱码
             encoding="utf-8", errors="replace",
         )
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"PowerShell 超时（{timeout}s）") from None
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()
-        raise RuntimeError(f"PowerShell 失败（rc={proc.returncode}）：{detail[:400]}")
+        detail = ""
+        for line in (proc.stdout or "").splitlines():
+            if line.startswith("NOVA_ERR:"):
+                detail = line[len("NOVA_ERR:"):].strip()
+                break
+        if not detail:
+            detail = _clean_ps_error(proc.stderr or proc.stdout or "")
+        raise RuntimeError(f"{detail or 'PowerShell 执行失败'}（rc={proc.returncode}）")
     return proc.stdout or ""
 
 
@@ -413,6 +452,259 @@ def cursor_position() -> dict[str, int]:
         return {"x": int(x), "y": int(y)}
     except ValueError:
         return {"x": -1, "y": -1}
+
+
+# =========================================================================
+# 控件级定位（UI Automation）
+#
+# 为什么这比"更好的截图"重要：坐标是猜出来的，控件是查出来的。
+# 拿到控件树后模型可以说「点『导出』按钮」，而不是「点 1247,683」，
+# 换分辨率、换窗口位置、应用改版都不影响。
+#
+# 已知局限（要老实说）：Chromium / Electron 应用默认不暴露完整控件树，
+# 需要启动时带 --force-renderer-accessibility 才全。这时 find 会返回空，
+# 应该退回到 focus_window + 坐标点击，而不是死等。
+# =========================================================================
+
+_PS_UIA_HEAD = r"""
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$ErrorActionPreference = 'Stop'
+$sig = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public class NovaWin {
+  public delegate bool EnumProc(IntPtr h, IntPtr p);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr p);
+  [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, IntPtr e);
+  public static IntPtr Find(string needle) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, p) => {
+      if (!IsWindowVisible(h)) return true;
+      var sb = new StringBuilder(512);
+      GetWindowText(h, sb, 512);
+      if (sb.Length > 0 && sb.ToString().IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0) { found = h; return false; }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+}
+'@
+Add-Type -TypeDefinition $sig -ErrorAction SilentlyContinue
+function Get-UiaRoot {
+  if ([string]::IsNullOrWhiteSpace($env:NOVA_UIA_WINDOW)) {
+    return [System.Windows.Automation.AutomationElement]::RootElement
+  }
+  $h = [NovaWin]::Find($env:NOVA_UIA_WINDOW)
+  if ($h -eq [IntPtr]::Zero) { throw "找不到标题包含「$($env:NOVA_UIA_WINDOW)」的可见窗口" }
+  return [System.Windows.Automation.AutomationElement]::FromHandle($h)
+}
+function Get-UiaByName {
+  $root = Get-UiaRoot
+  $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $env:NOVA_UIA_NAME)
+  $el = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+  if ($null -eq $el) { throw "找不到名字为「$($env:NOVA_UIA_NAME)」的控件（试试 find_controls 先看有哪些控件）" }
+  return $el
+}
+"""
+
+_PS_UIA_FIND = r"""
+$root = Get-UiaRoot
+$limit = 40
+if (-not [string]::IsNullOrWhiteSpace($env:NOVA_UIA_LIMIT)) { $limit = [int]$env:NOVA_UIA_LIMIT }
+$typeFilter = $env:NOVA_UIA_TYPE
+$out = New-Object System.Collections.ArrayList
+
+function Add-El($e) {
+  try {
+    $ct = $e.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+    if (-not [string]::IsNullOrWhiteSpace($typeFilter) -and $ct -ne $typeFilter) { return }
+    $r = $e.Current.BoundingRectangle
+    [void]$out.Add([pscustomobject]@{
+      name = [string]$e.Current.Name
+      type = $ct
+      cls = [string]$e.Current.ClassName
+      id = [string]$e.Current.AutomationId
+      x = [int]$r.X
+      y = [int]$r.Y
+      width = [int]$r.Width
+      height = [int]$r.Height
+      enabled = [bool]$e.Current.IsEnabled
+      offscreen = [bool]$e.Current.IsOffscreen
+    })
+  } catch { }
+}
+
+if (-not [string]::IsNullOrWhiteSpace($env:NOVA_UIA_NAME)) {
+  # 按名字找：FindAll 最快也最准
+  $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $env:NOVA_UIA_NAME)
+  $els = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+  foreach ($e in $els) {
+    if ($out.Count -ge $limit) { break }
+    Add-El $e
+  }
+} else {
+  # 枚举：FindAll 对 WinUI/XAML 应用只返回浅层 Pane（实测资源管理器只有 13 个），
+  # 必须用 RawViewWalker 递归走一遍，才能真正看到按钮、列表项。
+  $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+  function Walk($el, $depth) {
+    if ($depth -gt 16 -or $out.Count -ge $limit) { return }
+    Add-El $el
+    if ($out.Count -ge $limit) { return }
+    $child = $null
+    try { $child = $walker.GetFirstChild($el) } catch { return }
+    while ($null -ne $child -and $out.Count -lt $limit) {
+      Walk $child ($depth + 1)
+      try { $child = $walker.GetNextSibling($child) } catch { break }
+    }
+  }
+  Walk $root 0
+}
+ConvertTo-Json -InputObject @($out) -Compress -Depth 3
+"""
+
+_PS_UIA_INVOKE = r"""
+$el = Get-UiaByName
+$method = 'invoke'
+try {
+  $p = $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+  $p.Invoke()
+} catch {
+  $r = $el.Current.BoundingRectangle
+  if ($r.Width -le 0 -or $r.Height -le 0) {
+    throw "控件「$($env:NOVA_UIA_NAME)」当前不可见（矩形为 0），先 focus_window 或等它出现"
+  }
+  $cx = [int]($r.X + $r.Width / 2)
+  $cy = [int]($r.Y + $r.Height / 2)
+  [void][NovaWin]::SetCursorPos($cx, $cy)
+  Start-Sleep -Milliseconds 80
+  [NovaWin]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
+  [NovaWin]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
+  $method = 'center-click'
+}
+Write-Output $method
+"""
+
+_PS_UIA_SET = r"""
+$el = Get-UiaByName
+$method = 'value-pattern'
+try {
+  $vp = $el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+  $vp.SetValue($env:NOVA_UIA_VALUE)
+} catch {
+  # 没有 ValuePattern（富文本编辑器常见）：点进去 → 全选 → 剪贴板粘贴
+  $r = $el.Current.BoundingRectangle
+  if ($r.Width -le 0 -or $r.Height -le 0) { throw "控件「$($env:NOVA_UIA_NAME)」当前不可见，无法输入" }
+  [void][NovaWin]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
+  Start-Sleep -Milliseconds 80
+  [NovaWin]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
+  [NovaWin]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
+  Start-Sleep -Milliseconds 120
+  Set-Clipboard -Value $env:NOVA_UIA_VALUE
+  Add-Type -AssemblyName System.Windows.Forms
+  [System.Windows.Forms.SendKeys]::SendWait('^a')
+  Start-Sleep -Milliseconds 60
+  [System.Windows.Forms.SendKeys]::SendWait('^v')
+  $method = 'click-select-paste'
+}
+Write-Output $method
+"""
+
+
+def _uia_env(window: str | None, name: str | None, control_type: str | None,
+             limit: int | None = None, value: str | None = None) -> dict[str, str]:
+    env = {
+        "NOVA_UIA_WINDOW": window or "",
+        "NOVA_UIA_NAME": name or "",
+        "NOVA_UIA_TYPE": control_type or "",
+    }
+    if limit is not None:
+        env["NOVA_UIA_LIMIT"] = str(int(limit))
+    if value is not None:
+        env["NOVA_UIA_VALUE"] = value
+    return env
+
+
+def find_controls(
+    name: str | None = None,
+    window: str | None = None,
+    control_type: str | None = None,
+    limit: int = 30,
+) -> list[dict[str, Any]]:
+    """在某个窗口（或整个桌面）里按名字/类型找控件。只读。"""
+    _require_win("控件枚举")
+    out = run_ps(_PS_UIA_HEAD + _PS_UIA_FIND,
+                 env=_uia_env(window, name, control_type, limit), timeout=45)
+    raw = (out or "").strip()
+    if not raw or raw in ("null", "[]"):
+        return []
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return []
+    if isinstance(data, dict):
+        data = [data]
+    return [d for d in data if isinstance(d, dict)]
+
+
+def invoke_control(name: str, window: str | None = None) -> dict[str, Any]:
+    """按控件名触发（优先 InvokePattern，退化为中心点击）。"""
+    _require_win("控件触发")
+    if not name:
+        raise RuntimeError("invoke_control 需要控件名")
+    out = (run_ps(_PS_UIA_HEAD + _PS_UIA_INVOKE, env=_uia_env(window, name, None),
+                  timeout=45) or "").strip()
+    return {"ok": True, "name": name, "method": out.splitlines()[-1] if out else "unknown"}
+
+
+def set_control_value(name: str, value: str, window: str | None = None) -> dict[str, Any]:
+    """给控件赋值（优先 ValuePattern，退化为中心点击 + 全选 + 粘贴）。"""
+    _require_win("控件赋值")
+    if not name:
+        raise RuntimeError("set_control_value 需要控件名")
+    out = (run_ps(_PS_UIA_HEAD + _PS_UIA_SET,
+                  env=_uia_env(window, name, None, value=value), timeout=45) or "").strip()
+    return {"ok": True, "name": name, "method": out.splitlines()[-1] if out else "unknown"}
+
+
+def uia_health(window: str | None = None) -> dict[str, Any]:
+    """检查 UI Automation 在当前环境是否给出可用的控件细节。
+
+    为什么需要它：UIA 在三种情况下会"结构存在但没有控件细节"——
+    只剩一堆无名 Pane，看起来像"这个应用没有按钮"：
+      1. 进程被沙箱/低权限限制（跨进程 UIA 代理降级）
+      2. 目标是 Electron/Chromium 且未开 --force-renderer-accessibility
+      3. 目标窗口属于更高完整性级别（提权窗口）
+    模型看到 0 个控件时最可能的反应是"这个应用没有按钮 → 我猜坐标吧"，
+    所以这里必须先给出诊断，而不是让它自己脑补。
+    """
+    if not IS_WINDOWS:
+        return {"verdict": "unavailable", "elements": 0, "named": 0,
+                "hint": "UIA 只在 Windows 上实现"}
+    try:
+        els = find_controls(window=window, limit=40)
+    except RuntimeError as e:
+        return {"verdict": "unavailable", "elements": 0, "named": 0,
+                "hint": f"枚举失败：{e}"}
+    named = sum(1 for e in els if (e.get("name") or "").strip())
+    if named >= 5:
+        verdict, hint = "ok", ""
+    elif els:
+        verdict = "thin"
+        hint = (
+            "控件树只返回了无名 Pane（无按钮/输入框等细节）。常见原因："
+            "①Electron/Chromium 应用未开启可访问性（启动参数加 "
+            "--force-renderer-accessibility）；②目标窗口权限高于本进程（提权窗口）；"
+            "③当前进程被沙箱限制。此时不要硬等控件，退回 screenshot + 坐标点击。"
+        )
+    else:
+        verdict = "empty"
+        hint = "该窗口没有可枚举的控件。先确认窗口标题正确、窗口未最小化；仍为空就退回截图 + 坐标。"
+    return {"verdict": verdict, "elements": len(els), "named": named, "hint": hint}
 
 
 # =========================================================================
