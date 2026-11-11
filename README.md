@@ -134,7 +134,7 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
 
 ## 外壳能力（apps/shell）
 
-- **多 Agent 接入**：本仓库 Python 内核（nova-kernel）之外，还能挂 codex（会话 resume 真记忆）、hermes、DeepSeek Harness、远程节点（agent-node）。
+- **多 Agent 接入**：本仓库 Python 内核（nova-kernel）之外，还能挂 codex（会话 resume 真记忆）、hermes、DeepSeek Harness、远程节点（agent-node）。所有执行器统一走 `apps/shell/src/agents/exec.js` 起进程——**argv 直起，不经 shell**（旧实现用 `spawn('/bin/sh', ['-c', …])`，而 Windows 没有 `/bin/sh`，codex 与 hermes 两个通道在 Windows 上必然 ENOENT）。hermes 走 `chat --query-file --format stream-json`：prompt 落临时文件（中文/引号零转义），事件是结构化 JSONL，工具卡、失败原因与 token 用量都拿得到；codex 的沙箱配置改成 `-c key=value` 独立参数，不再需要 shell 剥引号。
 - **审批模式**：默认 `danger`（命中危险规则才弹卡片确认；`all` = 全部确认，`none` = 全放行）。`config.js` 的 `dangerousKeywords` 是用户可改的词表，内核分级规则与它并行生效。
 - **看门狗**：交互式任务 15 分钟无任何输出自动收尾并落系统消息；longrun/task 型任务有自己的轮次心跳，不受此管。
 - **启动自愈**：服务重启后自动把遗留的 `running` 会话清扫为 `failed`，界面不再永远转圈。
