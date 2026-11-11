@@ -20,6 +20,7 @@ from nova_kernel.tools import _desktop
 
 _ACTIONS = (
     "list_windows", "focus_window", "cursor",
+    "find_controls", "click_control", "set_control_value",
     "click", "double_click", "right_click", "move", "drag", "scroll",
     "type", "key",
 )
@@ -33,11 +34,13 @@ class UIActionTool(Tool):
 
     def description(self) -> str:
         return (
-            "操作真实桌面：列窗口、聚焦窗口、点击、拖拽、滚动、输入文字、按键。"
-            "**先 list_windows 拿到窗口标题和坐标，再 focus_window，然后用 screenshot "
-            "确认界面，最后才 click/type**——不要凭记忆猜坐标。"
-            "type 走剪贴板粘贴，中文/emoji 安全；key 用 SendKeys 语法（^s=Ctrl+S、"
-            "%{F4}=Alt+F4、{ENTER}/{TAB}/{ESC}）。只在 Windows 上可用。"
+            "操作真实桌面。**优先按控件名，坐标是兜底**："
+            "先用 find_controls 看窗口里有哪些按钮/输入框（返回真实的控件名与矩形），"
+            "再用 click_control（按名字）或 set_control_value（给输入框赋值）。"
+            "只有在控件树为空时才退回 list_windows + 坐标点击——"
+            "Electron/Chromium 应用默认不暴露控件树，这种情况用 screenshot 目测坐标。"
+            "type 走剪贴板粘贴，中文/emoji 安全；key 用 SendKeys 语法"
+            "（^s=Ctrl+S、%{F4}=Alt+F4、{ENTER}/{TAB}/{ESC}）。只在 Windows 上可用。"
         )
 
     def needs_approval(self) -> bool:
@@ -60,7 +63,11 @@ class UIActionTool(Tool):
                 "amount": {"type": "integer", "description": "scroll 格数，正数向上、负数向下，默认 3"},
                 "text": {"type": "string", "description": "type 要输入的文本"},
                 "keys": {"type": "string", "description": "key 的 SendKeys 串，如 ^s 或 {ENTER}"},
-                "title": {"type": "string", "description": "focus_window/type/key 前要激活的窗口标题（子串匹配）"},
+                "title": {"type": "string", "description": "目标窗口标题（子串匹配）。find_controls/click_control/set_control_value/type/key 都用它限定范围"},
+                "name": {"type": "string", "description": "控件名（find_controls 里返回的 name），用于 click_control / set_control_value；find_controls 可用它做精确过滤"},
+                "control_type": {"type": "string", "description": "控件类型过滤，如 Button / Edit / MenuItem / ListItem"},
+                "value": {"type": "string", "description": "set_control_value 要写入的内容"},
+                "limit": {"type": "integer", "description": "find_controls 最多返回多少个，默认 40"},
             },
             "required": ["action"],
         }
@@ -110,6 +117,63 @@ class UIActionTool(Tool):
             if action == "cursor":
                 pos = _desktop.cursor_position()
                 return ToolResult(content=f"光标在 {pos['x']},{pos['y']}")
+
+            # ---- 控件树：优先于坐标 ----
+            if action == "find_controls":
+                limit = need_int("limit") or 40
+                ctype = str(args.get("control_type") or "").strip() or None
+                name_filter = str(args.get("name") or "").strip() or None
+                ctrls = _desktop.find_controls(
+                    name=name_filter, window=title or None,
+                    control_type=ctype, limit=limit,
+                )
+                if not ctrls:
+                    health = _desktop.uia_health(title or None)
+                    return ToolResult(
+                        content="没有找到控件。\n%s\n诊断：verdict=%s elements=%s named=%s"
+                                % (health.get("hint") or "", health["verdict"],
+                                   health["elements"], health["named"]),
+                        metadata={"verdict": health["verdict"], "no_retry": True},
+                    )
+                lines = ["共 %d 个控件（名字 | 类型 | 矩形）：" % len(ctrls)]
+                for c in ctrls:
+                    lines.append("  %-28s %-10s %d,%d %dx%d%s" % (
+                        (c.get("name") or "-")[:28], c.get("type") or "?",
+                        c.get("x", 0), c.get("y", 0), c.get("width", 0), c.get("height", 0),
+                        "" if c.get("enabled", True) else " (disabled)",
+                    ))
+                named = sum(1 for c in ctrls if (c.get("name") or "").strip())
+                tail = "\n用 click_control / set_control_value 按名字操作，不要用坐标猜。"
+                if named < 3:
+                    health = _desktop.uia_health(title or None)
+                    tail += "\n注意：" + (health.get("hint") or "")
+                return ToolResult(content="\n".join(lines) + tail,
+                                  metadata={"count": len(ctrls), "named": named})
+
+            if action == "click_control":
+                cname = str(args.get("name") or "").strip()
+                if not cname:
+                    return ToolResult(
+                        content="click_control 需要 name（先用 find_controls 看控件名）",
+                        is_error=True, metadata={"no_retry": True},
+                    )
+                info = _desktop.invoke_control(cname, window=title or None)
+                return ToolResult(
+                    content="已触发控件「%s」（方式：%s）。建议 screenshot 核对界面变化。"
+                            % (cname, info.get("method")), metadata=info)
+
+            if action == "set_control_value":
+                cname = str(args.get("name") or "").strip()
+                value = args.get("value")
+                if not cname or value is None:
+                    return ToolResult(
+                        content="set_control_value 需要 name 和 value",
+                        is_error=True, metadata={"no_retry": True},
+                    )
+                info = _desktop.set_control_value(cname, str(value), window=title or None)
+                return ToolResult(
+                    content="已给控件「%s」写入 %d 个字符（方式：%s）。建议 screenshot 核对。"
+                            % (cname, len(str(value)), info.get("method")), metadata=info)
 
             if action == "focus_window":
                 if not title:
