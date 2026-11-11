@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nova-kernel"
-version = "0.1.0"
+version = "0.2.0"
 description = "Nova 内核 — 编码 agent 执行核心（agent loop + 工具层 + 验证闭环），经 ACP stdio 对外提供能力"
 readme = "README.md"
 license = "MIT"

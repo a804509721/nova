@@ -223,7 +223,7 @@ Python 测试只用标准库，不需要装 pytest。
 
 ## License
 
-MIT
+MIT（见根目录 [`LICENSE`](LICENSE)）。`kernel/` 内含衍生自 [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) 的代码，其上游版权声明按要求保留在 [`kernel/LICENSE`](kernel/LICENSE)；两者关系见 [`NOTICE.md`](NOTICE.md)。
 
 
 ---
