@@ -57,27 +57,45 @@ if (!ruff.error) {
 // 想跳过（比如只想快速验一个改动）：NOVA_SKIP_EVAL_SELFCHECK=1 npm run ci
 console.log(`\n=== 5/${STEPS} 评测尺子自检（evals --self-check）===`);
 
-// 受限环境（沙箱/受限令牌）禁止管道式子进程，而 --self-check 要靠管道读子进程输出。
-// 这种情况显式跳过并说明原因——假红比没门禁更糟，因为一旦常态就没人再看 CI。
-function pipesUsable() {
-  const r = spawnSync(process.execPath, ['-e', 'process.stdout.write("ok")'], {
-    encoding: 'utf8', timeout: 30000,
-  });
-  if (r.error && ['EPERM', 'EACCES', 'UNKNOWN'].includes(r.error.code)) return r.error.code;
-  if (!r.error && (r.stdout || '').trim() !== 'ok') return 'no-stdout';
-  return null;
+// 这一步挡的是"题目坏了"而不是"模型变差了"：fixture 必须跑出失败、solution
+// 必须跑出通过，两边都成立才算可用题。
+//
+// 不再做"管道可用吗"的预检：eval 侧注入了 evals/lib/pipe-shim.js，
+// 管道不可用时它会自动改走临时文件，所以这里**真跑**才是有意义的。
+// 退出码三态：0=全部可用 / 1=有坏题 / 2=有题无法验证（环境限制）。
+// 想跳过这一步：NOVA_SKIP_EVAL_SELFCHECK=1
+function latestSelfcheck() {
+  const dir = path.join(root, 'evals', 'results');
+  try {
+    const files = fs.readdirSync(dir).filter(f => f.startsWith('selfcheck-') && f.endsWith('.json')).sort();
+    if (!files.length) return null;
+    return JSON.parse(fs.readFileSync(path.join(dir, files[files.length - 1]), 'utf8'));
+  } catch {
+    return null;
+  }
 }
 
 let evalNote;
 if (process.env.NOVA_SKIP_EVAL_SELFCHECK === '1') {
   evalNote = '跳过（NOVA_SKIP_EVAL_SELFCHECK=1）';
-} else if (pipesUsable()) {
-  evalNote = `跳过（当前环境禁止管道式子进程：${pipesUsable()}，自检需要读子进程输出）`;
 } else {
   const r = runNode([path.join('evals', 'run.js'), '--self-check']);
-  const ok = r.status === 0;
-  if (!ok) failures.push('evals self-check');
-  evalNote = ok ? '通过' : '失败';
+  const data = latestSelfcheck();
+  const total = data ? data.results.length : 0;
+  const okN = data ? data.results.filter(x => x.status === 'ok').length : 0;
+  const unverN = data ? data.results.filter(x => x.status === 'unverifiable').length : 0;
+  if (r.status === 0) {
+    evalNote = `通过（${okN}/${total} 条题可用）`;
+  } else if (r.status === 2) {
+    evalNote = `通过 ${okN}/${total}，${unverN} 条无法验证（环境限制，见 docs/verification-checklist.md）`;
+    if (process.env.NOVA_EVAL_STRICT === '1') {
+      failures.push('evals self-check（有题无法验证，严格模式）');
+      evalNote += ' ← 严格模式判失败';
+    }
+  } else {
+    failures.push('evals self-check');
+    evalNote = `失败（${total - okN - unverN} 条坏题，详见 evals/results/）`;
+  }
 }
 
 /* ---------- 汇总 ---------- */
