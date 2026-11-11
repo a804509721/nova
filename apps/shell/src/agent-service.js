@@ -404,9 +404,9 @@ ${prompt}`;
   }
 
   // ===== 远程节点 agent 执行（把任务派给远程机器上的 agent 节点）=====
-  function runOnNode(modelCfg, prompt, onDelta, onTool, onDone) {
+  function runOnNode(modelCfg, prompt, onDelta, onTool, onToolCall, onDone) {
     const cb = {
-      onDelta, onTool, onDone,
+      onDelta, onTool, onToolCall, onDone,
       onError: err => { onTool('✗ ' + err); onDone(-1, '0'); },
     };
     return nodeService.runOnNode(modelCfg.nodeId, prompt, modelCfg, cb);
@@ -422,7 +422,7 @@ ${prompt}`;
   registerAgent('hermes', (mc, p, d, t, tc, o, conv) => runHermes(mc, p, d, t, tc, o, conv));
   registerAgent('codex',  (mc, p, d, t, tc, o, conv, dh) => runCodex(p, d, t, o, conv, tc, dh));
   registerAgent('dsh',    (mc, p, d, t, tc, o) => runDsh(p, d, t, o));
-  registerAgent('node',   (mc, p, d, t, tc, o) => runOnNode(mc, p, d, t, o));
+  registerAgent('node',   (mc, p, d, t, tc, o) => runOnNode(mc, p, d, t, tc, o));
 
   // ===== nova-kernel 执行器（独立 Python 内核，走 ACP JSON-RPC over stdio）=====
   // 不把内核代码搬进 Nova 的进程：nova-kernel 崩了只死一个执行器，还能部署到远程节点。
