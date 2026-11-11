@@ -29,6 +29,7 @@ from nova_kernel.core.interfaces import (
     Message, Role, ToolCall, ToolResult, StreamChunk, AgentConfig, Provider, AgentMode,
 )
 from nova_kernel.core.tool_registry import ToolRegistry
+from nova_kernel.core.fail_fast import failure_key, note_failure
 from nova_kernel.core.event_bus import EventBus
 from nova_kernel.core.memory import MemoryManager
 from nova_kernel.core.prompt_builder import PromptBuilder
@@ -585,6 +586,10 @@ class AgentRunLoop:
         # 泄漏进对话流。只有"干着干着活突然只动嘴"才值得提醒。
         self._used_tools_this_run = False
         self._no_tool_warned_once = False
+        # 失败即停：同一 (工具, 参数) 连续失败到阈值就终止本轮。
+        # 没有这条，模型会把同一个注定失败的命令一直重试到迭代上限，
+        # 每轮都烧 token、每轮都拿到同样的错误，最后还可能报「完成」。
+        self._failure_counts: dict[str, int] = {}
         self._healer.reset_no_tool_call_count()
 
         # Capture original task
@@ -891,6 +896,14 @@ class AgentRunLoop:
                         "is_error": getattr(result, 'is_error', False),
                     })
 
+                # 失败即停（断路器）：同一个工具 + 同一份参数反复失败，
+                # 说明模型在原地打转。继续把控制权交回模型只会得到第三次、
+                # 第四次同样的错误，所以这里直接终止本轮并说清原因。
+                abort_reason = self._note_tool_failure(tc, result)
+                if abort_reason:
+                    self._state = AgentState.ERROR
+                    raise RuntimeError(abort_reason)
+
             # Rebuild messages for next iteration
             full_messages = self._build_full_messages()
 
@@ -1035,6 +1048,25 @@ class AgentRunLoop:
     # ------------------------------------------------------------------
     # Approval
     # ------------------------------------------------------------------
+
+    def _failure_key(self, tool_call: ToolCall) -> str:
+        """同一工具 + 同一份参数 = 同一个失败键（实现在 core/fail_fast.py）。"""
+        return failure_key(
+            getattr(tool_call, "name", "?"), getattr(tool_call, "arguments", None)
+        )
+
+    def _note_tool_failure(self, tool_call: ToolCall, result: Any) -> str | None:
+        """记一次工具结果；触发断路器时返回终止原因，否则 None。
+
+        策略本体在 core/fail_fast.py（无依赖，可单测）。
+        """
+        return note_failure(
+            self._failure_counts,
+            getattr(tool_call, "name", "?"),
+            getattr(tool_call, "arguments", None),
+            getattr(result, "content", ""),
+            bool(getattr(result, "is_error", False)),
+        )
 
     async def _request_approval(self, tool_call: ToolCall) -> bool:
         """Request user approval for a tool call."""
