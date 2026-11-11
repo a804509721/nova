@@ -112,14 +112,26 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
           const t = findModel(route.doer);
           if (t && t.canChat) modelCfg = t;
           // 路由不能派给本机没装的执行器（否则用户看到的是启动失败刷屏）。
-          // 命中不可用 agent → 明示一句"为什么换人"，然后换第一个真能跑的。
+          // 命中不可用 agent → 明示一句"为什么换人"，然后换第一个真能跑的；
+          // 一个能跑的 Agent 都没有 → 降级到对话模型纯文本回答（不能改文件，
+          // 但"智能路由点了没反应/只会报错"更糟）。
           try {
             if (modelCfg && modelCfg.canAgent && agents.checkExecutor) {
               const why = agents.checkExecutor(modelCfg);
               if (why) {
                 const alt = agents.firstAvailableAgent && agents.firstAvailableAgent();
-                safeSend(ws, { type: 'plan', text: `⚠ ${modelCfg.name || modelCfg.id} 当前不可用（${why}）` + (alt ? `，改派 ${alt.name || alt.id}` : '，且本机没有其它可用 Agent'), convId: msg.convId || null });
-                if (alt) modelCfg = alt;
+                if (alt) {
+                  safeSend(ws, { type: 'plan', text: `⚠ ${modelCfg.name || modelCfg.id} 当前不可用（${why}），改派 ${alt.name || alt.id}`, convId: msg.convId || null });
+                  modelCfg = alt;
+                } else {
+                  const chat = findModel('deepseek') || findModel('qwen38max') || findModel('minimax');
+                  if (chat && chat.canChat) {
+                    safeSend(ws, { type: 'plan', text: `⚠ ${modelCfg.name || modelCfg.id} 当前不可用（${why}），且本机没有可用 Agent，改由 ${chat.name || chat.id} 以纯对话回答（不能改文件/执行命令）`, convId: msg.convId || null });
+                    modelCfg = chat;
+                  } else {
+                    safeSend(ws, { type: 'plan', text: `⚠ ${modelCfg.name || modelCfg.id} 当前不可用（${why}），且本机没有其它可用 Agent`, convId: msg.convId || null });
+                  }
+                }
               }
             }
           } catch {}
