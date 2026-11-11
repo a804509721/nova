@@ -29,6 +29,8 @@ from nova_kernel.tools.chat_history_tool import ChatSearchTool
 from nova_kernel.tools.ask_user_tool import AskUserTool
 from nova_kernel.tools.plan_tool import UpdatePlanTool
 from nova_kernel.tools.view_image_tool import ViewImageTool
+from nova_kernel.tools.screenshot_tool import ScreenshotTool
+from nova_kernel.tools.ui_action_tool import UIActionTool
 from nova_kernel.tools.ssh_tool import SSHTool
 from nova_kernel.tools.load_tools_tool import LoadToolsTool
 
@@ -54,6 +56,9 @@ __all__ = [
     "UpdatePlanTool",
     # Vision
     "ViewImageTool",
+    # Desktop（截图 + 鼠标键盘）
+    "ScreenshotTool",
+    "UIActionTool",
     # Remote
     "SSHTool",
     # Tool loading (Tool Search 简化版)
