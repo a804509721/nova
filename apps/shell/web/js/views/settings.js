@@ -573,7 +573,13 @@ function apprPageHTML(){
       '<span class="apm-dot"></span><div style="flex:1"><div class="lbl">'+m.name+'</div><div class="sub">'+m.desc+'</div></div>'+
       '</div>').join('')+
     '<div class="mfield" id="apprKwWrap"><label>危险关键词（正则，每行一个，「仅危险操作」模式使用）</label><textarea id="apprKw" rows="4" style="width:100%;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);font-size:12px;font-family:ui-monospace,Menlo,monospace">'+esc((state.apprCfg.dangerousKeywords||[]).join('\n'))+'</textarea></div>'+
-    '<button class="savebtn" id="saveAppr">保存审批配置</button><div class="savemsg" id="apprMsg">✓ 已保存</div></div>';
+    '<button class="savebtn" id="saveAppr">保存审批配置</button><div class="savemsg" id="apprMsg">✓ 已保存</div></div>'+
+    // 已记住的授权：/api/approval-grants 后端一直有，但前端从来没入口——
+    // 用户点了「永久允许」之后再也看不到、也删不掉。这里补上。
+    '<div class="card" style="margin-top:12px">'+
+    '<div class="sub" style="margin-bottom:8px">已记住的授权（「本会话允许 / 永久允许」落盘后重启仍生效）</div>'+
+    '<div id="grantList" class="sub"><span style="color:var(--muted2)">读取中…</span></div>'+
+    '</div>';
 }
 
 async function bindApprPage(){
@@ -596,6 +602,39 @@ async function bindApprPage(){
     const r=await api.putApprovals({mode:state.apprCfg.mode,dangerousKeywords:state.apprCfg.dangerousKeywords});
     if(r.ok){document.getElementById('apprMsg').style.display='block';setTimeout(()=>document.getElementById('apprMsg').style.display='none',2000)}
   };
+  await renderGrants();
+}
+
+async function renderGrants(){
+  const box=document.getElementById('grantList');
+  if(!box)return;
+  try{
+    const g=await api.approvalGrants();
+    const always=Array.isArray(g&&g.always)?g.always:[];
+    const sessions=Object.entries((g&&g.sessions)||{});
+    if(!always.length&&!sessions.length){
+      box.innerHTML='<span style="color:var(--muted2)">暂无。点审批弹窗里的「永久允许」后会记在这里。</span>';
+      return;
+    }
+    const rows=[];
+    if(always.length){
+      rows.push('<div style="margin-bottom:6px"><b>永久授权</b>（'+always.length+'）</div>');
+      rows.push(always.map(k=>'<div class="gitem"><code>'+esc(String(k))+'</code></div>').join(''));
+    }
+    if(sessions.length){
+      rows.push('<div style="margin:8px 0 6px"><b>按会话</b>（'+sessions.length+' 个会话）</div>');
+      rows.push(sessions.map(([cid,list])=>'<div class="gitem"><code>'+esc(String(cid))+'</code> · '+((list||[]).length)+' 条</div>').join(''));
+    }
+    box.innerHTML=rows.join('')+'<button class="savebtn" id="grantClear" style="margin-top:10px">清除全部授权</button>';
+    const btn=document.getElementById('grantClear');
+    if(btn)btn.onclick=async()=>{
+      if(!confirm('清除所有已记住的授权？之后危险操作会重新按当前策略询问。'))return;
+      try{ await api.clearApprovalGrants(); await renderGrants(); }
+      catch(e){ box.innerHTML='<span style="color:var(--danger)">清除失败：'+esc(String((e&&e.message)||e))+'</span>'; }
+    };
+  }catch(e){
+    box.innerHTML='<span style="color:var(--danger)">读取失败：'+esc(String((e&&e.message)||e))+'</span>';
+  }
 }
 
 /* ---- 快捷指令 ---- */
