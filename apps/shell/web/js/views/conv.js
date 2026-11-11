@@ -29,10 +29,22 @@ export async function loadConvs(){
     return `<div class="convitem ${isGroup?'group':''} ${c.id===state.currentConv?'active':''}" data-id="${c.id}">
       <div class="ct"><div class="ctitle">${esc(c.title)} ${statusBadge(c.status)} ${isGroup?'<span class="cgroup">群聊</span>':'<span class="cmodel">'+esc(mlabel)+'</span>'}</div>
       <div class="cmeta">${isGroup?esc(mlabel)+' · ':''}${preview?esc(preview)+' · ':''}${c.messageCount} 条 · ${time}</div></div>
+      <button class="fork" data-fork="${c.id}" title="分支：把这个会话复制成新会话">⑂</button>
       <button class="del" data-del="${c.id}">✕</button></div>`;
   }).join('');
   els.convList.querySelectorAll('.convitem').forEach(el=>{
-    el.onclick=e=>{if(e.target.dataset.del)return;openConv(el.dataset.id)};
+    el.onclick=e=>{if(e.target.dataset.del||e.target.dataset.fork)return;openConv(el.dataset.id)};
+  });
+  // 会话分支：后端 /api/conversations/:id/fork 一直存在，但前端从来没有入口——
+  // README 把它当主推功能写着，界面上却找不到。这里补一个按钮。
+  els.convList.querySelectorAll('.fork').forEach(el=>{
+    el.onclick=async e=>{e.stopPropagation();
+      try{
+        const nc=await api.forkConversation(el.dataset.fork);
+        if(nc&&nc.id){ await loadConvs(); openConv(nc.id); }
+        else addErr('分支失败：后端没有返回新会话');
+      }catch(err){ addErr('分支失败：'+((err&&err.message)||err)); }
+    };
   });
   els.convList.querySelectorAll('.del').forEach(el=>{
     el.onclick=async e=>{e.stopPropagation();
@@ -79,13 +91,37 @@ export async function openConv(id){
   // 运行过程回放（落盘的 tool 调用序列，可折叠）
   if(c.runLogs&&c.runLogs.length){
     const rblock=document.createElement('div');rblock.className='runlog';
-    rblock.innerHTML='<div class="runlog-t">⚙ 运行过程（'+c.runLogs.length+' 条）<span class="rl-toggle">▸</span></div><div class="runlog-b" style="display:none"></div>';
+    rblock.innerHTML='<div class="runlog-t">⚙ 运行过程（'+c.runLogs.length+' 条）<button class="rl-ev" type="button" title="按事件流时间线查看（含 rc / 模型 / 成败）">⏱</button><span class="rl-toggle">▸</span></div><div class="runlog-b" style="display:none"></div>';
     const body=rblock.querySelector('.runlog-b');
-    body.innerHTML=c.runLogs.map(l=>{
-      let t='--:--:--';try{t=new Date(l.at).toTimeString().slice(0,8);}catch{}
-      return '<div class="rl-item"><span class="rl-time">'+t+'</span><span class="rl-text">'+esc(l.text)+'</span></div>';
-    }).join('');
+    const renderLogs=()=>{
+      body.innerHTML=c.runLogs.map(l=>{
+        let t='--:--:--';try{t=new Date(l.at).toTimeString().slice(0,8);}catch{}
+        return '<div class="rl-item"><span class="rl-time">'+t+'</span><span class="rl-text">'+esc(l.text)+'</span></div>';
+      }).join('');
+    };
+    renderLogs();
     rblock.querySelector('.runlog-t').onclick=()=>{const b=rblock.querySelector('.runlog-b');const show=b.style.display==='none';b.style.display=show?'':'none';rblock.querySelector('.rl-toggle').textContent=show?'▾':'▸';};
+    // 事件流：runLog 是"给人看的摘要"，事件流是带 type / rc / 模型 / 成败的原始账本。
+    // 两者共用这一块折叠面板，不再为它单开一个页面。
+    rblock.querySelector('.rl-ev').onclick=async e=>{
+      e.stopPropagation();
+      const b=rblock.querySelector('.runlog-b');
+      b.style.display='';rblock.querySelector('.rl-toggle').textContent='▾';
+      body.innerHTML='<div class="rl-item"><span class="rl-text">读取事件流…</span></div>';
+      try{
+        const r=await api.events(c.id,{limit:300});
+        const evs=(r&&(r.events||r.timeline))||[];
+        if(!evs.length){ body.innerHTML='<div class="rl-item"><span class="rl-text">这个会话还没有事件记录。</span></div>'; return; }
+        body.innerHTML=evs.slice().reverse().map(ev=>{
+          const at=ev.at||ev.ts||ev.time||0;
+          let t='--:--:--';try{t=new Date(at).toTimeString().slice(0,8);}catch{}
+          const extra=[ev.model,ev.rc!=null?'rc='+ev.rc:'',ev.ok===false?'失败':''].filter(Boolean).join(' ');
+          return '<div class="rl-item"><span class="rl-time">'+t+'</span><span class="rl-text"><b>'+esc(String(ev.type||'?'))+'</b> '+esc(extra)+'</span></div>';
+        }).join('');
+      }catch(err){
+        body.innerHTML='<div class="rl-item"><span class="rl-text">事件流读取失败：'+esc(String((err&&err.message)||err))+'</span></div>';
+      }
+    };
     els.msgs.appendChild(rblock);
   }
   switchView('Chat');

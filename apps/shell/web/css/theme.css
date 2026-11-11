@@ -1021,3 +1021,34 @@ pre{background:var(--bg3);color:var(--text)}
 .opts .opt:hover{background:var(--surface-hover)}
 .relayopt:hover{background:var(--surface-hover)}
 .notif:hover{background:var(--surface-hover)}
+
+/* ============================================================
+   会话分支 / 事件流开关 / 授权条目
+   —— 三个后端早就有的能力，前端补入口时配套的样式
+   ============================================================ */
+.convitem .fork{
+  opacity:0;color:var(--muted2);font-size:13px;width:20px;height:20px;
+  border-radius:4px;flex-shrink:0;transition:opacity var(--dur);
+  display:flex;align-items:center;justify-content:center;
+}
+.convitem:hover .fork{opacity:1}
+.convitem .fork:hover{color:var(--accent);background:rgba(var(--accentRGB),.08)}
+
+.runlog-t .rl-ev{
+  margin-left:8px;font-size:12px;line-height:1;padding:3px 6px;border-radius:5px;
+  border:1px solid var(--border);background:var(--bg2);color:var(--muted);
+  cursor:pointer;vertical-align:middle;font-family:var(--mono);
+}
+.runlog-t .rl-ev:hover{color:var(--accent);border-color:var(--accent)}
+
+.gitem{padding:5px 0;border-top:1px solid var(--border-soft);font-size:12px}
+.gitem:first-of-type{border-top:none}
+.gitem code{font-size:11.5px;word-break:break-all}
+
+.projitem .pi-ren{
+  opacity:0;color:var(--muted2);font-size:12px;width:20px;height:20px;
+  border-radius:4px;flex-shrink:0;transition:opacity var(--dur);
+  display:flex;align-items:center;justify-content:center;
+}
+.projitem:hover .pi-ren{opacity:1}
+.projitem .pi-ren:hover{color:var(--accent);background:rgba(var(--accentRGB),.08)}

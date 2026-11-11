@@ -28,15 +28,32 @@ function renderProjList(){
       '<span class="pi-name">'+esc(p.name)+'</span>'+
       '<span class="pi-meta">'+(p.fileCount||0)+' 文件'+(p.hasGit?' · git':'')+'</span>'+
       (cur?'<span class="pi-tag">当前</span>':'')+
+      '<button class="pi-ren" data-ren="'+esc(p.id)+'" title="重命名项目">✎</button>'+
       '<button class="pi-del" data-del="'+esc(p.id)+'" title="删除项目">✕</button>'+
       '</div>';
   }).join('');
   l.querySelectorAll('.projitem').forEach(el=>{
     el.onclick=e=>{
       if(e.target.dataset.del){ deleteProject(e.target.dataset.del); return; }
+      if(e.target.dataset.ren){ renameProject(e.target.dataset.ren); return; }
       switchProject(el.dataset.id);
     };
   });
+}
+
+// 重命名项目：/api/projects/:id (PUT) 后端一直有，界面上只能新建和删除。
+async function renameProject(id){
+  const p = projData.projects.find(x=>x.id===id);
+  const name = prompt('新的项目名', p ? p.name : '');
+  if(!name || !name.trim() || (p && name.trim()===p.name)) return;
+  try{
+    await api.putProject(id, { name: name.trim() });
+    const r = await api.projects();
+    projData.projects = r.projects || projData.projects;
+    projData.current = r.current || projData.current;
+    renderProjList();
+    if(els.projName && p && p.id===projData.current) els.projName.textContent = name.trim();
+  }catch(e){ alert('重命名失败：'+((e&&e.message)||e)); }
 }
 
 async function switchProject(id){

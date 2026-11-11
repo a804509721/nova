@@ -115,6 +115,7 @@ function renderTemplates(list){
           </div>
           <div class="tpl-actions">
             <button class="tpl-btn primary" data-run="${esc(t.id)}">▶ 执行</button>
+            <button class="tpl-btn" data-edit="${esc(t.id)}">✎ 编辑</button>
             <button class="tpl-btn danger" data-del="${esc(t.id)}">✕ 删除</button>
           </div>
         </div>
@@ -127,6 +128,10 @@ function renderTemplates(list){
   listEl.querySelectorAll('[data-run]').forEach(b=>{
     b.onclick=()=>{ const t=list.find(x=>x.id===b.dataset.run); if(t)openRunTemplate(t); };
   });
+  // 编辑：/api/templates/:id (PUT) 一直有、页面只能建和删——改一个标点都得删了重建。
+  listEl.querySelectorAll('[data-edit]').forEach(b=>{
+    b.onclick=()=>{ const t=list.find(x=>x.id===b.dataset.edit); if(t)openNewTemplate(t); };
+  });
   listEl.querySelectorAll('[data-del]').forEach(b=>{
     b.onclick=async()=>{
       if(!confirm('删除这个模板？')) return;
@@ -135,18 +140,28 @@ function renderTemplates(list){
   });
 }
 
-function openNewTemplate(){
+function openNewTemplate(existing){
+  const editing=!!(existing&&existing.id);
   const models=state.models.filter(m=>m.canAgent||m.canChat);
   if(!models.length){ addErr('没有可用模型'); return; }
-  const defaultModel=models.find(m=>m.id==='huoshan')?models.find(m=>m.id==='huoshan').id:(models.find(m=>m.id==='codex')?models.find(m=>m.id==='codex').id:models[0].id);
+  const prefer=(existing&&existing.model)||null;
+  const defaultModel=prefer
+    ||(models.find(m=>m.id==='huoshan')?models.find(m=>m.id==='huoshan').id:(models.find(m=>m.id==='codex')?models.find(m=>m.id==='codex').id:models[0].id));
   const opts=models.map(m=>`<option value="${esc(m.id)}" ${m.id===defaultModel?'selected':''}>${esc(m.name)}${m.canAgent?'（可执行）':''}</option>`).join('');
-  openModal('📑 新建模板',
+  openModal(editing?'📑 编辑模板':'📑 新建模板',
     '<div class="mfield"><label>名称</label><input type="text" id="tplName" placeholder="给模板起个名字"></div>'+
     '<div class="mfield"><label>描述（可选）</label><input type="text" id="tplDesc" placeholder="模板用途说明"></div>'+
     '<div class="mfield"><label>模型</label><select id="tplModel">'+opts+'</select></div>'+
     '<div class="mfield"><label>模板内容</label><textarea id="tplPrompt" rows="5" placeholder="支持 {{变量名}} 占位符"></textarea></div>'+
     '<div class="mfield"><label>参数列表（可选，一行一个）</label><textarea id="tplParams" rows="3" placeholder="变量名:标签:默认值&#10;例如：&#10;topic:主题:人工智能&#10;count:数量:3"></textarea></div>',
-    '<button id="tplCancel">取消</button><button class="btn-primary" id="tplSubmit">创建</button>');
+    '<button id="tplCancel">取消</button><button class="btn-primary" id="tplSubmit">'+(editing?'保存':'创建')+'</button>');
+  if(editing){
+    document.getElementById('tplName').value=existing.name||'';
+    document.getElementById('tplDesc').value=existing.desc||'';
+    document.getElementById('tplPrompt').value=existing.prompt||'';
+    document.getElementById('tplParams').value=(Array.isArray(existing.params)?existing.params:[])
+      .map(p=>[p.name||'',p.label||p.name||'',p.default||''].join(':')).join('\n');
+  }
   document.getElementById('tplCancel').onclick=closeModal;
   document.getElementById('tplSubmit').onclick=async()=>{
     const name=document.getElementById('tplName').value.trim();
@@ -157,12 +172,14 @@ function openNewTemplate(){
     if(!name){ addErr('名称不能为空'); return; }
     if(!prompt){ addErr('模板内容不能为空'); return; }
     const params=parseTplParams(paramsRaw);
+    const payload={name,desc,model,prompt,params};
     try{
-      await api.newTemplate({name,desc,model,prompt,params});
+      if(editing) await api.putTemplate(existing.id,payload);
+      else await api.newTemplate(payload);
       closeModal();
-      addPlan('📑 模板「'+name+'」已创建');
+      addPlan(editing?'📑 模板「'+name+'」已保存':'📑 模板「'+name+'」已创建');
       openTemplates();
-    }catch{ addErr('创建失败'); }
+    }catch{ addErr(editing?'保存失败':'创建失败'); }
   };
 }
 

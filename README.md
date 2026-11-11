@@ -144,7 +144,7 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
   - `longrun` — 长跑模式：多轮任务带轮间心跳与 `task_report` 状态汇报
   - `tasks` — 任务队列
   - `proxies` — 代理节点管理
-- **其他**：终端（Web SSH 风格）、TTS、技能/MCP 管理、任务改动 git diff 摘要（自动过滤 `.nova/` 内部状态文件）、通知中心。
+- **其他**：终端（Web SSH 风格）、TTS、技能/MCP 管理、任务改动 git diff 摘要（自动过滤 `.nova/` 内部状态文件）、通知中心、会话分支、事件流时间线、审批授权管理、模板编辑、项目重命名、集成自检、插件热重载。
 
 ## 外壳 ↔ 内核协议
 
