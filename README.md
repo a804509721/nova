@@ -176,6 +176,11 @@ npm run eval:selfcheck  # 只验题（fixture 必失败 / solution 必通过）�
 失败 三种结果分开报，**跳过不会被算成通过**。装完依赖（`npm run kernel:install`）
 之后被跳过的文件会自动跑起来。
 
+**受限环境也能验题**：评测校验脚本内部常要再起子进程，而沙箱会禁止管道。
+`evals/lib/pipe-shim.js` 会在管道不可用时把子进程输出改走临时文件（正常环境完全不生效），
+所以 `--self-check` 在受限环境里也能跑出真实结论。剩下的「需要双向管道」的题
+（如 `t10` 客户端↔服务端按行收发 JSON）会明确标为**无法验证**，退出码 `2`。
+
 **装了真实执行器之后怎么验**：见 [`docs/verification-checklist.md`](docs/verification-checklist.md)——
 按「内核工具面 → 快照回滚 → 桌面工具 → hermes → codex → 远程节点 → CI/评测」逐项跑，
 每项都写了期望输出与「不对时先看哪」。十分钟能覆盖全部无法用单测证明的部分。
