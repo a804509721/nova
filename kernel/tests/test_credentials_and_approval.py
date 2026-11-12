@@ -53,7 +53,9 @@ class CredentialStoreTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.store = CredentialStore(self.tmp.name)
+        # 主密钥目录必须注入到临时目录：真实用户目录可能不可写（受限环境/CI），
+        # 而测试要验的是"加密了没有"，不是"这台机器的主目录能不能写"。
+        self.store = CredentialStore(self.tmp.name, home=self.tmp.name)
 
     def test_target_key_is_stable(self):
         self.assertEqual(ssh_target_key("ubuntu", "124.222.124.234", 22),
@@ -102,6 +104,44 @@ class CredentialStoreTest(unittest.TestCase):
     def test_missing_key_returns_none(self):
         self.assertIsNone(self.store.get("ssh://nobody@nowhere:22"))
 
+    def test_encryption_unavailable_fails_closed(self):
+        """加密不了就**不许存**：宁可下次再问，也不能让口令明文落盘。
+
+        真实事故：用户目录不可写 → 主密钥建不出来 → 旧实现静默写 "plain:口令"。
+        """
+        # 主密钥目录指向一个"父级是文件"的路径，mkdir 必然失败
+        blocker = Path(self.tmp.name) / "not-a-dir"
+        blocker.write_text("x", encoding="utf-8")
+        broken = CredentialStore(self.tmp.name, home=str(blocker))
+
+        self.assertFalse(broken.encryption_available())
+        ok = broken.put(ssh_target_key("u", "h", 22), "password", FAKE_SECRET)
+        self.assertFalse(ok, "加密不可用时 put 必须返回 False（没存）")
+        # 文件里绝不能出现明文，连 plain: 标记都不能有
+        p = Path(broken.path)
+        if p.exists():
+            raw = p.read_text(encoding="utf-8")
+            self.assertNotIn(FAKE_SECRET, raw)
+            self.assertNotIn("plain:", raw)
+        self.assertIsNone(broken.get(ssh_target_key("u", "h", 22)))
+
+    def test_legacy_plaintext_is_migrated_or_dropped(self):
+        """旧文件里的明文条目：能加密就改写，不能就作废，绝不再当明文用。"""
+        store = CredentialStore(self.tmp.name, home=self.tmp.name)
+        store.path.parent.mkdir(parents=True, exist_ok=True)
+        store.path.write_text(
+            '{"version":1,"enc":"none","entries":{"ssh://u@h:22":'
+            '{"kind":"password","label":"x","value":"plain:' + FAKE_SECRET + '","stale":false}}}',
+            encoding="utf-8",
+        )
+        reloaded = CredentialStore(self.tmp.name, home=self.tmp.name)
+        got = reloaded.get("ssh://u@h:22")
+        # 迁移后仍可用（值不变），但磁盘上必须是密文
+        self.assertIsNotNone(got)
+        self.assertEqual(got["value"], FAKE_SECRET)
+        raw = Path(reloaded.path).read_text(encoding="utf-8")
+        self.assertNotIn(FAKE_SECRET, raw, "迁移后文件里不能再有明文")
+
 
 class AskUserCredentialDetectionTest(unittest.TestCase):
     def test_options_never_forced_to_password(self):
@@ -132,7 +172,7 @@ class SSHOneShotCredentialTest(unittest.TestCase):
 
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.store = CredentialStore(self.tmp.name)
+        self.store = CredentialStore(self.tmp.name, home=self.tmp.name)
         self.tool = SSHTool()
         self.asked: list[tuple[str, str]] = []
         self.failures: set[str] = set()
