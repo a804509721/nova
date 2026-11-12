@@ -6,6 +6,13 @@ import { switchView, addAsst, addUser, addToolCall, addErr, setStat, contentToPa
 import { sendGroupMembers } from '../ws.js';
 
 /* ===== 会话列表 ===== */
+/* 列表一行只有 ~190px，模型全名（"Nova 内核 (DeepSeek V4.1 Flash)"）会把标题挤成 5 个字。
+   只保留首个词，够认即可。 */
+function shortModelLabel(s){
+  const t=String(s||'').replace(/^💬\s*/,'').trim();
+  const head=t.split(/[\s(（·、]/).filter(Boolean)[0]||t;
+  return head.slice(0,10);
+}
 export async function loadConvs(){
   const r=await api.conversations();state.convs=await r;
   if(!state.convs.length){els.convList.innerHTML='<div class="empty"><span class="eico">💬</span>暂无会话，点上方「新建」开始</div>';return}
@@ -15,20 +22,11 @@ export async function loadConvs(){
     const mlabel=isGroup
       ?'💬 群聊 · '+c.groupAgents.map(id=>modelName(state.models,id)).join(' + ')
       :modelName(state.models,c.model);
-    let preview='';
-    if(c.lastMsg!=null){
-      let lm=c.lastMsg;
-      if(Array.isArray(lm)){
-        const t=lm.filter(p=>p&&p.type==='text'&&p.text).map(p=>p.text).join(' ');
-        const hasImg=lm.some(p=>p&&p.type==='image_url');
-        lm=(t?t+' ':'')+(hasImg?'[图片]':'');
-        if(!lm)lm='[图片]';
-      }
-      preview=String(lm).replace(/\s+/g,' ').slice(0,28);
-    }
+    // 最后一条消息的预览不再渲染：它是原始 markdown 前 28 字（"**结果 1：… `js` 文件数量**"），
+    // 截断后读不出含义，还把标题挤成 10 个字。信息留给标题和元信息行。
     return `<div class="convitem ${isGroup?'group':''} ${c.id===state.currentConv?'active':''}" data-id="${c.id}">
-      <div class="ct"><div class="ctitle">${esc(c.title)} ${statusBadge(c.status)} ${isGroup?'<span class="cgroup">群聊</span>':'<span class="cmodel">'+esc(mlabel)+'</span>'}</div>
-      <div class="cmeta">${isGroup?esc(mlabel)+' · ':''}${preview?esc(preview)+' · ':''}${c.messageCount} 条 · ${time}</div></div>
+      <div class="ct"><div class="ctitle"><span class="ct-t">${esc(c.title)}</span></div>
+      <div class="cmeta">${statusBadge(c.status)}${isGroup?'<span class="cgroup">群聊</span>':'<span class="cmodel">'+esc(shortModelLabel(mlabel))+'</span>'}<span class="cm-dot">·</span>${c.messageCount} 条<span class="cm-dot">·</span>${time}</div></div>
       <button class="del" data-del="${c.id}">✕</button></div>`;
   }).join('');
   els.convList.querySelectorAll('.convitem').forEach(el=>{
@@ -145,7 +143,9 @@ export function renderModelSel(){
   const m=state.models.find(mm=>mm.id===state.currentModel)||{};
   els.selName.textContent=state.currentModel==='auto'?'🤖 智能路由':(m.name||'选择模型');
   els.selSec.textContent=state.currentModel==='auto'?'路由':(m.canAgent?'Agent':'模型');
-  els.selGrp.textContent=state.currentModel==='auto'?'自动':(m.group||'');
+  // 分组名与类型名相同时不要重复显示（原来会渲染成 "Agent | Codex Agent | Agent"）
+  const grp=state.currentModel==='auto'?'自动':(m.group||'');
+  els.selGrp.textContent=(grp&&grp!==els.selSec.textContent)?grp:'';
   syncChModel();
 }
 

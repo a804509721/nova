@@ -86,7 +86,10 @@
     const pct = has && d.contextPct !== null && d.contextPct !== undefined ? d.contextPct : null;
     setText('nxCtxVal', pct === null ? '—' : pct + '%');
     setText('nxRingVal', pct === null ? '—' : pct);
-    setText('nxRingBigVal', pct === null ? '—' : pct + '%');
+    const ringBox = document.querySelector('.nx-ring-big');
+    if (ringBox) ringBox.classList.toggle('empty', pct === null);
+    // 没有真实用量时不要画一个空圆环配一个破折号，写清楚状态
+    setText('nxRingBigVal', pct === null ? '未统计' : pct + '%');
     setText('nxInsTokens', has
       ? ('in ' + d.usage.inTokens.toLocaleString() + ' / out ' + d.usage.outTokens.toLocaleString() + ' tokens · 真实用量')
       : '暂无真实用量记录');
@@ -123,7 +126,11 @@
      避免从桌面缩到窄屏后抽屉压住对话区。panel-hidden 由 #btnSide 切换。 */
   function bindDrawer() {
     const scrim = $('nxScrim');
-    if (scrim) scrim.onclick = () => document.body.classList.add('panel-hidden');
+    // 只处理窄屏抽屉；桌面端遮罩是给检查器浮层用的，不能顺手把侧栏关掉
+    if (scrim) scrim.onclick = () => {
+      if (window.innerWidth > 900) return;
+      document.body.classList.add('panel-hidden');
+    };
     // 模型/群聊弹层打开时：收起窄屏抽屉 + 关掉抽屉遮罩。
     // 遮罩 z-index 140 > 弹层（这里之前是 50），窄屏下会把弹层整个罩住，
     // 用户每一下都点在遮罩上 —— 表现就是"选择模型点不开"。
@@ -167,14 +174,22 @@
 
     const insBtn = $('nxInspectorBtn');
     if (insBtn) insBtn.onclick = () => {
-      const hidden = document.body.classList.toggle('nx-no-inspector');
-      insBtn.classList.toggle('on', !hidden);
+      const open = document.body.classList.toggle('ins-open');
+      insBtn.classList.toggle('on', open);
     };
     const insClose = $('nxInsClose');
     if (insClose) insClose.onclick = () => {
-      document.body.classList.add('nx-no-inspector');
+      document.body.classList.remove('ins-open');
       if (insBtn) insBtn.classList.remove('on');
     };
+    // 点遮罩关掉浮层检查器
+    const insScrim = $('nxScrim');
+    if (insScrim) insScrim.addEventListener('click', () => {
+      if (document.body.classList.contains('ins-open')) {
+        document.body.classList.remove('ins-open');
+        if (insBtn) insBtn.classList.remove('on');
+      }
+    });
 
     const setBtn = $('nxSettingsBtn');
     if (setBtn) setBtn.onclick = () => clickTab('Settings');
@@ -479,6 +494,21 @@
     document.querySelectorAll('.main > .view').forEach((v) => {
       mo.observe(v, { attributes: true, attributeFilter: ['class'] });
     });
+    /* 会话列表渲染完 / 切换会话后立刻补一次 insights。
+       首屏时 currentConvId() 还没就绪，检查器会停在「0 / — / 0」，
+       原来只能等 15s 的轮询自愈 —— 每次刷新都有 15 秒错误数据。 */
+    if (conv) {
+      let tick = null;
+      const moConv = new MutationObserver(() => {
+        if (tick) return;
+        tick = setTimeout(() => {
+          tick = null;
+          const cid = currentConvId();
+          if (cid && cid !== insightsConv) loadInsights();
+        }, 300);
+      });
+      moConv.observe(conv, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    }
     // 会话筛选框输入是本地行为，不需要刷新全局数据
     window.addEventListener('resize', schedule);
   }

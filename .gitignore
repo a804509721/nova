@@ -34,3 +34,6 @@ apps/shell/models.json.bak
 .idea/
 .DS_Store
 Thumbs.db
+
+# 本地截图/探针脚本的临时目录（不进仓库）
+.tmp/

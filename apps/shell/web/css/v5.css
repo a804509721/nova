@@ -1,0 +1,542 @@
+/* ============================================================
+   Nova 设计系统 v5 —— "Bench"
+   加载顺序：app.css → desktop.css → theme.css → 本文件（最后，权威层）
+   目标：用「面」而不是「线」建立层级。
+     旧版四层表面（#f7f8fa / #fff / #fbfcfd / #f3f5f8）对比度只有
+     1.03–1.11:1，肉眼不可辨，整页只能靠 1px 边框撑结构，所以发灰、没重点。
+     v5 把画布压深、卡片提亮，让内容以「块」的形式浮起来。
+   约束：不改任何 id / class，业务脚本零改动（仅 3 处 JS 配合见下）。
+   ============================================================ */
+
+/* ============================================================
+   1. 设计令牌
+   ============================================================ */
+:root{
+  /* --- 间距（8pt 为主，4 为半档） --- */
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:20px; --s6:24px; --s7:32px;
+
+  /* --- 字号阶梯 --- */
+  --t-cap:11px;    /* 元信息、标签（下限，不再出现 9px） */
+  --t-sm:12px;     /* 次级说明 */
+  --t-base:13.5px; /* 正文 */
+  --t-md:14px;     /* 消息正文 */
+  --t-lg:16px;     /* 区块标题 */
+  --t-xl:19px;     /* 页面标题 */
+
+  /* --- 圆角 --- */
+  --r1:8px; --r2:12px; --r3:16px; --r4:20px;
+
+  /* --- 三级阴影：只用于"浮起"的层，卡片一律最轻 --- */
+  --sh1:0 1px 3px rgba(16,24,40,.07),0 1px 2px rgba(16,24,40,.04);
+  --sh2:0 2px 8px -2px rgba(16,24,40,.10),0 1px 2px rgba(16,24,40,.05);
+  --sh3:0 16px 40px -12px rgba(16,24,40,.22),0 4px 12px -4px rgba(16,24,40,.08);
+
+  /* --- 内容列 --- */
+  --col-w:840px;    /* 对话列 */
+  --list-w:880px;   /* 列表类视图（任务/文件/技能/MCP/设置…） */
+  --gutter:24px;
+}
+
+/* ---------- 浅色（默认） ---------- */
+:root,:root[data-theme="light"]{
+  --bg:#e7ecf4;          /* 画布：压深，白卡片靠明度浮起（对比 1.19:1） */
+  --bg2:#ffffff;         /* 卡片 / 面板 / 侧栏 */
+  --bg3:#f4f7fb;         /* 凹陷：工具组、代码块、次级填充 */
+  --bg4:#dee5f0;         /* 悬浮 / 按压 */
+  --side-bg:#ffffff;
+  --panel:#ffffff;
+  --panel2:#f5f8fc;
+  --border:#dbe3ee;
+  --border-soft:#e6ecf5;
+  --border-lit:#cbd5e3;
+  --text:#111826;
+  --muted:#59636f;
+  --muted2:#6a7481;
+  --accent:#2456c7;
+  --accent2:#0a7057;
+  --violet:#6a52c9;
+  --danger:#b8353f;
+  --warn:#8a5f0b;
+  --user:#e4edfd;
+  --user-text:#14305c;
+  --accentRGB:36,86,199;
+  --accent2RGB:10,112,87;
+  --code-inline:#1b4a9e;
+  --mark-bg:rgba(240,166,35,.22);
+  --mark-text:#84560a;
+  --surface-hover:#f3f7fc;
+  --shadow:var(--sh3);
+  --shadow-sm:var(--sh1);
+  --glow:0 0 0 3px rgba(36,86,199,.13);
+  --grid:rgba(36,86,199,.04);
+}
+
+/* ---------- 深色 ---------- */
+:root[data-theme="dark-blue"]{
+  --bg:#070c13;           /* 画布压到近黑，卡片才浮得起来 */
+  --bg2:#141e2c;
+  --bg3:#1c2836;
+  --bg4:#243244;
+  --side-bg:#0b131d;
+  --panel:#141e2c;
+  --panel2:#1c2836;
+  --border:#26374d;
+  --border-soft:#1e2b3c;
+  --border-lit:#2f415c;
+  --text:#e9eef7;
+  --muted:#95a3b8;
+  --muted2:#7f8da2;
+  --accent:#5b9dff;
+  --accent2:#3ad3b6;
+  --violet:#a98bff;
+  --danger:#ff7180;
+  --warn:#f2be6a;
+  --user:#1d3f7d;
+  --user-text:#ffffff;
+  --accentRGB:91,157,255;
+  --accent2RGB:58,211,182;
+  --code-inline:#cfd8ff;
+  --mark-bg:rgba(242,190,106,.2);
+  --mark-text:#ffd27b;
+  --surface-hover:#16212f;
+  --shadow:0 20px 48px -16px rgba(0,0,0,.7);
+  --shadow-sm:0 1px 2px rgba(0,0,0,.35);
+  --glow:0 0 0 3px rgba(91,157,255,.14);
+  --grid:rgba(120,166,235,.03);
+}
+
+/* ============================================================
+   2. 基础与排版
+   ============================================================ */
+body{
+  background:var(--bg);color:var(--text);
+  font-size:var(--t-base);line-height:1.6;letter-spacing:0;
+  font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+}
+body::before{content:none}            /* 去掉顶部的光晕，它只让上半屏发脏 */
+kbd{font-size:10px;border:1px solid var(--border);background:var(--bg3);
+  color:var(--muted2);border-radius:5px;padding:1px 5px;line-height:1.5}
+
+/* 等宽只留给代码与工具名，不再拿它做全站元信息 */
+.mono,.cp-title,.menu-group,.nx-ins-label,.cmeta,.meta,
+.msg.asst .hd,.nx-kv b,.chg-st,.nx-act-item span{font-variant-numeric:tabular-nums}
+
+/* ============================================================
+   3. 骨架
+   ============================================================ */
+.app{height:100dvh!important;background:var(--bg);position:relative;z-index:auto}
+/* 关键：.app 一旦带 z-index 就形成层叠上下文，body 下的 .nx-scrim(140) 会整体压过
+   .app 里的所有内容 —— 手机侧栏抽屉(160)因此被遮罩的 backdrop-blur 糊掉。 */
+
+.main{background:var(--bg)}
+
+/* 检查器不再占布局宽度：改成右侧浮层抽屉，内容列因此拿到全部宽度 */
+:root{--nx-ins-w:0px}
+.main > .view,.main > .view#viewChat{right:0!important;background:transparent}
+.view.active{display:flex}
+
+/* ============================================================
+   4. 侧栏
+   ============================================================ */
+.convpanel.glass-panel{
+  width:264px;background:var(--side-bg);
+  border-right:1px solid var(--border);box-shadow:none;
+}
+.cp-head{padding:var(--s4) var(--s4) var(--s3);border-bottom:1px solid var(--border-soft)}
+.cp-mark{width:30px;height:30px;border-radius:9px;font-size:15px;
+  background:linear-gradient(155deg,#3d7ae4,#1c4fb0);
+  box-shadow:0 2px 6px rgba(var(--accentRGB),.3)}
+.cp-name{font-size:15px;font-weight:700;letter-spacing:.2px}
+
+/* 模型选择器：一行读得完，不再出现 "Agent | Codex Agent | Agent" */
+.cp-model{padding:var(--s3) var(--s4);border-bottom:1px solid var(--border-soft);gap:var(--s2)}
+.cp-model .sel{height:36px;border-radius:var(--r1);background:var(--bg3);
+  border:1px solid transparent;padding:0 var(--s3)}
+.cp-model .sel:hover{background:var(--bg4);border-color:var(--border)}
+.cp-model .sel .sec{font-family:inherit;font-size:10px;font-weight:700;letter-spacing:.3px;
+  color:var(--accent);border-right:1px solid var(--border);padding-right:8px;text-transform:none}
+.cp-model .sel .mname{font-size:12.5px;font-weight:600}
+.cp-model .sel .grp{font-size:11px;color:var(--muted2)}
+.cp-model .iconbtn{width:36px;height:36px;border-radius:var(--r1);
+  background:var(--bg3);border:1px solid transparent;color:var(--accent)}
+.cp-model .iconbtn:hover{background:var(--bg4);border-color:var(--border)}
+
+.nx-side-search{margin:0 var(--s4) var(--s3);height:34px;border-radius:var(--r1);
+  background:var(--bg3);border:1px solid transparent}
+.nx-side-search:focus-within{background:var(--bg2);border-color:rgba(var(--accentRGB),.45);box-shadow:var(--glow)}
+.nx-side-search input{font-size:12px!important}
+
+/* 会话列表 */
+.sidelist{padding:0 var(--s2) var(--s2);
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 18px),transparent);
+  mask-image:linear-gradient(to bottom,#000 calc(100% - 18px),transparent)}
+.convitem{padding:10px var(--s3);border-radius:10px;border:1px solid transparent;margin-bottom:2px}
+.convitem:hover{background:var(--bg3);border-color:transparent}
+.convitem.active{background:var(--bg2);border-color:var(--border);box-shadow:var(--sh1)}
+.convitem.active::before{left:0;top:50%;transform:translateY(-50%);height:18px;width:3px;border-radius:0 3px 3px 0}
+/* 会话项：标题占满一行，模型/状态下沉到元信息行 —— 原来标签和标题抢位置，标题只剩 10 个字 */
+.convitem .ctitle{display:block;font-size:12.5px;font-weight:600;line-height:1.5;
+  white-space:nowrap;overflow:hidden}
+.convitem .ctitle .ct-t{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.convitem .cmeta{display:flex;align-items:center;gap:6px;min-width:0;margin-top:4px;
+  font-family:inherit;font-size:11px;color:var(--muted2);line-height:1.5;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.convitem .cmeta .cm-dot{color:var(--muted2);opacity:.5;flex:0 0 auto}
+.convitem .cmodel,.convitem .cgroup{font-family:inherit;font-size:10px;font-weight:600;
+  letter-spacing:.2px;padding:1px 6px;border-radius:5px;white-space:nowrap;flex:0 0 auto}
+.convitem .sbadge{flex:0 0 auto}
+.convitem .del{width:22px;height:22px;border-radius:6px;font-size:14px}
+
+/* 视图导航：7 项竖排要吃掉 259px（侧栏的 29%），改成 4 列图标网格 → 128px */
+.cp-nav{
+  display:grid;grid-template-columns:repeat(4,1fr);gap:2px;
+  padding:var(--s2);border-top:1px solid var(--border-soft);
+}
+.cp-nav .tabitem{
+  flex-direction:column;justify-content:center;gap:3px;
+  height:52px;padding:0;border-radius:10px;border:1px solid transparent;
+}
+.cp-nav .tabitem svg{width:18px;height:18px;stroke-width:1.6}
+.cp-nav .tabitem span{font-size:10.5px;font-weight:600;letter-spacing:.2px;line-height:1}
+.cp-nav .tabitem:hover{background:var(--bg3);color:var(--text)}
+.cp-nav .tabitem.on{background:rgba(var(--accentRGB),.09);color:var(--accent);border-color:rgba(var(--accentRGB),.16)}
+.cp-nav .tabitem.on::before{content:none}
+
+.cp-foot{padding:var(--s2) var(--s3);border-top:1px solid var(--border-soft);gap:2px}
+.cp-foot .railitem,.cp-foot .nx-tb-icon{width:30px;height:30px;border-radius:8px}
+
+/* ============================================================
+   5. 顶栏
+   ============================================================ */
+/* 标题与内容列左边界对齐：容器撑满（保留分隔线），内边距用内容列公式 */
+.chathead.glass-head{
+  height:52px;padding:0 max(var(--gutter),calc((100% - var(--col-w))/2 + var(--gutter)));
+  background:var(--bg2);border-bottom:1px solid var(--border);
+  backdrop-filter:none;box-shadow:none;
+}
+.chathead .iconbtn{width:30px;height:30px;flex:0 0 30px;border-radius:8px}
+.chathead .iconbtn:hover{background:var(--bg3);border-color:transparent}
+.nx-ch-title{font-size:14px;font-weight:650;flex:1 1 auto;min-width:0;max-width:none;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch-model{height:26px;border-radius:7px;border:1px solid var(--border);background:var(--bg2);
+  color:var(--muted);font-size:11.5px;padding:0 8px;max-width:170px}
+.ch-model:hover{border-color:var(--border-lit);color:var(--text)}
+.status{border:1px solid var(--border-soft);background:var(--bg3);font-size:11px;padding:4px 10px}
+.dot{width:6px;height:6px}
+
+/* ============================================================
+   6. 消息流：结论浮起，过程沉降
+   ============================================================ */
+#msgs{
+  max-width:var(--col-w);margin:0 auto;
+  padding:var(--s6) var(--gutter) var(--s5);
+  gap:var(--s3);scroll-behavior:smooth;
+}
+#msgs > *{flex-shrink:0}
+
+/* 用户：低调气泡，不抢视线 */
+#msgs .msg.user,#msgs .msg.me{
+  align-self:flex-end;max-width:78%;
+  background:var(--user);color:var(--user-text);
+  border:1px solid rgba(var(--accentRGB),.14);
+  border-radius:var(--r3) var(--r3) 6px var(--r3);
+  padding:10px var(--s4);box-shadow:var(--sh1);
+  font-size:var(--t-md);
+}
+#msgs .msg.user .hd{font-family:inherit;font-size:10.5px;font-weight:600;
+  letter-spacing:.2px;color:var(--muted);margin-bottom:4px}
+
+/* 助手：白色卡片 + 最轻阴影 → 从画布上浮起来，形成可扫读的块 */
+#msgs .msg.asst{
+  align-self:stretch;max-width:100%;
+  background:var(--bg2);border:1px solid var(--border-soft);
+  border-radius:var(--r3);box-shadow:var(--sh1);
+  padding:var(--s4) 18px;font-size:var(--t-md);
+}
+#msgs .msg.asst .hd{font-family:inherit;font-size:11px;font-weight:600;letter-spacing:.2px;
+  color:var(--muted2);margin-bottom:8px;gap:6px;opacity:1}
+#msgs .msg.asst .hd .m{color:var(--accent);background:transparent;padding:0;font-weight:650}
+#msgs .msg.asst .hd::before{width:5px;height:5px}
+#msgs .msg.asst .at{line-height:1.78}
+
+/* 过程话术：降权但不至于看不清 */
+#msgs .msg.asst.interim{opacity:.72;background:var(--bg3);border-style:dashed;box-shadow:none}
+
+/* 工具组：凹陷、无阴影 → 与上方结论形成层次差 */
+.msg.toolgroup{
+  align-self:stretch;background:var(--bg3);
+  border:1px solid var(--border-soft);box-shadow:none;
+  border-radius:var(--r2);margin:0;
+}
+.msg.toolgroup .tg-head{padding:8px var(--s3);color:var(--muted);font-size:12px;gap:8px}
+.msg.toolgroup .tg-head:hover{background:var(--bg4);color:var(--text)}
+.msg.toolgroup .tg-count{font-weight:600}
+.msg.toolgroup .tg-kinds{font-size:10.5px;opacity:.8;color:var(--muted2)}
+.msg.toolgroup .tg-body{padding:0 var(--s2) var(--s2)}
+.msg.toolgroup .tg-body .msg.toolcard{border-top:1px solid var(--border-soft);background:transparent}
+
+/* 裸工具行 / 沙箱降级这类提示：给一条能读的窄条，别让它们悬在消息流里 */
+#msgs .msg.tool{
+  align-self:stretch;background:var(--bg3);border:1px solid var(--border-soft);
+  border-left:2px solid var(--warn);border-radius:var(--r1);
+  padding:8px 12px;font-family:var(--mono);font-size:11.5px;line-height:1.6;color:var(--muted);
+}
+.msg.toolcard{background:var(--bg2);border:1px solid var(--border-soft);border-radius:var(--r2);
+  box-shadow:none}
+.msg.toolcard .tc-head{padding:8px var(--s3);font-size:11.5px}
+.msg.toolcard .tc-name{font-size:11.5px;font-weight:650;font-family:var(--mono)}
+.msg.toolcard .tc-sum{font-family:var(--mono);font-size:11px}
+.msg.toolcard .tc-body{padding:var(--s3);border-top:1px solid var(--border-soft)}
+.msg.toolcard .tc-pre{background:var(--bg3);border:1px solid var(--border-soft);
+  border-radius:var(--r1);font-size:11px;line-height:1.65}
+
+/* 系统提示、错误、计划 */
+#msgs .msg.sys{background:transparent;border:0;color:var(--muted2);font-size:11.5px;
+  padding:var(--s2) var(--s4);border-radius:0}
+#msgs .msg.error{align-self:stretch;max-width:100%;text-align:left;
+  background:rgba(184,53,63,.06);border:1px solid rgba(184,53,63,.2);
+  border-radius:var(--r2);padding:var(--s3) var(--s4);font-size:12.5px}
+
+/* Markdown 正文 */
+.msg .at{line-height:1.78}
+.msg .at p{margin:0 0 10px}
+.msg .at h1,.msg .at h2,.msg .at h3{border-bottom:1px solid var(--border-soft);
+  padding-bottom:6px;margin:var(--s4) 0 10px;letter-spacing:0}
+.msg .at h1{font-size:var(--t-xl)}
+.msg .at h2{font-size:var(--t-lg)}
+.msg .at h3{font-size:var(--t-md)}
+.msg .at :not(pre)>code{font-family:var(--mono);font-size:12px;
+  background:rgba(var(--accentRGB),.07);color:var(--code-inline);
+  border:1px solid rgba(var(--accentRGB),.12);border-radius:5px;padding:1.5px 6px}
+.msg .at pre,.at pre{background:var(--bg3)!important;border:1px solid var(--border)!important;
+  border-radius:var(--r2)!important;font-size:12px!important;line-height:1.7!important;
+  padding:14px var(--s4)!important;margin:var(--s3) 0!important}
+.msg .at pre code{font-size:12px!important}
+.msg .at blockquote{border-left:2px solid var(--border-lit);color:var(--muted);
+  padding:2px 0 2px 14px;margin:var(--s3) 0;background:transparent}
+.msg .at table{border-collapse:separate;border-spacing:0;width:100%;margin:var(--s3) 0;
+  font-size:12.5px;border:1px solid var(--border);border-radius:var(--r1);overflow:hidden}
+.msg .at th,.msg .at td{border:0;border-bottom:1px solid var(--border-soft);
+  padding:8px 12px;text-align:left}
+.msg .at th{background:var(--bg3);font-weight:650}
+.msg .at tr:last-child td{border-bottom:0}
+.msg .meta,.cmeta{font-family:inherit;font-size:10.5px;color:var(--muted2);margin-top:10px}
+
+/* ============================================================
+   7. 输入区：一个盒子，一条基线
+   ============================================================ */
+.composer{background:transparent;padding:var(--s2) 0 var(--s4);
+  padding-left:max(var(--gutter),calc((100% - var(--col-w))/2 + var(--gutter)));
+  padding-right:max(var(--gutter),calc((100% - var(--col-w))/2 + var(--gutter)))}
+.inputbar{
+  display:flex;align-items:flex-end;gap:var(--s2);
+  background:var(--bg2);border:1px solid var(--border);
+  border-radius:var(--r3);box-shadow:var(--sh2);
+  padding:var(--s2) var(--s2) var(--s2) var(--s3);
+  backdrop-filter:none;
+}
+.inputbar:focus-within{border-color:rgba(var(--accentRGB),.5);box-shadow:var(--sh2),var(--glow)}
+.inputwrap{
+  flex:1;min-width:0;min-height:0;display:flex;align-items:flex-end;flex-wrap:nowrap;
+  gap:2px;background:transparent;border:0;box-shadow:none;padding:0;border-radius:0;
+}
+.inputwrap:focus-within{box-shadow:none;border:0}
+.inputwrap textarea{
+  order:-1;flex:1 1 auto;min-width:0;min-height:36px;max-height:180px;
+  padding:7px 4px;margin:0;font-size:var(--t-md);line-height:1.6;
+  background:transparent;border:0;outline:none;resize:none;
+}
+.inputwrap .iconbtn{width:30px;height:30px;border-radius:8px;flex:0 0 30px;margin-bottom:2px}
+#send{width:38px;height:38px;flex:0 0 38px;border-radius:12px;background:var(--accent);
+  box-shadow:0 2px 6px rgba(var(--accentRGB),.3)}
+#send:hover{background:#1c48ad}
+#send:disabled{background:var(--bg4);color:var(--muted2);box-shadow:none}
+#send svg{width:17px;height:17px}
+
+.nx-composer-foot{padding:var(--s2) 2px 0}
+.nx-pill{height:26px;border-radius:99px;border:1px solid var(--border);background:var(--bg2);
+  font-size:11px;color:var(--muted)}
+.discussbar{margin:0;border:1px solid var(--border);border-radius:var(--r2);
+  background:var(--bg2);margin-bottom:var(--s2)}
+.imgpreview{background:transparent;border:0}
+
+/* ============================================================
+   8. 检查器：右侧浮层抽屉（不再挤压内容列）
+   ============================================================ */
+.nx-inspector{
+  position:fixed;top:0;right:0;bottom:0;width:320px;z-index:190;
+  display:flex;flex-direction:column;background:var(--bg2);
+  border-left:1px solid var(--border);box-shadow:var(--sh3);
+  transform:translateX(103%);transition:transform .24s var(--ease);
+}
+body.ins-open .nx-inspector{transform:none}
+/* 桌面端点击面板外区域关闭 */
+body.ins-open .nx-scrim{display:block;position:fixed;inset:0;z-index:189;
+  background:rgba(17,24,39,.16);backdrop-filter:blur(1px)}
+.nx-ins-head{height:52px;padding:0 var(--s4);border-bottom:1px solid var(--border);
+  font-family:inherit;font-size:12px;font-weight:650;letter-spacing:.2px;
+  text-transform:none;color:var(--text)}
+.nx-ins-sec{padding:var(--s4);border-bottom:1px solid var(--border-soft)}
+.nx-ins-label{font-family:inherit;font-size:11px;font-weight:650;letter-spacing:.2px;
+  text-transform:none;color:var(--muted);margin-bottom:10px}
+.nx-ins-label::before{width:3px;height:11px;border-radius:2px}
+.nx-ins-title{font-size:13.5px;font-weight:650;margin-bottom:var(--s3)}
+.nx-kv{font-size:12px;padding:8px 0}
+.nx-kv b{font-family:inherit;font-size:12px;font-weight:650;max-width:180px}
+.nx-ins-note{font-family:inherit;font-size:11px;line-height:1.7}
+.nx-act-item span{font-family:inherit;font-size:11px}
+.nx-act-item{padding:7px 10px;background:var(--bg3);border-radius:var(--r1)}
+
+/* theme.css 在 ≤1200 把入口按钮藏了；v5 把检查器改成浮层后，
+   901–1200 这段也应该能打开（原来这个宽度直接没有上下文面板） */
+@media (min-width:901px){#nxInspectorBtn{display:grid}}
+
+/* 空态：0% 时不要画一个空圆环配一个破折号 */
+.nx-ring-big.empty .nx-ring-fg{stroke-dasharray:207.35;stroke-dashoffset:207.35}
+.nx-ring-big.empty .nx-ring-big-val b{font-size:12px;color:var(--muted2);font-weight:600}
+.nx-ring-big.empty .nx-ring-big-val span{display:none}
+
+/* ============================================================
+   9. 通用视图 / 列表 / 卡片 / 表单
+   ============================================================ */
+/* 列表类视图的内容列。desktop.css 用 `#viewTasks .tasklist{margin-left:20px}`
+   这类 id+class 选择器把边距钉死了，单写 .tasklist 会被压过，必须带 id。 */
+.sidehead,#viewTasks .sidehead,#viewSkills .sidehead,#viewMcp .sidehead,
+#viewApps .sidehead,#viewMemory .sidehead,#viewFiles .sidehead,
+#viewSettings .sidehead{
+  height:56px;border-bottom:1px solid var(--border);background:var(--bg2);
+  padding:0 max(var(--gutter),calc((100% - var(--list-w))/2 + var(--s6)));
+}
+.sidehead h2{font-size:var(--t-lg);font-weight:680;letter-spacing:0}
+
+#viewTasks .tasklist,#viewMemory .memlist,#viewMemory .searchlist,
+#viewSkills .skillviewlist,#viewMcp .mcpviewlist,#viewFiles .filelist,#viewApps .appsgrid,
+.tasklist,.memlist,.searchlist,.skillviewlist,.mcpviewlist,.filelist,.appsgrid{
+  width:100%;max-width:var(--list-w);margin-left:auto!important;margin-right:auto!important;
+  padding:var(--s5) var(--s6);
+}
+#viewMemory .memsec{
+  width:100%;max-width:var(--list-w);margin-left:auto!important;margin-right:auto!important;
+  padding:var(--s5) var(--s6) 0;
+}
+#viewFiles .projbar,#viewFiles .filehead,
+#viewSkills .view-search{
+  padding-left:max(var(--gutter),calc((100% - var(--list-w))/2 + var(--s6)));
+  padding-right:max(var(--gutter),calc((100% - var(--list-w))/2 + var(--s6)));
+}
+
+.card,.taskcard,.appcard,.mcprow,.projitem,.tpl-item,.mem-item,.search-item,
+.skillrow,.svc-row,.cronbox,.runitem,.menu-item{
+  background:var(--bg2);border:1px solid var(--border-soft);border-radius:var(--r2);
+  box-shadow:var(--sh1);transition:border-color .15s,box-shadow .15s,transform .15s;
+}
+.card:hover,.taskcard:hover,.appcard:hover,.mcprow:hover,.projitem:hover,.tpl-item:hover,
+.mem-item:hover,.search-item:hover,.skillrow:hover,.svc-row:hover{
+  border-color:var(--border-lit);box-shadow:var(--sh2)}
+.menu-item:hover{background:var(--bg2);border-color:var(--border-lit);box-shadow:var(--sh2);transform:none}
+/* 设置页原来 max-width:640 却靠左，右侧空出 500px；统一进列表列宽体系 */
+.settingsmenu,#settingsPage{max-width:var(--list-w);margin-left:auto!important;margin-right:auto!important;
+  width:100%;padding-left:var(--s6);padding-right:var(--s6)}
+.menu-group{font-family:inherit;font-size:11px;font-weight:700;letter-spacing:.6px;
+  text-transform:none;color:var(--muted2);margin:var(--s5) 4px var(--s2)}
+.menu-item .mi{border-radius:9px;background:rgba(var(--accentRGB),.08);color:var(--accent)}
+.menu-item .mt{font-size:13px;font-weight:650}
+.menu-item .md{font-size:11.5px;color:var(--muted2);margin-top:2px}
+
+input[type=text],input[type=number],input[type=password],input[type=search],textarea,select{
+  background:var(--bg2);border:1px solid var(--border);border-radius:var(--r1);
+  color:var(--text);padding:9px var(--s3);font-size:12.5px;
+}
+.newbtn,.btn-primary,.savebtn,.memadd button,.tpl-btn,.tk-btn{
+  border-radius:var(--r1);font-size:11.5px;font-weight:620;padding:7px 13px}
+.newbtn{background:rgba(var(--accentRGB),.07);color:var(--accent);border:1px solid rgba(var(--accentRGB),.2)}
+.btn-primary{background:var(--accent);color:#fff}
+.iconbtn{border-radius:var(--r1)}
+
+.sheetpanel,.modalpanel,.notifpanel{border-radius:var(--r3);border:1px solid var(--border);box-shadow:var(--sh3)}
+.sheethead,.modalhead,.notifhead{padding:var(--s4) var(--s5);border-bottom:1px solid var(--border-soft)}
+.sheethead h3,.modalhead h3,.notifhead h3{font-size:var(--t-lg);font-weight:680}
+.sheetbody,.modalbody,.notifbody{padding:var(--s4) var(--s5)}
+.sheetopt{border-radius:var(--r1)}
+.modalfoot{padding:var(--s3) var(--s5);border-top:1px solid var(--border-soft)}
+.modal,.sheet{background:rgba(11,16,26,.42);backdrop-filter:blur(3px)}
+
+/* 空状态 */
+.empty{color:var(--muted2);font-size:12.5px;line-height:1.8;padding:var(--s7) var(--s4)}
+.empty .eico{font-size:34px;opacity:.7;margin-bottom:var(--s3)}
+
+/* 命令面板 */
+.nx-pal-panel{border-radius:var(--r3);box-shadow:var(--sh3)}
+.nx-pal-item{border-radius:var(--r1)}
+.nx-pal-foot{font-family:inherit;font-size:11px}
+
+/* 终端抽屉 */
+#viewTerm.active{border-radius:var(--r2);box-shadow:var(--sh3);border:1px solid var(--border)}
+
+/* ============================================================
+   10. 响应式
+   ============================================================ */
+@media (max-width:1280px){
+  .convpanel.glass-panel{width:248px}
+  /* 248px 下 "Agent" 类型片把模型名挤成 "Codex Ag…"，类型本身不提供信息，让位给名字 */
+  .cp-model .sel .sec{display:none}
+  :root{--col-w:800px;--list-w:840px;--gutter:20px}
+}
+@media (max-width:1100px){
+  :root{--col-w:100%;--list-w:100%;--gutter:18px}
+  #msgs{max-width:none}
+}
+/* ≤900：侧栏抽屉（沿用既有交互，只调尺寸与层级） */
+@media (max-width:900px){
+  .convpanel.glass-panel{
+    position:fixed;left:0;top:0;bottom:0;width:282px;max-width:86vw;z-index:160;
+    display:flex;transform:translateX(-102%);transition:transform .22s var(--ease);
+    box-shadow:8px 0 32px rgba(16,24,40,.16);border-right:1px solid var(--border);
+  }
+  body.panel-hidden .convpanel.glass-panel{display:flex;transform:translateX(-102%)}
+  body:not(.panel-hidden) .convpanel.glass-panel{transform:none}
+  body:not(.panel-hidden) .nx-scrim{display:block;position:fixed;inset:0;z-index:140;
+    background:rgba(17,24,39,.34)}
+  body.ins-open .nx-scrim{display:none!important}
+  .main > .view{right:0!important}
+  .nx-side-foot{display:none}
+  .nx-inspector{width:min(340px,88vw)}
+  #btnSideM{display:grid!important}
+}
+
+/* 手机：只保可用性硬伤 —— 图标被压扁、标题只剩 5 个字 */
+@media (max-width:640px){
+  html{--gutter:14px}
+  .chathead.glass-head{height:48px;padding:0 var(--gutter);gap:8px}
+  /* 关键：两个图标固定 30px，不允许被 flex 压缩（原来被压到 17×30） */
+  .chathead .iconbtn{width:32px;height:32px;flex:0 0 32px}
+  .nx-ch-title{flex:1 1 auto;min-width:0;font-size:13.5px}
+  .ch-model{display:none}                    /* 模型在抽屉里选，别占 141px */
+  .status{padding:3px 8px;font-size:10.5px;gap:5px}
+  .status #stat{max-width:52px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  #msgs{padding:var(--s4) var(--gutter) var(--s3);gap:var(--s3)}
+  #msgs .msg.asst{padding:var(--s3) 14px;border-radius:var(--r2)}
+  #msgs .msg.user{max-width:88%;padding:9px 13px}
+  .msg .at h1{font-size:17px}
+
+  .composer{padding-bottom:calc(var(--s3) + env(safe-area-inset-bottom,0px))}
+  .inputbar{border-radius:var(--r3);padding:6px 6px 6px 12px}
+  /* 输入框内 4 个图标在手机上挤成一排，收成可换行的小组，触控区补到 36px */
+  .inputwrap{flex-wrap:wrap}
+  .inputwrap .iconbtn{width:36px;height:36px;flex:0 0 36px;margin-bottom:0}
+  .inputwrap textarea{min-height:32px;font-size:13.5px;flex:1 1 100%}
+  #send{width:40px;height:40px;flex:0 0 40px}
+  .nx-composer-foot{display:none}
+
+  .sidehead{height:48px;padding:0 var(--gutter)}
+  .tasklist,.memlist,.searchlist,.skillviewlist,.mcpviewlist,.filelist,.appsgrid{padding:var(--s4)}
+  .memsec{padding:var(--s4) var(--gutter) 0}
+  .nx-ins-sec{padding:var(--s4)}
+}
+
+/* 极窄屏：状态只留圆点，避免标题被挤掉 */
+@media (max-width:340px){
+  .status #stat{display:none}
+  .status{padding:5px 8px}
+}
