@@ -306,11 +306,28 @@ select { cursor: pointer; }
 
 /* ============================================================
    5. 消息
+
+   布局规则（对齐主流 IM/对话产品）：
+     · 内容列本身居中（desktop.css 里 #msgs 的 margin:0 auto + max-width）
+     · 用户消息**靠右**，气泡 max-width 78%
+     · AI 回复**平铺左对齐**，占满内容列，不画气泡
+   坑：之前这里写的是 .msg{margin:0 auto} + .msg.user{margin-left:auto;margin-right:auto}，
+   在 flex 列里左右 auto 外边距会平分剩余空间 → 每条消息都被居中，
+   用户气泡也不靠右，看起来就是"我发的在中间、回复往两边扩"。
+   所以：竖直方向只留下间距，水平方向一律不许 auto（靠右由 margin-left:auto 单独决定）。
    ============================================================ */
 #msgs { padding: var(--s-6) var(--s-7) var(--s-8); }
 
-.msg { margin: 0 auto var(--s-7); max-width: 780px; }
-.msg.asst { color: var(--text); }
+.msg {
+  /* 竖直间距统一交给 #msgs 的 gap：这里再给 margin-bottom 会和 gap 叠加，
+     消息之间变成 18+32=50px，看着空得莫名其妙。 */
+  margin: 0;
+  max-width: 100%;
+}
+.msg.asst {
+  color: var(--text);
+  align-self: stretch;   /* AI 平铺：宽度跟内容列一致，左对齐 */
+}
 .msg.asst .hd { margin-bottom: var(--s-2); }
 .msg.asst .hd .av {
   width: 22px; height: 22px; border-radius: var(--r-sm);
@@ -325,17 +342,16 @@ select { cursor: pointer; }
 }
 .msg.asst .at { font-size: var(--fs-5); line-height: var(--lh-body); color: var(--text); }
 
-/* 用户消息：右侧强调色淡底气泡 */
+/* 用户消息：右侧气泡（margin-left:auto 才是在 flex 列里靠右的正确写法） */
 .msg.user {
-  justify-content: flex-end;
+  align-self: flex-end;
   background: var(--user);
   color: var(--user-text) !important;
   border: 1px solid color-mix(in srgb, var(--user) 70%, var(--border));
   border-radius: var(--r-lg);
   padding: var(--s-4) var(--s-5);
   max-width: 78%;
-  margin-left: auto;
-  margin-right: auto;
+  margin: 0 0 0 auto;   /* 左 auto → 靠右；其余为 0（间距由 #msgs 的 gap 管） */
   font-size: var(--fs-5);
   line-height: 1.6;
   white-space: pre-wrap;
@@ -462,10 +478,10 @@ select { cursor: pointer; }
   color: var(--danger);
 }
 
-/* 运行过程折叠块 */
+/* 运行过程折叠块：跟 AI 消息同宽（左对齐铺满内容列），不再单独居中 780 */
 .runlog {
-  margin: 0 auto var(--s-6);
-  max-width: 780px;
+  margin: 0;
+  max-width: 100%;
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--bg2);
@@ -500,8 +516,8 @@ select { cursor: pointer; }
 
 /* 失败收尾条 */
 .runfail {
-  margin: 0 auto var(--s-6);
-  max-width: 780px;
+  margin: 0;
+  max-width: 100%;
   padding: var(--s-3) var(--s-4);
   border: 1px solid color-mix(in srgb, var(--danger) 32%, var(--border));
   border-left: 3px solid var(--danger);
@@ -543,10 +559,17 @@ select { cursor: pointer; }
 /* ============================================================
    8. 输入区（composer）
    ============================================================ */
-.composer { padding: 0 var(--s-7) var(--s-5); }
-.inputbar {
-  max-width: 780px;
+.composer {
+  /* 与 #msgs 同宽同边距：输入框左右边缘必须和消息列严丝合缝，
+     否则宽屏下"消息在 840 的列里、输入框在另一个宽度里"，看起来就是歪的。 */
+  max-width: 840px;
   margin: 0 auto;
+  padding: 0 var(--s-7) var(--s-5);
+  box-sizing: border-box;
+}
+.inputbar {
+  max-width: 100%;
+  margin: 0;
   gap: var(--s-2);
   align-items: flex-end;
 }
