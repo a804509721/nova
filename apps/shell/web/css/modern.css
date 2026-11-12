@@ -316,7 +316,11 @@ select { cursor: pointer; }
    用户气泡也不靠右，看起来就是"我发的在中间、回复往两边扩"。
    所以：竖直方向只留下间距，水平方向一律不许 auto（靠右由 margin-left:auto 单独决定）。
    ============================================================ */
-#msgs { padding: var(--s-6) var(--s-7) var(--s-8); }
+#msgs {
+  max-width: var(--chat-col);
+  margin: 0 auto;
+  padding: var(--s-6) var(--chat-gutter) var(--s-8);
+}
 
 .msg {
   /* 竖直间距统一交给 #msgs 的 gap：这里再给 margin-bottom 会和 gap 叠加，
@@ -558,18 +562,29 @@ select { cursor: pointer; }
 
 /* ============================================================
    8. 输入区（composer）
+
+   分工必须清楚：
+     · .composer —— 只负责"整行"：背景、上分隔线，必须铺满整个聊天区宽度
+     · .inputbar —— 只负责"内容列"：收窄到与 #msgs 内容列同宽并居中
+   踩过的坑：把 max-width 设在 .composer 上，背景带跟着缩到 840，两侧露出页面底色，
+   底部分隔线也变成半截 —— 看着就是"输入区一格一格的，很怪"。
    ============================================================ */
+:root {
+  /* 消息列与输入列共用同一组尺寸，改一处两边一起动 */
+  --chat-col: 840px;
+  --chat-gutter: var(--s-7);
+}
+
 .composer {
-  /* 与 #msgs 同宽同边距：输入框左右边缘必须和消息列严丝合缝，
-     否则宽屏下"消息在 840 的列里、输入框在另一个宽度里"，看起来就是歪的。 */
-  max-width: 840px;
-  margin: 0 auto;
-  padding: 0 var(--s-7) var(--s-5);
-  box-sizing: border-box;
+  padding: 0 var(--chat-gutter) var(--s-5);
+  border-top: 1px solid var(--border);
 }
 .inputbar {
-  max-width: 100%;
-  margin: 0;
+  /* 内容列：与 #msgs 的可视宽度严格相等（840 - 左右留白） */
+  width: 100%;
+  max-width: calc(var(--chat-col) - 2 * var(--chat-gutter));
+  margin: 0 auto;
+  border-top: 0;          /* 分隔线由 .composer 画，这里不能再画一条 */
   gap: var(--s-2);
   align-items: flex-end;
 }
@@ -578,11 +593,15 @@ select { cursor: pointer; }
   padding: var(--s-2) var(--s-2) var(--s-2) var(--s-3);
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
-  background: var(--bg2);
+  /* --bg3 的语义就是"输入框底"（见 tokens.css 注释）。用 --bg2 会和输入栏底色
+     同成一片白，只剩一圈极浅细边，看着像没有输入框。 */
+  background: var(--bg3);
   box-shadow: var(--shadow-sm);
-  transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease),
+              box-shadow var(--dur-fast) var(--ease);
 }
 .inputwrap:focus-within {
+  background: var(--bg2);          /* 聚焦回到阅读面白底，边界交给高亮边框 */
   border-color: rgba(var(--accentRGB), .5);
   box-shadow: var(--glow), var(--shadow-sm);
 }
