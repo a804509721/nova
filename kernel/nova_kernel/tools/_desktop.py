@@ -99,6 +99,37 @@ def _kill_tree(pid: int) -> None:
         pass
 
 
+def _writable_tmp() -> str | None:
+    """找一个真的能写的临时目录给 PowerShell 用。
+
+    为什么要它：UIA 辅助类要 Add-Type 编译 C#，PowerShell 会把中间产物写到 TEMP。
+    受限环境里用户 TEMP（C:\\Users\\xxx\\AppData\\Local\\Temp）可能不可写，
+    于是整条桌面链路直接失败在 "Access to the path '...\\psXXXX.tmp' is denied" ——
+    错误信息完全指不到真正原因。优先用工作区内的 .nova/tmp（内核 cwd 就是工作区），
+    系统 TEMP 只在确实可写时才用。
+    """
+    candidates = [os.environ.get("NOVA_TMP_DIR")]
+    try:
+        candidates.append(os.path.join(os.getcwd(), ".nova", "tmp"))
+    except Exception:  # noqa: BLE001
+        pass
+    candidates.append(os.environ.get("TEMP"))
+    candidates.append(os.environ.get("TMP"))
+    for cand in candidates:
+        if not cand:
+            continue
+        try:
+            os.makedirs(cand, exist_ok=True)
+            probe = os.path.join(cand, f".nova-w-{os.getpid()}")
+            with open(probe, "w", encoding="utf-8") as fh:
+                fh.write("x")
+            os.remove(probe)
+            return cand
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
 def run_ps(script: str, timeout: int = PS_TIMEOUT, env: dict[str, str] | None = None) -> str:
     """执行一段 PowerShell，返回 stdout；非零退出/超时抛 RuntimeError。
 
@@ -112,9 +143,13 @@ def run_ps(script: str, timeout: int = PS_TIMEOUT, env: dict[str, str] | None = 
     if not exe:
         raise RuntimeError("找不到 PowerShell（pwsh / powershell 都不在），无法执行桌面操作")
     encoded = base64.b64encode((_PS_WRAP + script).encode("utf-16-le")).decode("ascii")
-    full_env = None
+    # 环境总是显式构造：TMP/TEMP 要指向确实可写的位置，否则 Add-Type 编译失败
+    full_env = {k: str(v) for k, v in os.environ.items()}
+    tmp = _writable_tmp()
+    if tmp:
+        full_env["TMP"] = tmp
+        full_env["TEMP"] = tmp
     if env:
-        full_env = {k: str(v) for k, v in os.environ.items()}
         full_env.update({k: str(v) for k, v in env.items()})
 
     proc = subprocess.Popen(
