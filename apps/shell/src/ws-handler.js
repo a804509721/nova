@@ -5,6 +5,7 @@
 // 外挂服务 WS 升级转发已插件化（plugins/proxies 的 handleUpgrade，经 setPlugins 注入）
 // ============================================================
 const { WebSocketServer } = require('ws');
+const { withPersona } = require('./persona');
 
 module.exports = function createWsHandler({ config, store, models, skills, planner, agents, llm, utils, terminal, orchestrator }) {
   const { safeSend, findDanger, readJson } = utils;
@@ -90,7 +91,10 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         let full = '';
         let used = null;
         try {
-          await llm.streamOpenAIChat(modelCfg, messages, delta => { full += delta; safeSend(ws, { type: 'delta', text: delta }); },
+          // 纯对话也要有"你是谁"：不注入 system 的话，模型按训练身份回答
+          // 「我是 DeepSeek…」，Nova 的人设当场消失（用户实测反馈）。
+          const chatMsgs = withPersona(messages, { config, store });
+          await llm.streamOpenAIChat(modelCfg, chatMsgs, delta => { full += delta; safeSend(ws, { type: 'delta', text: delta }); },
             rec => { used = recordUsage(convId, modelCfg, rec); });
           if (convId) store.appendMessage(convId, { role: 'assistant', content: full, at: Date.now(), model: modelCfg.id });
           store.setConversationStatus(convId, 'done');
@@ -151,7 +155,10 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
             let full = '';
             let usedR = null;
             try {
-              await llm.streamOpenAIChat(modelCfg, [{ role: 'user', content: rawPrompt }], d => { full += d; safeSend(ws, { type: 'delta', text: d }); },
+              // 智能路由降级到对话模型时同样要带人设，否则"自动路由"答出来的是
+              // 底层模型的自我介绍（实测：路由到 DeepSeek 就自称 DeepSeek）
+              await llm.streamOpenAIChat(modelCfg, withPersona([{ role: 'user', content: rawPrompt }], { config, store }),
+                d => { full += d; safeSend(ws, { type: 'delta', text: d }); },
                 rec => { usedR = recordUsage(cid, modelCfg, rec); });
               store.appendMessage(cid, { role: 'assistant', content: full, at: Date.now(), model: modelCfg.id });
               store.setConversationStatus(cid, 'done');
