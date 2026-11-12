@@ -102,9 +102,27 @@ test('聊天布局：输入框与消息列同宽（否则宽屏下边缘对不�
   const css = read('apps/shell/web/css/modern.css').replace(/\/\*[\s\S]*?\*\//g, '');
   const composer = css.match(/\.composer\s*\{([^}]*)\}/);
   const inputbar = css.match(/\.inputbar\s*\{([^}]*)\}/);
-  assert.ok(composer && inputbar, 'composer / inputbar 规则缺失');
-  assert.match(composer[1], /max-width:\s*840px/,
-    'composer 必须与 #msgs 的 840px 同宽，否则输入框和消息列错位');
-  assert.match(inputbar[1], /max-width:\s*100%/,
-    'inputbar 宽度交给 composer，不要再单独给一个宽度');
+  const msgs = css.match(/#msgs\s*\{([^}]*)\}/);
+  assert.ok(composer && inputbar && msgs, 'composer / inputbar / #msgs 规则缺失');
+
+  // 底栏背景和分隔线属于"整行"，绝不能给 composer 加 max-width ——
+  // 加了以后背景带跟着缩窄、分隔线变成半截（实测被用户吐槽"输入框区域很怪"）。
+  assert.doesNotMatch(composer[1], /max-width/,
+    '.composer 不能设 max-width：背景/分隔线必须铺满整行，收窄交给 .inputbar');
+
+  // 输入列与消息列共用同一组尺寸变量 → 数值上必然相等。
+  assert.match(msgs[1], /max-width:\s*var\(--chat-col\)/,
+    '#msgs 的宽度要用 --chat-col 变量');
+  assert.match(inputbar[1], /max-width:\s*calc\(var\(--chat-col\)\s*-\s*2\s*\*\s*var\(--chat-gutter\)\)/,
+    '.inputbar 宽度必须是"消息列宽 - 左右留白"，否则和消息列错位');
+  assert.doesNotMatch(inputbar[1], /border-top:\s*1px/,
+    '分隔线由 .composer 画，.inputbar 再画一条会变成半截线');
+});
+
+test('聊天布局：输入框要有可辨认的填充，不能白底浮在白底上', () => {
+  const css = read('apps/shell/web/css/modern.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const wrap = css.match(/\.inputwrap\s*\{([^}]*)\}/);
+  assert.ok(wrap, '找不到 .inputwrap 规则');
+  assert.match(wrap[1], /background:\s*var\(--bg3\)/,
+    '输入框底应用 --bg3（tokens 里它的语义就是"输入框底"）；用 --bg2 会和输入栏同色，看着像没有输入框');
 });
