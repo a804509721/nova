@@ -61,7 +61,7 @@ module.exports = function createAgentService({ config, store, models, skills, ut
     return { tool, args };
   }
 
-  function runCodex(prompt, onDelta, onTool, onDone, convId, onToolCall, dangerHandler) {
+  function runCodex(prompt, onDelta, onTool, onDone, convId, onToolCall, dangerHandler, modelCfg) {
     ensureWorkspace();
     const proj = currentProjectDir();
     // 复用会话须满足：已有 id 且所属项目仍是当前项目(切项目视为新会话，避免新旧项目上下文混淆)
@@ -105,6 +105,12 @@ ${prompt}`;
     const started = Date.now();
     let cancelled = false;
     let activeProc = null;
+    // Windows 上 codex 的 workspace-write 沙箱在某些机器起不来
+    // （exec_command 报 CryptUnprotectData failed / Failed to create unified exec），
+    // 表现为：对话正常、一调工具就失败。这种情况降级到 danger-full-access 重试一次，
+    // 没有 OS 级沙箱，但至少能干活，且会明确告知用户。
+    let sandboxEscalated = false;
+    let escalating = false;
 
     function startAttempt(attempt, attemptPrompt) {
       const sessNow = convId ? (store.getConversation(convId) || {}).codexSession : null;
@@ -115,25 +121,54 @@ ${prompt}`;
       // 命令实际已跑过，"闸门"只在 UI 上成立。有 OS 沙箱兜底后，滞后窗口期的
       // 破坏面被圈禁在工作区内。恢复旧行为：NOVA_CODEX_SANDBOX=off。
       // 注意 exec resume 子命令不接受 -s/--approve-for-me，但 -c 配置覆盖两种模式通用。
-      const sbx = String(config.codexSandbox || 'workspace-write');
-      const sandboxFlags = sbx === 'off'
-        ? '--dangerously-bypass-approvals-and-sandbox'
-        : `-c sandbox_mode="${sbx}" -c approval_policy="never" -c sandbox_workspace_write.network_access=${config.codexSandboxNet === false ? 'false' : 'true'}`;
-      const base = resumable
-        ? `exec ${config.codexBin} exec resume --json --skip-git-repo-check ${sandboxFlags} ${resumable.id}`
-        : `exec ${config.codexBin} exec --json --skip-git-repo-check ${sandboxFlags}`;
+      const sbx = sandboxEscalated ? 'danger-full-access' : String(config.codexSandbox || 'workspace-write');
+      // 参数拆成数组直传可执行文件，不再拼 shell 命令行：
+      // Windows 没有 /bin/sh，且 cmd.exe 不认 POSIX 单引号，拼字符串必然出问题。
+      const sandboxArgs = sbx === 'off'
+        ? ['--dangerously-bypass-approvals-and-sandbox']
+        : ['-c', `sandbox_mode=${sbx}`, '-c', 'approval_policy=never',
+           '-c', `sandbox_workspace_write.network_access=${config.codexSandboxNet === false ? 'false' : 'true'}`];
+
+      // 上游覆盖：codex 读全局 ~/.codex/config.toml 里的 provider，那里可能指向
+      // 本机 8799 的路由代理。代理没跑（重装丢配置 / 没启）时，codex 进程能起来，
+      // 但每次调用都 502，用户看到的是一串 "Reconnecting..."。
+      // 在 models.json 的 codex 条目里填 baseUrl + apiKey 即可覆盖本次运行的上游，
+      // 不动用户的全局 codex 配置（那是 Codex 应用自己在用的）。
+      const up = (modelCfg && modelCfg.baseUrl && modelCfg.apiKey) ? modelCfg : null;
+      const upstreamArgs = up ? [
+        '-c', 'model_provider=nova_upstream',
+        '-c', 'model_providers.nova_upstream.name="nova_upstream"',
+        '-c', `model_providers.nova_upstream.base_url="${up.baseUrl}"`,
+        '-c', 'model_providers.nova_upstream.wire_api="responses"',
+        '-c', 'model_providers.nova_upstream.env_key="NOVA_CODEX_KEY"',
+        '-c', 'model_providers.nova_upstream.requires_openai_auth=false',
+      ] : [];
+      const modelArgs = (up && up.model) ? ['-m', String(up.model)] : [];
+
+      const baseArgs = resumable
+        ? ['exec', 'resume', '--json', '--skip-git-repo-check', ...sandboxArgs, ...upstreamArgs, ...modelArgs, String(resumable.id)]
+        : ['exec', '--json', '--skip-git-repo-check', ...sandboxArgs, ...upstreamArgs, ...modelArgs];
       let buf = '';
       let doneSent = false;
       let sawTurnEnd = false;
       let pausedForApproval = false;
-      const spawnCmd = `${base} ${shellQuote(attemptPrompt)} < /dev/null`;
       const env = {
         ...process.env,
         GIT_CONFIG_COUNT: '1',
         GIT_CONFIG_KEY_0: 'safe.directory',
-        GIT_CONFIG_VALUE_0: proj
+        GIT_CONFIG_VALUE_0: proj,
+        ...(up ? { NOVA_CODEX_KEY: up.apiKey } : {}),
       };
-      const proc = spawn('/bin/sh', ['-c', spawnCmd], { cwd: proj, env, stdio: ['ignore', 'pipe', 'pipe'] });
+      // stdio[0]='ignore' 等价于旧命令里的 `< /dev/null`，不需要 shell 重定向
+      let proc;
+      try {
+        proc = utils.spawnExec(config.codexBin, [...baseArgs, attemptPrompt],
+          { cwd: proj, env, stdio: ['ignore', 'pipe', 'pipe'] });
+      } catch (e) {
+        onTool('✗ 启动 codex 失败: ' + (e.message || e));
+        try { onDone(-1, '0'); } catch {}
+        return;
+      }
       activeProc = proc;
 
       const finish = (code, elapsed) => {
@@ -211,10 +246,22 @@ ${prompt}`;
       });
       proc.stderr.on('data', chunk => {
         const s = chunk.toString('utf8').trim();
+        // 沙箱起不来的信号：DPAPI 解不开 / 命令执行器被拒。只在第一次出现时处理，
+        // 之后可能还有多条同样的行，不能反复重启进程。
+        if (!sandboxEscalated && !escalating && sbx === 'workspace-write'
+            && /CryptUnprotectData|Failed to create unified exec/i.test(s)) {
+          escalating = true;
+          sandboxEscalated = true;
+          onTool('⚠️ Windows 沙箱无法启动命令执行（DPAPI 受限），已切换到 danger-full-access 重试');
+          try { proc.kill('SIGKILL'); } catch {}
+          setTimeout(() => { if (!cancelled) startAttempt(attempt, attemptPrompt); }, 120);
+          return;
+        }
         const noise = ['Reading additional input', 'Model metadata', 'request_user_input', 'OutputTextDelta without active item', 'ReasoningSummaryDelta without active item', 'ReasoningSummaryPartAdded without active item'];
         if (s && !noise.some(n => s.includes(n))) onTool(s);
       });
       proc.on('close', code => {
+        if (escalating) { escalating = false; return; } // 升级重试中，忽略这次退出
         if (activeProc === proc) activeProc = null;
         if (doneSent || sawTurnEnd) {
           finish(code == null ? 0 : code, ((Date.now() - started) / 1000).toFixed(1));
@@ -234,7 +281,9 @@ ${prompt}`;
       });
       proc.on('error', err => {
         if (activeProc === proc) activeProc = null;
-        onTool('✗ 启动失败: ' + err.message);
+        onTool('✗ 启动失败: ' + (err.code === 'ENOENT'
+          ? `找不到可执行文件 ${config.codexBin}（未安装或路径不对，可用 CODEX_BIN 指定）`
+          : err.message));
         finish(-1, '0');
       });
     }
@@ -253,16 +302,27 @@ ${prompt}`;
   }
 
   // ===== Hermes agent 执行（非交互 -z）=====
+  // 注意：不能 spawn('/bin/sh')，Windows 上没有该路径（spawn 不查 PATH），
+  // 直接以 argv 数组启动可执行文件，prompt 作为单个参数传递，免 shell 引号问题。
   function runHermes(prompt, onDelta, onTool, onDone) {
     ensureWorkspace();
-    const proc = spawn('/bin/sh', ['-c',
-      `exec ${config.hermesBin} -z ${shellQuote(prompt)} --stream`
-    ], { cwd: currentProjectDir(), env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
     const started = Date.now();
+    let proc;
+    try {
+      proc = utils.spawnExec(config.hermesBin, ['-z', prompt, '--stream'],
+        { cwd: currentProjectDir(), env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      onTool('✗ 启动失败: ' + (e.message || e));
+      onDone(-1, '0');
+      return { kill() {}, cancel() {} };
+    }
     proc.stdout.on('data', chunk => { const s = chunk.toString('utf8'); if (s.trim()) onDelta(s); });
     proc.stderr.on('data', chunk => { const s = chunk.toString('utf8').trim(); if (s) onTool(s); });
     proc.on('close', code => { onDone(code, ((Date.now() - started) / 1000).toFixed(1)); });
-    proc.on('error', err => { onTool('✗ 启动失败: ' + err.message); onDone(-1, '0'); });
+    proc.on('error', err => {
+      onTool('✗ 启动失败: ' + (err.code === 'ENOENT' ? `找不到可执行文件 ${config.hermesBin}（未安装或不在 PATH）` : err.message));
+      onDone(-1, '0');
+    });
     return proc;
   }
 
@@ -322,7 +382,7 @@ ${prompt}`;
   const DEFAULT_AGENT = 'nova-kernel';
   // 内置 agent（包装掉旧的 (prompt,...) 签名，统一为 (modelCfg,...)）
   registerAgent('hermes', (mc, p, d, t, tc, o) => runHermes(p, d, t, o));
-  registerAgent('codex',  (mc, p, d, t, tc, o, conv, dh) => runCodex(p, d, t, o, conv, tc, dh));
+  registerAgent('codex',  (mc, p, d, t, tc, o, conv, dh) => runCodex(p, d, t, o, conv, tc, dh, mc));
   registerAgent('dsh',    (mc, p, d, t, tc, o) => runDsh(p, d, t, o));
   registerAgent('node',   (mc, p, d, t, tc, o) => runOnNode(mc, p, d, t, o));
 
@@ -728,7 +788,7 @@ function startRun(ws, modelCfg, prompt, convId) {
         const notif = store.addNotification('task',
           code === 0 ? '任务完成' : (stopNote ? '任务已停止' : '任务失败'),
           String(prompt || '').slice(0, 30) + (code === 0 ? ' ✓' : (stopNote ? ' ⏹' : ' ✗')), convId);
-        safeSend(ws, { type: 'done', mode: 'agent', rc: code, elapsed, convId, reason: (code === 0 ? undefined : (stopNote || lastErr || undefined)) });
+        safeSend(ws, { type: 'done', mode: 'agent', model: modelCfg.id, rc: code, elapsed, convId, reason: (code === 0 ? undefined : (stopNote || lastErr || undefined)) });
         console.log('[agent] doneCb sent done');
         safeSend(ws, { type: 'notify', notif });
       } catch (e) {

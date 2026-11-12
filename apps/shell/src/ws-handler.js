@@ -6,7 +6,7 @@
 // ============================================================
 const { WebSocketServer } = require('ws');
 
-module.exports = function createWsHandler({ config, store, models, skills, planner, agents, llm, utils, terminal, orchestrator }) {
+module.exports = function createWsHandler({ config, store, models, skills, planner, agents, llm, utils, terminal, orchestrator, availability }) {
   const { safeSend, findDanger, readJson } = utils;
   const findModel = models.findModel;
   // auto 路由去重：convId -> 上次路由签名（同会话同路由不再重复发 plan 胶囊）
@@ -153,6 +153,23 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
           }
         }
         if (!modelCfg || !modelCfg.canAgent) { safeSend(ws, { type: 'error', text: '该模型不能执行 agent 任务' }); return; }
+
+        // 执行器可用性前置拦截：没装/没配就别启动。
+        // 以前是照样 spawn，用户只看得到一行 `spawn /bin/sh ENOENT`，既不知道
+        // 哪个执行器不可用，也不知道该改用谁 —— 手动选了 hermes 时尤其明显。
+        const execId = ['codex', 'hermes', 'dsh', 'node', 'nova-kernel'].includes(modelCfg.type) ? modelCfg.type : modelCfg.id;
+        if (availability) {
+          const st = availability.cached(execId);
+          if (st && !st.ok) {
+            safeSend(ws, {
+              type: 'error',
+              text: `执行器「${modelCfg.name}」当前不可用：${st.reason || '未知原因'}。可改用 Nova 内核执行同类任务；若刚安装完成，等一分钟缓存过期后重试。`,
+            });
+            safeSend(ws, { type: 'done', mode: 'agent', model: modelCfg.id, rc: -1, elapsed: '0', convId: msg.convId || null });
+            return;
+          }
+        }
+
         const prompt = execPrompt;
         const convId = (msg.convId && store.getConversation(msg.convId)) ? msg.convId : store.createConversation().id;
         agents.stopDiscuss(convId);

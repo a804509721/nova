@@ -5,6 +5,7 @@
 // ============================================================
 const fs = require('fs');
 const path = require('path');
+const { spawn } = require('child_process');
 
 module.exports = function createUtils(config) {
   // 工作区路径安全解析（禁止越界到工作区之外）
@@ -42,8 +43,74 @@ module.exports = function createUtils(config) {
   }
 
   // shell 单引号包裹（防注入）
+  // 仅适用于 POSIX shell；Windows 的 cmd.exe 不认单引号，那边请走 buildSpawn()
   function shellQuote(s) {
     return "'" + String(s).replace(/'/g, "'\\''") + "'";
+  }
+
+  // ============================================================
+  // 跨平台子进程启动
+  // 旧代码一律 spawn('/bin/sh', ['-c', cmdline])：Windows 上 /bin/sh 根本不存在，
+  // 而 spawn 不像 shell 那样查 PATH，于是必然 ENOENT —— codex / hermes 两条通道
+  // 在 Windows 上从来没通过，只有 stdio 直连的 nova-kernel 能跑。
+  // 现在改为「直接 exec 可执行文件 + argv 数组」：
+  //   - 参数逐个传递，不拼命令行字符串，天然免引号/注入问题
+  //   - 只有 .cmd/.bat（npm 全局装的 CLI 都是这种）在 Windows 上必须过 cmd.exe
+  // ============================================================
+
+  // Windows 参数引用：按 MSVCRT 解析规则加引号（含空格/特殊字符时）
+  function winQuoteArg(a) {
+    const s = String(a);
+    if (!s) return '""';
+    if (!/[\s"&|<>^()]/.test(s)) return s;
+    let out = '"', bs = 0;
+    for (const ch of s) {
+      if (ch === '\\') { bs++; continue; }
+      if (ch === '"') { out += '\\'.repeat(bs * 2 + 1) + '"'; bs = 0; continue; }
+      out += '\\'.repeat(bs) + ch; bs = 0;
+    }
+    return out + '\\'.repeat(bs * 2) + '"';
+  }
+
+  // 返回 { cmd, argv, verbatim }，交给 spawnExec 用
+  function buildSpawn(bin, args) {
+    const argv = (args || []).map(String);
+    if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin)) {
+      const comspec = process.env.ComSpec || 'cmd.exe';
+      const inner = [winQuoteArg(bin), ...argv.map(winQuoteArg)].join(' ');
+      // verbatim: Node 不再自行转义；/d 跳过 AutoRun，/s+/c 原样执行后面的命令串
+      return { cmd: comspec, argv: ['/d', '/s', '/c', inner], verbatim: true };
+    }
+    return { cmd: bin, argv, verbatim: false };
+  }
+
+  // 启动子进程；opts 与 child_process.spawn 一致（cwd/env/stdio 等）
+  function spawnExec(bin, args, opts = {}) {
+    const b = buildSpawn(bin, args);
+    return spawn(b.cmd, b.argv, { ...opts, windowsVerbatimArguments: b.verbatim });
+  }
+
+  // 探测一个可执行文件能不能真的跑起来（--version 握手，带超时）
+  // 用途：路由前确认 agent 可用，避免把任务派给没装的 hermes 后只看到 ENOENT
+  function probeBin(bin, args = ['--version'], timeoutMs = 8000) {
+    return new Promise(resolve => {
+      let done = false;
+      const finish = ok => { if (!done) { done = true; resolve(ok); } };
+      let proc;
+      try { proc = spawnExec(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] }); }
+      catch (e) { return resolve({ ok: false, reason: e.message }); }
+      const timer = setTimeout(() => { try { proc.kill(); } catch {} finish({ ok: false, reason: '探测超时' }); }, timeoutMs);
+      let out = '', err = '';
+      proc.stdout.on('data', c => { out += c.toString(); });
+      proc.stderr.on('data', c => { err += c.toString(); });
+      proc.on('error', e => { clearTimeout(timer); finish({ ok: false, reason: e.code === 'ENOENT' ? '未安装或不在 PATH' : e.message }); });
+      proc.on('close', code => {
+        clearTimeout(timer);
+        // 有些 CLI 用非 0 退出码表示"参数不认识"，只要握手有输出就算存在
+        const text = (out + err).trim();
+        finish(code === 0 || text.length > 0 ? { ok: true, version: text.split('\n')[0].slice(0, 80) } : { ok: false, reason: `退出码 ${code}` });
+      });
+    });
   }
 
   // 读取 HTTP 请求体（JSON）
@@ -75,5 +142,5 @@ module.exports = function createUtils(config) {
     try { ws.send(JSON.stringify(obj)); } catch {}
   }
 
-  return { workspaceResolve, findDanger, approvalMode, readJson, writeJson, shellQuote, readBody, qp, json, safeSend };
+  return { workspaceResolve, findDanger, approvalMode, readJson, writeJson, shellQuote, buildSpawn, spawnExec, probeBin, readBody, qp, json, safeSend };
 };

@@ -62,15 +62,21 @@ const storeV2 = createStoreV2({ store, config, models });
 const agents = createAgentService({ config, store, storeV2, models, skills, utils, nodeService: nodes, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} } });
 const terminal = terminalService(config);
 
+// 执行器可用性探测：路由前过滤掉没装的 agent。
+// 不这么做的话，「看下桌面文件」这类命中运维关键词的请求会被派给未安装的 hermes，
+// 用户只看到一行 spawn ENOENT，任务直接死掉。
+const createAgentAvailability = require('./agent-availability');
+const availability = createAgentAvailability({ config, utils, nodeService: nodes });
+
 // wsHandler 需要 agents；tasks 插件需要 broadcast（wsHandler 提供）→ 先建 wsHandler，
 // 但 wsHandler 又要 planner/orchestrator（由插件化的核心服务提供）…
 // 保持简单：planner/orchestrator 目前仍是核心装配的一部分，后续批次再插件化。
 const createPlanner = require('./planner');
 const createOrchestrator = require('./orchestrator');
-const planner = createPlanner({ models, llm });
+const planner = createPlanner({ models, llm, isAgentAvailable: id => availability.isAvailable(id) });
 const orchestrator = createOrchestrator({ models, llm, agents, store, utils, safeSend: utils.safeSend });
 
-const wsHandler = createWsHandler({ config, store, models, skills, planner, agents, tasks: null, llm, utils, terminal, orchestrator });
+const wsHandler = createWsHandler({ config, store, models, skills, planner, agents, tasks: null, llm, utils, terminal, orchestrator, availability });
 
 // ===== 插件加载 =====
 const pluginsHub = createPluginLoader({
@@ -86,7 +92,7 @@ const commands = createCommandRegistry({ config, store, storeV2, plugins: plugin
 const mcpScaffold = require('./mcp-scaffold')({ config });
 
 // http-routes 需要 indexHtml + tts + nodes + pluginsHub
-const httpServer = createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, tts: ttsService, nodes, llm, plugins: pluginsHub, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} } });
+const httpServer = createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, tts: ttsService, nodes, llm, plugins: pluginsHub, availability, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} } });
 wsHandler.setPlugins && wsHandler.setPlugins(pluginsHub);
 
 wsHandler.attachWss(httpServer);
@@ -96,6 +102,12 @@ httpServer.listen(config.listenPort, config.listenHost, () => {
   console.log(`[nova] Nova 工作台已启动 at http://${config.listenHost}:${config.listenPort}`);
   console.log(`[nova] 模型池: ${models.listPublic().map(m => m.id).join(', ')}`);
   console.log(`[nova] agent: codex=${config.codexBin} hermes=${config.hermesBin}`);
+  // 预热可用性缓存（异步，不挡启动）：之后路由才能同步判断该派给谁
+  availability.warm().then(s => {
+    for (const [id, v] of Object.entries(s)) {
+      console.log(`[nova] 执行器 ${id}: ${v.ok ? '可用 ' + (v.version || '') : '不可用（' + (v.reason || '未知') + '）'}`);
+    }
+  }).catch(() => {});
 });
 
 // ===== 重启完成报备：交接式重启后，新壳检查 pending 标记，在原会话里补一条"重启完成" =====

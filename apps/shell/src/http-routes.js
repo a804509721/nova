@@ -9,7 +9,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { resolveInside } = require('./path-guard');
 
-module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, indexHtml, tts, nodes, llm, plugins }) {
+module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, indexHtml, tts, nodes, llm, plugins, availability }) {
   const { readBody, qp, json, readJson, writeJson } = utils;
   // 对外 LLM 网关（octopus 协议端点 /v1/chat/completions + /v1/messages）
   const createGatewayEndpoints = require('./gateway-endpoints');
@@ -363,6 +363,21 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
     // ===== 模型列表（新建会话选择器）=====
     if (urlPath === '/api/models') { json(res, 200, models.listPublic()); return; }
     if (urlPath === '/api/nodes') { json(res, 200, nodes.listNodes()); return; }
+
+    // ===== 执行器可用性（诊断用：哪个 agent 真的能跑）=====
+    // 路由会按这份结果过滤，前端也可以据此把不可用的执行器置灰
+    if (urlPath === '/api/executors') {
+      if (!availability) { json(res, 200, []); return; }
+      // listConfig 才带 type；这里只回白名单字段，不会把打码后的密钥吐出去
+      const list = models.listConfig().filter(m => m.canAgent);
+      const out = await Promise.all(list.map(async m => {
+        const probeId = ['codex', 'hermes', 'nova-kernel', 'dsh', 'node'].includes(m.type) ? m.type : m.id;
+        const p = await availability.probe(probeId).catch(e => ({ ok: false, reason: e.message }));
+        return { id: m.id, name: m.name, type: m.type, ok: !!p.ok, detail: p.version || p.reason || '' };
+      }));
+      json(res, 200, out);
+      return;
+    }
 
     // ===== 模型配置（设置页读写）=====
     if (urlPath === '/api/models/config' && method === 'GET') { json(res, 200, models.listConfig()); return; }
