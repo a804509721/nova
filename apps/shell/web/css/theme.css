@@ -25,6 +25,12 @@
 
 /* ---------- Daylight：默认浅色 ---------- */
 :root,:root[data-theme="light"]{
+  /* 让原生控件（select 下拉、日期选择器、自动填充高亮、系统滚动条）
+     跟随主题：不声明的话，深色主题下原生控件仍是白底，滚动条也是浅色 */
+  color-scheme:light;
+  /* 滚动条颜色按主题给：此前 app.css 把滚动条写死成近黑色，
+     浅色主题下白面板配黑滚动条非常显眼（Firefox/Chrome 都受影响） */
+  --scroll-thumb:#c9d0db;
   --bg:#f7f8fa;          /* 画布 */
   --bg2:#ffffff;         /* 顶栏 / 面板 / 卡片 */
   --bg3:#f3f5f8;         /* 次级填充 */
@@ -59,6 +65,8 @@
 
 /* ---------- 深色保留：可手动切换 ---------- */
 :root[data-theme="dark-blue"]{
+  color-scheme:dark;
+  --scroll-thumb:#2b3d59;
   --bg:#0b111b;
   --bg2:#111927;
   --bg3:#16202f;
@@ -1013,3 +1021,34 @@ pre{background:var(--bg3);color:var(--text)}
 .opts .opt:hover{background:var(--surface-hover)}
 .relayopt:hover{background:var(--surface-hover)}
 .notif:hover{background:var(--surface-hover)}
+
+/* ============================================================
+   会话分支 / 事件流开关 / 授权条目
+   —— 三个后端早就有的能力，前端补入口时配套的样式
+   ============================================================ */
+.convitem .fork{
+  opacity:0;color:var(--muted2);font-size:13px;width:20px;height:20px;
+  border-radius:4px;flex-shrink:0;transition:opacity var(--dur);
+  display:flex;align-items:center;justify-content:center;
+}
+.convitem:hover .fork{opacity:1}
+.convitem .fork:hover{color:var(--accent);background:rgba(var(--accentRGB),.08)}
+
+.runlog-t .rl-ev{
+  margin-left:8px;font-size:12px;line-height:1;padding:3px 6px;border-radius:5px;
+  border:1px solid var(--border);background:var(--bg2);color:var(--muted);
+  cursor:pointer;vertical-align:middle;font-family:var(--mono);
+}
+.runlog-t .rl-ev:hover{color:var(--accent);border-color:var(--accent)}
+
+.gitem{padding:5px 0;border-top:1px solid var(--border-soft);font-size:12px}
+.gitem:first-of-type{border-top:none}
+.gitem code{font-size:11.5px;word-break:break-all}
+
+.projitem .pi-ren{
+  opacity:0;color:var(--muted2);font-size:12px;width:20px;height:20px;
+  border-radius:4px;flex-shrink:0;transition:opacity var(--dur);
+  display:flex;align-items:center;justify-content:center;
+}
+.projitem:hover .pi-ren{opacity:1}
+.projitem .pi-ren:hover{color:var(--accent);background:rgba(var(--accentRGB),.08)}

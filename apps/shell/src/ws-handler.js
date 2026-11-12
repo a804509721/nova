@@ -5,6 +5,14 @@
 // 外挂服务 WS 升级转发已插件化（plugins/proxies 的 handleUpgrade，经 setPlugins 注入）
 // ============================================================
 const { WebSocketServer } = require('ws');
+const { withPersona } = require('./persona');
+const { createToolMarkupStripper } = require('./tool-markup-filter');
+
+// 纯对话模式下模型输出了工具调用标记时的兜底说明。
+// 宁可说清楚"需要 Agent"，也不要给用户看一串特殊 token。
+const NEED_AGENT_HINT =
+  '（这条任务需要在本机执行命令/读文件，纯对话模式没有工具权限。'
+  + '把模型切到「Nova 内核」或任何 Agent，我就能直接查。）';
 
 module.exports = function createWsHandler({ config, store, models, skills, planner, agents, llm, utils, terminal, orchestrator, availability }) {
   const { safeSend, findDanger, readJson } = utils;
@@ -12,13 +20,22 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
   // auto 路由去重：convId -> 上次路由签名（同会话同路由不再重复发 plan 胶囊）
   const _lastPlan = new Map();
   let pluginsHub = null; // 插件加载器（index.js 里 setPlugins 注入），WS 消息先给插件试
-  // 默认编排大脑：优先找可对话的便宜模型作拆解/汇总大脑
+  // 模型是否真的能用：apiKey 全空时调下去只会换来 401 刷屏
+  // （实测：没配 key 的"火山"被当兜底，日志里连续两条渠道失败）。
+  function hasCredentials(m) {
+    if (!m) return false;
+    if (m.type && m.type !== 'openai') return true; // Agent 通道靠本机进程/远程节点，不需要 key
+    if (m.apiKey) return true;
+    return Array.isArray(m.channels) && m.channels.some(c => c && c.apiKey);
+  }
+
+  // 默认编排大脑：优先找"能真的调通"的便宜模型作拆解/汇总大脑
   function findDefaultBrain() {
     for (const id of ['huoshan', 'deepseek', 'minimax', 'codex']) {
       const m = findModel(id);
-      if (m && (m.canChat || m.canAgent)) return m.id;
+      if (m && (m.canChat || m.canAgent) && hasCredentials(m)) return m.id;
     }
-    const anyChat = models.listPublic().find(m => m.canChat);
+    const anyChat = models.listPublic().find(m => m.canChat && hasCredentials(findModel(m.id)));
     return anyChat ? anyChat.id : '';
   }
   const wss = new WebSocketServer({ noServer: true });
@@ -89,9 +106,26 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         safeSend(ws, { type: 'start', mode: 'chat', model: modelCfg.id, convId });
         let full = '';
         let used = null;
+        // 纯对话没有 tools，但模型可能仍按 agent 习惯吐特殊 token
+        // （<｜tool▁calls｜>…）。整段吞掉，别让用户看到乱码。
+        const stripper = createToolMarkupStripper();
         try {
-          await llm.streamOpenAIChat(modelCfg, messages, delta => { full += delta; safeSend(ws, { type: 'delta', text: delta }); },
-            rec => { used = recordUsage(convId, modelCfg, rec); });
+          // 纯对话也要有"你是谁"：不注入 system 的话，模型按训练身份回答
+          // 「我是 DeepSeek…」，Nova 的人设当场消失（用户实测反馈）。
+          const chatMsgs = withPersona(messages, { config, store });
+          await llm.streamOpenAIChat(modelCfg, chatMsgs, delta => {
+            const clean = stripper.push(delta);
+            if (!clean) return;
+            full += clean;
+            safeSend(ws, { type: 'delta', text: clean });
+          }, rec => { used = recordUsage(convId, modelCfg, rec); });
+          const tail = stripper.end();
+          if (tail) { full += tail; safeSend(ws, { type: 'delta', text: tail }); }
+          // 全是工具标记、正文一个字没有 → 说清楚"要 Agent"，别给空回答
+          if (stripper.hadMarkup && !full.trim()) {
+            full = NEED_AGENT_HINT;
+            safeSend(ws, { type: 'delta', text: full });
+          }
           if (convId) store.appendMessage(convId, { role: 'assistant', content: full, at: Date.now(), model: modelCfg.id });
           store.setConversationStatus(convId, 'done');
           safeSend(ws, { type: 'done', mode: 'chat', model: modelCfg.id, elapsed: '0', usage: used });
@@ -104,15 +138,46 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         // 指挥 agent 干活（codex/hermes）；auto=true 时 Nova 自主规划+智能路由
         const rawPrompt = (msg.prompt || '').trim();
         if (!rawPrompt) return;
-        let modelCfg = findModel(msg.model) || findModel('deepseek') || findModel('huoshan') || findModel('codex');
+        // 兜底顺序：指定模型 → 第一个真能跑的 Agent → 第一个有凭据的对话模型。
+        // 不要拿"没配 key 的模型"当兜底：那只会得到 401 + 空回答。
+        let modelCfg = findModel(msg.model);
+        if (!modelCfg || !hasCredentials(modelCfg)) {
+          modelCfg = (agents.firstAvailableAgent && agents.firstAvailableAgent())
+            || models.listPublic().map(m => findModel(m.id)).find(hasCredentials)
+            || findModel('huoshan');
+        }
         // 智能路由：Nova 读任务，自己判断该派给谁
         if (msg.auto) {
           const route = planner.routeTask(rawPrompt) || await planner.classifyTask(rawPrompt);
           const t = findModel(route.doer);
           // 必须是 canChat **或** canAgent：Agent 通道（nova-kernel / codex / hermes）
-          // 的 canChat 是 false，只认 canChat 会把正确的路由结果直接丢掉，
-          // 回落到默认模型——也就是硬编码兜底的那个，路由等于白判。
+          // 的 canChat 是 false，只认 canChat 会把路由结果直接丢掉，
+          // 回退到默认的对话模型（实测：判对了"本机信息→Agent"，却交给没 key 的模型答了空串）。
           if (t && (t.canChat || t.canAgent)) modelCfg = t;
+          // 路由不能派给本机没装的执行器（否则用户看到的是启动失败刷屏）。
+          // 命中不可用 agent → 明示一句"为什么换人"，然后换第一个真能跑的；
+          // 一个能跑的 Agent 都没有 → 降级到对话模型纯文本回答（不能改文件，
+          // 但"智能路由点了没反应/只会报错"更糟）。
+          try {
+            if (modelCfg && modelCfg.canAgent && agents.checkExecutor) {
+              const why = agents.checkExecutor(modelCfg);
+              if (why) {
+                const alt = agents.firstAvailableAgent && agents.firstAvailableAgent();
+                if (alt) {
+                  safeSend(ws, { type: 'plan', text: `⚠ ${modelCfg.name || modelCfg.id} 当前不可用（${why}），改派 ${alt.name || alt.id}`, convId: msg.convId || null });
+                  modelCfg = alt;
+                } else {
+                  const chat = findModel('deepseek') || findModel('qwen38max') || findModel('minimax');
+                  if (chat && chat.canChat) {
+                    safeSend(ws, { type: 'plan', text: `⚠ ${modelCfg.name || modelCfg.id} 当前不可用（${why}），且本机没有可用 Agent，改由 ${chat.name || chat.id} 以纯对话回答（不能改文件/执行命令）`, convId: msg.convId || null });
+                    modelCfg = chat;
+                  } else {
+                    safeSend(ws, { type: 'plan', text: `⚠ ${modelCfg.name || modelCfg.id} 当前不可用（${why}），且本机没有其它可用 Agent`, convId: msg.convId || null });
+                  }
+                }
+              }
+            }
+          } catch {}
           // 路由结果去重：同一会话连续同路由不再刷「Nova 判断」胶囊（每条都发太吵）
           const routeSig = route.kind + '→' + modelCfg.id;
           if (!msg.convId || _lastPlan.get(msg.convId) !== routeSig) {
@@ -128,9 +193,24 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
             safeSend(ws, { type: 'start', mode: 'chat', model: modelCfg.id, convId: cid });
             let full = '';
             let usedR = null;
+            const stripper = createToolMarkupStripper();
             try {
-              await llm.streamOpenAIChat(modelCfg, [{ role: 'user', content: rawPrompt }], d => { full += d; safeSend(ws, { type: 'delta', text: d }); },
+              // 智能路由降级到对话模型时同样要带人设，否则"自动路由"答出来的是
+              // 底层模型的自我介绍（实测：路由到 DeepSeek 就自称 DeepSeek）
+              await llm.streamOpenAIChat(modelCfg, withPersona([{ role: 'user', content: rawPrompt }], { config, store }),
+                d => {
+                  const clean = stripper.push(d);
+                  if (!clean) return;
+                  full += clean;
+                  safeSend(ws, { type: 'delta', text: clean });
+                },
                 rec => { usedR = recordUsage(cid, modelCfg, rec); });
+              const tail = stripper.end();
+              if (tail) { full += tail; safeSend(ws, { type: 'delta', text: tail }); }
+              if (stripper.hadMarkup && !full.trim()) {
+                full = NEED_AGENT_HINT;
+                safeSend(ws, { type: 'delta', text: full });
+              }
               store.appendMessage(cid, { role: 'assistant', content: full, at: Date.now(), model: modelCfg.id });
               store.setConversationStatus(cid, 'done');
               safeSend(ws, { type: 'done', mode: 'chat', model: modelCfg.id, elapsed: '0', usage: usedR });

@@ -522,10 +522,13 @@ input[type=text],input[type=number],input[type=password],input[type=search],text
 
   .composer{padding-bottom:calc(var(--s3) + env(safe-area-inset-bottom,0px))}
   .inputbar{border-radius:var(--r3);padding:6px 6px 6px 12px}
-  /* 输入框内 4 个图标在手机上挤成一排，收成可换行的小组，触控区补到 36px */
+  /* 输入框内 4 个图标在手机上挤成一排，收成可换行的小组，触控区补到 36px。
+     必须带上 #q：modern.css 用 `.inputwrap #q`（id 权重）定过 flex/字号，
+     只写 .inputwrap textarea 会被它压住 —— 实测 390px 下 textarea 只剩 134px，
+     占位文案被切成两行又裁掉一行。 */
   .inputwrap{flex-wrap:wrap}
   .inputwrap .iconbtn{width:36px;height:36px;flex:0 0 36px;margin-bottom:0}
-  .inputwrap textarea{min-height:32px;font-size:13.5px;flex:1 1 100%}
+  .inputwrap textarea,.inputwrap #q{min-height:32px;font-size:13.5px;flex:1 1 100%}
   #send{width:40px;height:40px;flex:0 0 40px}
   .nx-composer-foot{display:none}
 

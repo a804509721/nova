@@ -2,7 +2,7 @@
 // ============================================================
 // Nova — 远程 Agent 节点
 // 部署在任意一台机器上，通过 WebSocket 连回 Nova 控制中心，
-// 在本机执行 hermes / codex，并把每条流式输出实时回报。
+// 在本机执行 hermes / codex / openclaw，并把每条流式输出实时回报。
 //
 // 用法：
 //   cp .env.example .env
@@ -20,9 +20,13 @@
 // ============================================================
 // Node 22+ 内置全局 WebSocket；旧版用 ws 库
 const WebSocketClass = (typeof WebSocket !== 'undefined') ? WebSocket : require('ws');
-const { spawn, execSync } = require('child_process');
+const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const {
+  resolveBin, spawnTool, buildHermesArgv, writeQueryFile,
+  parseHermesEvent, splitLines, buildCodexArgv, explainSpawnError,
+} = require('./lib/streams');
 
 const NOVA_CENTER_URL = process.env.NOVA_CENTER_URL || ('ws://127.0.0.1:' + (process.env.NOVA_PORT || '53888') + '/node-ws');
 const NOVA_TOKEN = process.env.NOVA_TOKEN || '';
@@ -44,82 +48,197 @@ const NODE_AGENTS = [
 // 检测某二进制是否可用：绝对路径看存在性，裸命令名看 PATH
 function isAvailable(bin) {
   if (!bin) return false;
-  if (bin.includes('/')) return fs.existsSync(bin);
-  try { execSync('command -v ' + shellQuote(bin), { stdio: 'ignore' }); return true; }
-  catch { return false; }
+  if (bin.includes('/') || bin.includes('\\')) return fs.existsSync(bin);
+  try {
+    execSync((process.platform === 'win32' ? 'where ' : 'command -v ') + shellQuote(bin), { stdio: 'ignore' });
+    return true;
+  } catch { return false; }
 }
 function availAgents() { return NODE_AGENTS.filter(a => isAvailable(a.bin)); }
 
 let ws = null;
 let reconnectDelay = 1000;
-const runningTasks = new Map(); // taskId -> { proc }
+const runningTasks = new Map(); // taskId -> proc
 
 function shellQuote(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
 
 function ensureWorkspace() {
-  if (!fs.existsSync(WORKDIR)) fs.mkdirSync(WORKDIR, { recursive: true });
+  try { if (!fs.existsSync(WORKDIR)) fs.mkdirSync(WORKDIR, { recursive: true }); } catch {}
 }
 
-// ===== 本机执行 agent（与 Nova runHermes/runCodex 同构）=====
-function runHermes(prompt, onDelta, onTool, onDone) {
+// ===== Hermes（chat --query-file --format stream-json）=====
+// 旧的 `/bin/sh -c "hermes -z ... --stream"` 在 Windows 上必然 ENOENT，
+// 且 `-z` 没有 --stream 选项、只输出最终文本（拿不到工具事件）。
+function runHermes(prompt, model, onDelta, onTool, onToolCall, onDone) {
   ensureWorkspace();
   const started = Date.now();
-  const proc = spawn('/bin/sh', ['-c',
-    `exec ${HERMES_BIN} -z ${shellQuote(prompt)} --stream`
-  ], { cwd: WORKDIR, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
-  proc.stdout.on('data', chunk => { const s = chunk.toString('utf8'); if (s.trim()) onDelta(s); });
-  proc.stderr.on('data', chunk => { const s = chunk.toString('utf8').trim(); if (s) onTool(s); });
-  proc.on('close', code => onDone(code, ((Date.now() - started) / 1000).toFixed(1)));
-  proc.on('error', err => { onTool('✗ 启动失败: ' + err.message); onDone(-1, '0'); });
-  return proc;
-}
+  let doneSent = false, buf = '', toolSeq = 0, queryFile = '';
+  const pending = new Map();
 
-function runCodex(prompt, onDelta, onTool, onDone) {
-  ensureWorkspace();
-  const started = Date.now();
-  const proc = spawn('/bin/sh', ['-c',
-    `exec ${CODEX_BIN} exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox ${shellQuote(prompt)} < /dev/null`
-  ], { cwd: WORKDIR, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
-  let buf = ''; let doneSent = false;
-  const finish = (code, elapsed) => { if (doneSent) return; doneSent = true; try { onDone(code, elapsed); } catch {} };
+  const finish = code => {
+    if (doneSent) return;
+    doneSent = true;
+    try { onDone(code, ((Date.now() - started) / 1000).toFixed(1)); } catch {}
+    if (queryFile) { try { fs.unlinkSync(queryFile); } catch {} queryFile = ''; }
+  };
+
+  let proc;
+  try {
+    queryFile = writeQueryFile(prompt, 'node');
+    const { exe, args } = buildHermesArgv({
+      bin: resolveBin(HERMES_BIN),
+      queryFile,
+      model: model || undefined,
+      source: 'nova-node',
+    });
+    proc = spawnTool(exe, args, { cwd: WORKDIR, env: process.env });
+  } catch (e) {
+    onTool('✗ ' + explainSpawnError('hermes', e));
+    finish(-1);
+    return { kill() {} };
+  }
+
   proc.stdout.on('data', chunk => {
-    buf += chunk.toString('utf8');
-    while (true) {
-      const idx = buf.indexOf('\n');
-      if (idx < 0) break;
-      const line = buf.slice(0, idx); buf = buf.slice(idx + 1);
-      if (!line.trim()) continue;
-      let evt; try { evt = JSON.parse(line); } catch { onDelta(line + '\n'); continue; }
-      const t = evt.type || '';
-      if (t === 'item.completed') {
-        const item = evt.item || {};
-        if (item.type === 'agent_message' && item.text) onDelta(item.text);
-        else if (item.type === 'error') { const m = item.message || ''; if (!m.includes('Model metadata')) onTool('✗ ' + m); }
-        else if (item.type === 'command_execution' || item.type === 'tool_call' || item.type === 'function_call') { const cmd = item.command || item.name || ''; if (cmd) onTool('⚙ ' + cmd); }
-      } else if (t === 'turn.completed') { finish(0, ((Date.now() - started) / 1000).toFixed(1)); }
-      else if (t === 'turn.failed' || t === 'error') { const em = (evt.error && evt.error.message) || evt.message || ''; if (em && !em.includes('Model metadata')) onTool('✗ ' + em); }
+    const [lines, rest] = splitLines(buf + chunk.toString('utf8'));
+    buf = rest;
+    for (const line of lines) {
+      const ev = parseHermesEvent(line);
+      if (ev.kind === 'delta') {
+        if (ev.text) onDelta(ev.text);
+      } else if (ev.kind === 'tool_start') {
+        const id = 'n' + (++toolSeq) + '_' + Date.now().toString(36);
+        pending.set(ev.name, id);
+        onToolCall({
+          type: 'tool_call', id, tool: ev.name,
+          args: ev.input ? JSON.stringify(ev.input).slice(0, 500) : '',
+          output: '', status: 'running',
+        });
+      } else if (ev.kind === 'tool_result') {
+        const id = pending.get(ev.name) || ('n' + (++toolSeq) + '_' + Date.now().toString(36));
+        pending.delete(ev.name);
+        onToolCall({
+          type: 'tool_call', id, tool: ev.name,
+          output: String(ev.output || '').slice(0, 5000),
+          status: ev.isError ? 'error' : 'done',
+        });
+      } else if (ev.kind === 'result') {
+        if (ev.text) onDelta(ev.text);
+        if (ev.error) onTool('✗ ' + ((ev.error && ev.error.message) || ev.error));
+        finish(typeof ev.exitCode === 'number' ? ev.exitCode : 0);
+      }
     }
   });
   proc.stderr.on('data', chunk => {
     const s = chunk.toString('utf8').trim();
-    const noise = ['Reading additional input', 'Model metadata', 'request_user_input', 'OutputTextDelta without active item'];
-    if (s && !noise.some(n => s.includes(n))) onTool(s);
+    if (s) onTool(s.slice(0, 400));
   });
-  proc.on('close', code => finish(code, ((Date.now() - started) / 1000).toFixed(1)));
-  proc.on('error', err => { onTool('✗ 启动失败: ' + err.message); finish(-1, '0'); });
+  proc.on('close', code => finish(code == null ? 0 : code));
+  proc.on('error', err => { onTool('✗ ' + explainSpawnError('hermes', err)); finish(-1); });
   return proc;
 }
 
-// ===== OpenClaw agent 执行（headless 一次性，非流式）=====
-// 注意：openclaw agent exec 是执行完一次性输出，不像 hermes 能逐 token 流式。
-// 所以这里收集完整 stdout 后一次性 onDelta。--json 输出稳定 envelope 结构。
-function runOpenclaw(prompt, onDelta, onTool, onDone) {
+// ===== Codex（argv 直起 + JSON 事件流）=====
+function runCodex(prompt, model, onDelta, onTool, onToolCall, onDone) {
   ensureWorkspace();
   const started = Date.now();
-  const proc = spawn('/bin/sh', ['-c',
-    `exec ${OPENCLAW_BIN} agent exec --json --cwd ${shellQuote(WORKDIR)} ${shellQuote(prompt)}`
-  ], { cwd: WORKDIR, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
-  let buf = '';
+  let buf = '', doneSent = false, toolSeq = 0;
+  const pending = new Map();
+  const finish = code => {
+    if (doneSent) return;
+    doneSent = true;
+    try { onDone(code, ((Date.now() - started) / 1000).toFixed(1)); } catch {}
+  };
+
+  let proc;
+  try {
+    const { exe, args } = buildCodexArgv({
+      bin: resolveBin(CODEX_BIN),
+      sandbox: process.env.NOVA_CODEX_SANDBOX || 'workspace-write',
+      network: process.env.NOVA_CODEX_NET !== '0',
+      prompt,
+    });
+    proc = spawnTool(exe, args, { cwd: WORKDIR, env: process.env });
+  } catch (e) {
+    onTool('✗ ' + explainSpawnError('codex', e));
+    finish(-1);
+    return { kill() {} };
+  }
+
+  const cardOf = item => ({
+    tool: item.command || item.name || item.tool || 'tool',
+    args: item.arguments ? JSON.stringify(item.arguments).slice(0, 500)
+      : (item.command ? String(item.command).slice(0, 500) : ''),
+  });
+
+  proc.stdout.on('data', chunk => {
+    const [lines, rest] = splitLines(buf + chunk.toString('utf8'));
+    buf = rest;
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      let evt;
+      try { evt = JSON.parse(line); } catch { onDelta(line + '\n'); continue; }
+      const t = evt.type || '';
+      if (t === 'item.started') {
+        const item = evt.item || {};
+        if (item.type === 'command_execution' || item.type === 'tool_call' || item.type === 'function_call') {
+          const { tool, args } = cardOf(item);
+          const id = item.id || item.call_id || ('c' + (++toolSeq) + '_' + Date.now().toString(36));
+          pending.set(item.id || item.call_id || tool, id);
+          onToolCall({ type: 'tool_call', id, tool, args, output: '', status: 'running' });
+        }
+      } else if (t === 'item.completed') {
+        const item = evt.item || {};
+        if (item.type === 'agent_message' && item.text) onDelta(item.text);
+        else if (item.type === 'error') {
+          const m = item.message || '';
+          if (!m.includes('Model metadata')) onTool('✗ ' + m);
+        } else if (item.type === 'command_execution' || item.type === 'tool_call' || item.type === 'function_call') {
+          const { tool, args } = cardOf(item);
+          const id = pending.get(item.id || item.call_id || tool)
+            || item.id || item.call_id || ('c' + (++toolSeq) + '_' + Date.now().toString(36));
+          const output = item.output || item.aggregated_output || item.result || '';
+          onToolCall({ type: 'tool_call', id, tool, args, output: String(output).slice(0, 5000), status: 'done' });
+        }
+      } else if (t === 'turn.completed') {
+        finish(0);
+      } else if (t === 'turn.failed' || t === 'error') {
+        const em = (evt.error && evt.error.message) || evt.message || '';
+        if (em && !em.includes('Model metadata')) onTool('✗ ' + em);
+        finish(-1);
+      }
+    }
+  });
+  proc.stderr.on('data', chunk => {
+    const s = chunk.toString('utf8').trim();
+    const noise = ['Reading additional input', 'Model metadata', 'request_user_input',
+      'OutputTextDelta without active item', 'ReasoningSummaryDelta without active item'];
+    if (s && !noise.some(n => s.includes(n))) onTool(s);
+  });
+  proc.on('close', code => finish(code == null ? 0 : code));
+  proc.on('error', err => { onTool('✗ ' + explainSpawnError('codex', err)); finish(-1); });
+  return proc;
+}
+
+// ===== OpenClaw（headless 一次性，非流式）=====
+// openclaw agent exec 是执行完一次性输出，不像 hermes 能逐 token 流式。
+function runOpenclaw(prompt, model, onDelta, onTool, onToolCall, onDone) {
+  ensureWorkspace();
+  const started = Date.now();
+  let buf = '', doneSent = false;
+  const finish = code => {
+    if (doneSent) return;
+    doneSent = true;
+    try { onDone(code, ((Date.now() - started) / 1000).toFixed(1)); } catch {}
+  };
+  const args = ['agent', 'exec', '--json', '--cwd', WORKDIR, String(prompt || '')];
+  let proc;
+  try {
+    proc = spawnTool(resolveBin(OPENCLAW_BIN), args, { cwd: WORKDIR, env: process.env });
+  } catch (e) {
+    onTool('✗ ' + explainSpawnError('openclaw', e));
+    finish(-1);
+    return { kill() {} };
+  }
   proc.stdout.on('data', chunk => { buf += chunk.toString('utf8'); });
   proc.stderr.on('data', chunk => {
     const s = chunk.toString('utf8').trim();
@@ -132,9 +251,9 @@ function runOpenclaw(prompt, onDelta, onTool, onDone) {
       final = j.final || (j.payloads || []).map(p => p.text || p.content || '').join('');
     } catch { final = buf; }
     if (final) onDelta(final + '\n');
-    onDone(code, ((Date.now() - started) / 1000).toFixed(1));
+    finish(code == null ? 0 : code);
   });
-  proc.on('error', err => { onTool('✗ 启动失败: ' + err.message); onDone(-1, '0'); });
+  proc.on('error', err => { onTool('✗ ' + explainSpawnError('openclaw', err)); finish(-1); });
   return proc;
 }
 
@@ -146,11 +265,17 @@ function handleRun(msg) {
   const agent = NODE_AGENTS.find(a => a.id === model) || NODE_AGENTS[0];
   const onDelta = t => send({ type: 'delta', taskId, text: t });
   const onTool = t => send({ type: 'tool', taskId, text: t });
-  const onDone = (rc, elapsed) => { runningTasks.delete(taskId); console.error(`[node] 任务 ${taskId} 完成 rc=${rc} elapsed=${elapsed}`); send({ type: 'done', taskId, rc, elapsed }); };
+  // 结构化工具卡：控制中心据此渲染「执行中/完成/失败」卡片，而不是一行日志
+  const onToolCall = payload => send({ type: 'tool_call', taskId, payload });
+  const onDone = (rc, elapsed) => {
+    runningTasks.delete(taskId);
+    console.error(`[node] 任务 ${taskId} 完成 rc=${rc} elapsed=${elapsed}`);
+    send({ type: 'done', taskId, rc, elapsed });
+  };
   let proc;
-  if (agent.type === 'hermes') proc = runHermes(prompt, onDelta, onTool, onDone);
-  else if (agent.type === 'openclaw') proc = runOpenclaw(prompt, onDelta, onTool, onDone);
-  else proc = runCodex(prompt, onDelta, onTool, onDone);
+  if (agent.type === 'hermes') proc = runHermes(prompt, model, onDelta, onTool, onToolCall, onDone);
+  else if (agent.type === 'openclaw') proc = runOpenclaw(prompt, model, onDelta, onTool, onToolCall, onDone);
+  else proc = runCodex(prompt, model, onDelta, onTool, onToolCall, onDone);
   runningTasks.set(taskId, proc);
 }
 
@@ -174,7 +299,7 @@ function connect() {
     else if (msg.type === 'registered') console.log('[node] 注册成功: ' + msg.nodeId);
   };
   ws.onclose = () => { console.log('[node] 与 Nova 断开，重连中…'); setReconnect(); };
-  ws.onerror = e => { console.log('[node] 连接错误: ' + (e && e.message || e)); setReconnect(); };
+  ws.onerror = e => { console.log('[node] 连接错误: ' + ((e && e.message) || e)); setReconnect(); };
 }
 
 let reconnectTimer = null;
@@ -186,4 +311,4 @@ function setReconnect() {
 
 connect();
 console.log(`[node] 节点 ${NODE_ID} (${NODE_NAME}) 启动，工作目录: ${WORKDIR}`);
-console.log(`[node] hermes=${HERMES_BIN} codex=${CODEX_BIN}`);
+console.log(`[node] hermes=${HERMES_BIN} codex=${CODEX_BIN} openclaw=${OPENCLAW_BIN}`);

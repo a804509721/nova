@@ -8,9 +8,17 @@
 <link rel="stylesheet" href="css/app.css?v=__NOVA_VER__">
 <link rel="stylesheet" href="css/desktop.css?v=__NOVA_VER__">
 <link rel="stylesheet" href="css/theme.css?v=__NOVA_VER__">
-<link rel="stylesheet" href="css/v5.css?v=__NOVA_VER__">
 <link rel="stylesheet" href="vendor/hljs-theme.css?v=__NOVA_VER__">
 <link rel="stylesheet" href="vendor/xterm/xterm.css?v=__NOVA_VER__">
+<!-- 设计令牌 + 现代视觉层：必须最后加载。
+     tokens.css 覆盖 theme.css 里的旧色值（单一真源，改配色只动它）；
+     modern.css 负责组件外观——新样式只往这两个文件加，别再改 theme.css 的颜色。 -->
+<link rel="stylesheet" href="css/tokens.css?v=__NOVA_VER__">
+<link rel="stylesheet" href="css/modern.css?v=__NOVA_VER__">
+<!-- v5：最后一层，最高权威。modern.css 之前出现的结构性问题（四层表面同色、
+     检查器白占 300px、导航吃 259px、全站 9px 小字）在这里统一收口。
+     只要还有 v5 没覆盖到的新组件，就让 modern.css 兜着，别把规则搬回去。 -->
+<link rel="stylesheet" href="css/v5.css?v=__NOVA_VER__">
 <script src="vendor/highlight.min.js?v=__NOVA_VER__"></script>
 <script src="vendor/marked.min.js?v=__NOVA_VER__"></script>
 <script src="vendor/xterm/xterm.min.js?v=__NOVA_VER__"></script>
@@ -185,6 +193,8 @@
         <div class="menu-group">通用</div>
         <div class="menu-item" data-page="prefs"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h13M21 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="19" cy="18" r="2"/></svg></span><div><div class="mt">偏好</div><div class="md">通知、显示等体验设置</div></div><span class="arr">›</span></div>
         <div class="menu-item" data-page="memory"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></span><div><div class="mt">记忆 / 检索</div><div class="md">跨会话记忆与全局消息搜索</div></div><span class="arr">›</span></div>
+        <div class="menu-item" data-page="identity"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></span><div><div class="mt">人设与记忆</div><div class="md">SOUL.md / USER.md：它怎么说话、记得你什么</div></div><span class="arr">›</span></div>
+        <div class="menu-item" data-page="snapshots"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/></svg></span><div><div class="mt">快照</div><div class="md">改动前自动打点，可预览并回滚</div></div><span class="arr">›</span></div>
         <div class="menu-item" data-page="usage"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14v3M12 9v8M17 5v12"/></svg></span><div><div class="mt">用量统计</div><div class="md">近 14 天 token 消耗 · 按天与按模型</div></div><span class="arr">›</span></div>
         <div class="menu-item" data-page="about"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M12 12v4"/></svg></span><div><div class="mt">关于</div><div class="md">Nova 信息</div></div><span class="arr">›</span></div>
         <div class="menu-group">Agent</div>

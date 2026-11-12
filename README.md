@@ -56,26 +56,34 @@ nova/
 │   ├── plugins/             # 内置插件：cron（定时）/ longrun（长跑）/ tasks / proxies
 │   ├── agent-node/          # 远程节点代理（把别的机器挂成 agent 节点）
 │   ├── web/                 # 前端（原生 ES Module，无构建、无框架）
-│   │   ├── css/theme.css    # Aurora 设计系统（最后加载的视觉层）
-│   │   ├── css/app.css      # 组件基础层
-│   │   ├── css/desktop.css  # 桌面布局与响应式
+│   │   ├── css/tokens.css   # **设计令牌：颜色/间距/字号/圆角/阴影的唯一来源**
+│   │   ├── css/modern.css   # **视觉层：组件外观（新样式只往这两个文件加）**
+│   │   ├── css/app.css      # 基础组件层（历史）
+│   │   ├── css/desktop.css  # 桌面布局与响应式（历史）
+│   │   ├── css/theme.css    # 结构与历史规则（颜色已被 tokens.css 接管）
+│   │   ├── preview.html     # 设计系统预览：不开 Nova 也能看整套组件
 │   │   └── js/views/        # 各视图模块（chat / conv / tasks / settings …）
+│   │       └── settings/    # 设置子页，一页一个文件（新页请放这里）
 │   ├── store.js             # 会话/通知/任务落盘（原子写 + 损坏备份）
 │   ├── server.js            # 独立部署入口（Docker）
 │   ├── models.json          # 本地模型配置（不入库，见下）
 │   └── DEPLOY.md            # Linux/Docker 部署文档
 ├── kernel/                  # Python 内核
-│   └── nova-kernel/
+│   └── nova_kernel/         # 包名 nova_kernel（入口 nova-acp = core.acp_server:main）
 │       ├── core/            # agent_loop / acp_server(协议) / prompt_builder /
 │       │                    # self_healer / context_compressor / cost_tracker /
-│       │                    # memory_manager / semantic_memory / experience_engine /
-│       │                    # rules_manager / meta_agent / sub_agent / task_reflection
+│       │                    # memory_manager / identity(SOUL/USER) / checkpoint /
+│       │                    # semantic_memory / experience_engine / rules_manager /
+│       │                    # sub_agent / task_reflection / post_edit
+│       │                    # code_agent/ —— 只剩 build_validator + impact_analyzer
+│       │                    # code_analyzer/ —— 符号表与依赖图（impact_analyzer 依赖）
 │       ├── providers/       # openai_provider（OpenAI 兼容流式，含思维链分离）
 │       ├── tools/           # file_tools / shell_tool / git_tool / web_tools /
-│       │                    # code_agent_tool / code_analyzer_tool / sub_agent_tool /
-│       │                    # task_report / approval
+│       │                    # screenshot / ui_action / checkpoint / memory(remember) /
+│       │                    # sub_agent_tool / task_report / approval
 │       │                    # path_guard.py —— 所有文件工具的工作区边界
-│       └── skills/          # 内置技能包
+│       │                    # _desktop.py —— PowerShell 桌面控制底层
+│       └── skills/          # 内置技能包（唯一一套；旧的 kernel/skills 已删）
 ├── tests/                   # Node 回归测试（node:test）
 ├── kernel/tests/            # Python 回归测试（unittest，零第三方依赖）
 ├── workspace/               # Agent 默认工作区（不入库）
@@ -120,19 +128,23 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
 ## 内核能力（kernel/nova_kernel）
 
 - **Agent 循环**：模型输出 → 工具调用 → 结果回填 → 继续生成，支持最大迭代数与总 token 预算双限制。
-- **工具集**：读/写/补丁文件、Shell（Windows 兼容后台模式）、Git、Web 抓取、代码分析与影响面评估、子 Agent 派生、任务报告（longrun 用）。
+- **工具集**：读/写/补丁文件、Shell（Windows 兼容后台模式）、Git、Web 抓取、截图与鼠标键盘（桌面操作）、代码分析与影响面评估、子 Agent 派生、任务报告（longrun 用）。
+- **桌面与应用操作**：`screenshot` 截屏后**直接注入对话**（模型真的看得见界面，不是读文字描述）。`ui_action` 优先走 **UI Automation 控件级定位**——`find_controls` 按名字/类型列出按钮与输入框（含真实矩形），`click_control` / `set_control_value` 按**控件名**操作，不依赖坐标，应用改版或换分辨率都不受影响；控件树为空时（Electron 未开可访问性、提权窗口、沙箱限制）自动带诊断并退回窗口矩形 + 坐标点击。配合内置 `desktop-control` 技能，GUI 任务走「先看 → 定位 → 动一下 → 再看」的闭环。截图落在 `<workspace>/.nova/screenshots/`（已被 gitignore、且不进"本次改动"卡片）。目前只在 Windows 实现，POSIX 上明确报错而不是静默失败。控件枚举有超时，超时会**杀整棵进程树**——只杀父进程的话，UIA 的 COM 线程还持着 stdout 管道，读操作会永久阻塞（实测踩过一次 21 分钟挂死）。
 - **工作区边界**：所有路径类工具经 `tools/path_guard.py` 校验，绝对路径、`..` 穿越、`~` 展开、符号链接逃逸都会被拒绝；确需操作工作区外路径时设 `NOVA_ALLOW_OUTSIDE_WORKSPACE=1`。
 - **编辑后校验**：写文件成功后自动做语法校验，产出 `[校验]`/`[影响面]` 段回传外壳展示；语法错误模型会自己修。
 - **SOUL 记忆体系**：语义记忆（semantic_memory）、相似经验检索（experience_engine，历史成功/失败任务带相似度注入提示词）、规则按任务匹配注入（rules_manager）。
 - **自愈（self_healer）**：健康状态自诊断；无工具调用看门狗只对"任务中途只动嘴"提醒一次，纯问答不干扰；警告走内部上下文不进对话流。
 - **思维链分离**：`reasoning_delta` 只累积回传 API 计费/统计，绝不混入用户可见正文。
-- **审批**：工具可声明 `needs_approval`，配合外壳的 `denyPatterns`（正则）与危险关键词（如 `taskkill`）双层拦截，拒绝时命令不执行。
+- **审批**：三档拦截——工具声明 `approval_level`（`never`/`danger`/`always`）、外壳下发的危险关键词正则、以及内核 `approval.py` 的分级规则（含 Windows 破坏性操作，工具无关地扫 `command`/`script` 等参数字段）。默认 `danger` 模式：命中才弹窗，普通命令不打断。
+- **执行闭环**：run 收尾时把「模型的声称」与「工作区的真相」对账——声称改了文件却零改动、声称测试通过却一次命令都没跑，直接判失败并落系统消息（`apps/shell/src/completion-gate.js`）。同一工具 + 同一参数连续失败 3 次触发熔断，终止本轮而不是让模型把同一条注定失败的命令重试到迭代上限（`kernel/nova_kernel/core/fail_fast.py`）。
+- **快照与回滚**：run 里第一次要改工作区（write_file / patch_file / terminal / git）时，自动给工作区拍一份快照，落在 `<workspace>/.nova/checkpoints/`——内容寻址去重（同一内容只存一份）、跳过 `.git` / `node_modules` / `.venv` / `.nova`，保留最近 20 份。`rollback` **默认只预览**（报告会改哪些文件），`action=apply` 才真还原；删"快照之后新建的文件"要显式 `remove_created=true`。`NOVA_CHECKPOINT=0` 可关闭。**设置 → 快照**能看到列表、点「预览」看会改哪些文件（不写盘）、确认后「回滚」；同一套磁盘格式，界面与 `rollback` 工具等价。**这是"关掉审批"的配套**：不拦你，但一定退得回去。
+- **跨会话记忆**：三个文件分工——`SOUL.md`（你是谁、语气与底线，**人写**）、`USER.md`（用户偏好，人和模型都能追加）、`AGENTS.md`（这个仓库的约定，随 git 走）。查找顺序是 `.nova/` 覆盖 `~/.nova/`，换项目可以换人格；两者都不存在时**不注入任何东西**（不造默认人设）。**设置 → 人设与记忆**可以直接编辑这两份文件（保存前自动 `.bak` 备份、限 8KB、原子写）。内核把它写进系统提示，外壳拼在每轮 prompt 之前——所以 codex / hermes / dsh / 远程节点 也带得上。`remember` 工具可以追加一条用户事实：只加不改、重复内容不重复记、超 8KB 从最旧的开始丢。
 - **上下文压缩**：超过阈值自动压缩历史，保住长会话。
 
 ## 外壳能力（apps/shell）
 
-- **多 Agent 接入**：本仓库 Python 内核（nova-kernel）之外，还能挂 codex（会话 resume 真记忆）、hermes、DeepSeek Harness、远程节点（agent-node）。
-- **审批模式**：每条危险命令弹卡片确认，或全局 `approve_all`；`config.js` 的 `dangerousKeywords` 控制必审词表。
+- **多 Agent 接入**：本仓库 Python 内核（nova-kernel）之外，还能挂 codex（会话 resume 真记忆）、hermes、DeepSeek Harness、远程节点（agent-node）。所有执行器统一走 `apps/shell/src/agents/exec.js` 起进程——**argv 直起，不经 shell**（旧实现用 `spawn('/bin/sh', ['-c', …])`，而 Windows 没有 `/bin/sh`，codex 与 hermes 两个通道在 Windows 上必然 ENOENT）。hermes 走 `chat --query-file --format stream-json`：prompt 落临时文件（中文/引号零转义），事件是结构化 JSONL，工具卡、失败原因与 token 用量都拿得到；codex 的沙箱配置改成 `-c key=value` 独立参数，不再需要 shell 剥引号。
+- **审批模式**：默认 `danger`（命中危险规则才弹卡片确认；`all` = 全部确认，`none` = 全放行）。`config.js` 的 `dangerousKeywords` 是用户可改的词表，内核分级规则与它并行生效。
 - **看门狗**：交互式任务 15 分钟无任何输出自动收尾并落系统消息；longrun/task 型任务有自己的轮次心跳，不受此管。
 - **启动自愈**：服务重启后自动把遗留的 `running` 会话清扫为 `failed`，界面不再永远转圈。
 - **交接式自重启**：`POST /api/shell/restart` → 落"⟳ 重启中"消息 → 生成 respawn.bat detached 拉新壳 → 新壳消费 `restart-pending.json` 后向原会话推"✅ 重启完成"。模型改配置后可让 Agent 自己触发（内核提示词已教，且禁止 taskkill 自杀式重启）。
@@ -141,7 +153,7 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
   - `longrun` — 长跑模式：多轮任务带轮间心跳与 `task_report` 状态汇报
   - `tasks` — 任务队列
   - `proxies` — 代理节点管理
-- **其他**：终端（Web SSH 风格）、TTS、技能/MCP 管理、任务改动 git diff 摘要（自动过滤 `.nova/` 内部状态文件）、通知中心。
+- **其他**：终端（Web SSH 风格）、TTS、技能/MCP 管理、任务改动 git diff 摘要（自动过滤 `.nova/` 内部状态文件）、通知中心、会话分支、事件流时间线、审批授权管理、模板编辑、项目重命名、集成自检、插件热重载。
 
 ## 外壳 ↔ 内核协议
 
@@ -158,13 +170,58 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
 
 ```bash
 npm run check   # JS 语法自检（覆盖所有改动过的外层入口）
-npm test        # Node 回归测试 + Python 回归测试
+npm test        # Node 回归测试 + Python 回归测试（逐文件跑，缺依赖会标「跳过」而不是判红）
+npm run ci      # 本机 CI：语法 + Node/内核测试 + ruff + 评测尺子自检，任一红即非零退出
+npm run eval:selfcheck  # 只验题（fixture 必失败 / solution 必通过），不需要模型
 ```
+
+**为什么是逐文件跑**：`node --test` 和 `unittest discover` 都是"一个文件出错整轮判红"，
+而"环境缺依赖"和"代码有 bug"是两件事。现在每个文件单独跑：通过 / 跳过（缺依赖 X）/
+失败 三种结果分开报，**跳过不会被算成通过**。装完依赖（`npm run kernel:install`）
+之后被跳过的文件会自动跑起来。
+
+**受限环境也能验题**：评测校验脚本内部常要再起子进程，而沙箱会禁止管道。
+`evals/lib/pipe-shim.js` 会在管道不可用时把子进程输出改走临时文件（正常环境完全不生效），
+所以 `--self-check` 在受限环境里也能跑出真实结论。剩下的「需要双向管道」的题
+（如 `t10` 客户端↔服务端按行收发 JSON）会明确标为**无法验证**，退出码 `2`。
+
+**装了真实执行器之后怎么验**：见 [`docs/verification-checklist.md`](docs/verification-checklist.md)——
+按「内核工具面 → 快照回滚 → 桌面工具 → hermes → codex → 远程节点 → CI/评测」逐项跑，
+每项都写了期望输出与「不对时先看哪」。十分钟能覆盖全部无法用单测证明的部分。
 
 - `tests/store.test.js`：会话持久化、原子写、JSON 损坏备份、工具调用幂等
 - `kernel/tests/test_path_guard.py`：路径边界（穿越 / 绝对路径 / `~` / 符号链接 / 显式放行）
 
 Python 测试只用标准库，不需要装 pytest。
+
+## 设计系统（前端样式）
+
+样式分三层，**从下往上只允许新增，不允许回头改上层的颜色**：
+
+| 文件 | 职责 | 能不能改颜色 |
+|---|---|---|
+| `css/tokens.css` | 颜色 / 间距 / 字号 / 圆角 / 阴影 / 动效 | **只能改这里** |
+| `css/modern.css` | 组件外观（侧栏、消息、输入框、卡片、弹层…） | 用 token，不写裸色值 |
+| `css/app.css` · `desktop.css` · `theme.css` | 历史层：基础结构与旧规则 | 不要再加新样式 |
+
+加载顺序：`app → desktop → theme → hljs → xterm → tokens → modern`。
+`tokens.css` 在 `theme.css` 之后加载，所以它覆盖旧色值是**有意的**——单一真源。
+
+两条硬规矩：
+
+1. **视觉改动只改 `modern.css`，只动外观**（颜色/间距/字号/圆角/阴影/动效），
+   不碰 `display` / `position` / `flex`——那些属于结构层，改了容易在没有浏览器的
+   情况下把布局弄崩。
+2. **新样式不许新增 class**：目标选择器都用既有 class（含 JS 动态生成的），
+   否则要连带改 JS，那是另一类改动。
+
+改完怎么看效果：直接打开 `apps/shell/web/preview.html`——它用同一套 CSS 渲染
+侧栏、对话、工具卡、失败条、输入框、设置页、审批卡，右上角可切明暗。
+**预览页对了，线上基本就对了**；预览页不对，线上一定不对。
+
+配色约束：两套主题的 token 键集必须完全一致（各 25 个颜色 token），
+正文与次要文字对背景的对比度不低于 WCAG AA（4.5）——`scripts/ci.js` 之前用
+一次性脚本核过，改动配色后请重跑同类检查。
 
 ## 常用运维
 
@@ -185,6 +242,8 @@ Python 测试只用标准库，不需要装 pytest。
 **默认配置**
 
 - 服务只绑 `127.0.0.1`；`authToken` 每次启动随机生成并注入首页，REST `/api/*` 与 WebSocket 都校验它。
+- **审批默认开启**：`defaultApprovals.mode = 'danger'`——命中内核分级规则（含 `Remove-Item -Recurse`、`rd /s`、`format`、`diskpart`、`Set-ExecutionPolicy`、`powershell -enc` 等 Windows 破坏性操作）或用户词表时弹卡片确认。`all` 更严，`none` 全放行（不建议）。`ssh_exec` 等工具声明 `approval_level=always`，无论参数如何都要点头。
+- **完成度校验**：run 结束时若「声称已修改」但工作区零改动、或「声称测试通过」但本次未执行任何命令，该 run 判为失败并写系统消息，事件流记 `run.reject`。这不是正确性证明，只是拒绝接受无证据的完成声明。
 - CORS 不再全开：无 `Origin` 或同源放行，跨站来源需写进 `NOVA_ALLOWED_ORIGINS`（逗号分隔）。
 - 静态资源与首页本身不需要令牌；`/uploads/` 作为静态资源放行，请勿在其中放敏感内容。
 - 对外 LLM 网关**默认关闭**。启用必须同时设 `GATEWAY_ENABLED=1` 和 `GATEWAY_TOKEN`，两者缺一不可用；网关令牌与网页令牌相互独立。
@@ -216,7 +275,7 @@ Python 测试只用标准库，不需要装 pytest。
 
 ## License
 
-MIT
+MIT（见根目录 [`LICENSE`](LICENSE)）。`kernel/` 内含衍生自 [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) 的代码，其上游版权声明按要求保留在 [`kernel/LICENSE`](kernel/LICENSE)；两者关系见 [`NOTICE.md`](NOTICE.md)。
 
 
 ---

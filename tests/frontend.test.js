@@ -68,3 +68,61 @@ test('所有前端 ES module 与后端 CJS 文件可解析（语法由 npm run c
   assert.ok(js.length >= 12, '前端模块数量异常: ' + js.length);
   for (const f of js) assert.ok(fs.statSync(f).size > 0, '空文件 ' + f);
 });
+
+/* ---------------- 聊天布局契约 ----------------
+ * 真实反馈："我发的消息居中，回复也是居中往两边扩"。
+ * 根因：modern.css 里 .msg{margin:0 auto} + .msg.user{margin-left/right:auto}，
+ * 在 flex 列里左右 auto 外边距会平分剩余空间 → 每条消息都被居中，用户气泡也不靠右。
+ * 这类 bug 不报错、测试全绿，只能靠"钉住布局规则"来防回归。 */
+test('聊天布局：消息不许用水平 auto 外边距（会把整条消息居中）', () => {
+  const css = read('apps/shell/web/css/modern.css')
+    .replace(/\/\*[\s\S]*?\*\//g, ''); // 去注释，注释里会写这个反面例子
+  // 取 .msg 基类规则块（不含 .msg.user/.msg.asst 等变体）
+  const base = css.match(/(^|\})\s*\.msg\s*\{([^}]*)\}/);
+  assert.ok(base, 'modern.css 里找不到 .msg 基础规则');
+  const body = base[2];
+  assert.doesNotMatch(body, /margin[^;]*\bauto\b/,
+    '.msg 基础规则不能用 auto 外边距：flex 列里会把每条消息居中');
+});
+
+test('聊天布局：用户气泡靠右、AI 回复铺满', () => {
+  const css = read('apps/shell/web/css/modern.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const user = css.match(/\.msg\.user\s*\{([^}]*)\}/);
+  assert.ok(user, '找不到 .msg.user 规则');
+  assert.match(user[1], /margin:[^;]*auto/, '用户气泡必须靠右（margin 左侧 auto）');
+  assert.match(user[1], /align-self:\s*flex-end/, '用户气泡要贴右边缘');
+  assert.match(user[1], /margin-right:\s*0|margin:[^;]*auto;/, '右侧不能留 auto，否则又变成居中');
+
+  const asst = css.match(/\.msg\.asst\s*\{([^}]*)\}/);
+  assert.ok(asst, '找不到 .msg.asst 规则');
+  assert.match(asst[1], /align-self:\s*stretch/, 'AI 回复应铺满内容列、左对齐');
+});
+
+test('聊天布局：输入框与消息列同宽（否则宽屏下边缘对不齐）', () => {
+  const css = read('apps/shell/web/css/modern.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const composer = css.match(/\.composer\s*\{([^}]*)\}/);
+  const inputbar = css.match(/\.inputbar\s*\{([^}]*)\}/);
+  const msgs = css.match(/#msgs\s*\{([^}]*)\}/);
+  assert.ok(composer && inputbar && msgs, 'composer / inputbar / #msgs 规则缺失');
+
+  // 底栏背景和分隔线属于"整行"，绝不能给 composer 加 max-width ——
+  // 加了以后背景带跟着缩窄、分隔线变成半截（实测被用户吐槽"输入框区域很怪"）。
+  assert.doesNotMatch(composer[1], /max-width/,
+    '.composer 不能设 max-width：背景/分隔线必须铺满整行，收窄交给 .inputbar');
+
+  // 输入列与消息列共用同一组尺寸变量 → 数值上必然相等。
+  assert.match(msgs[1], /max-width:\s*var\(--chat-col\)/,
+    '#msgs 的宽度要用 --chat-col 变量');
+  assert.match(inputbar[1], /max-width:\s*calc\(var\(--chat-col\)\s*-\s*2\s*\*\s*var\(--chat-gutter\)\)/,
+    '.inputbar 宽度必须是"消息列宽 - 左右留白"，否则和消息列错位');
+  assert.doesNotMatch(inputbar[1], /border-top:\s*1px/,
+    '分隔线由 .composer 画，.inputbar 再画一条会变成半截线');
+});
+
+test('聊天布局：输入框要有可辨认的填充，不能白底浮在白底上', () => {
+  const css = read('apps/shell/web/css/modern.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const wrap = css.match(/\.inputwrap\s*\{([^}]*)\}/);
+  assert.ok(wrap, '找不到 .inputwrap 规则');
+  assert.match(wrap[1], /background:\s*var\(--bg3\)/,
+    '输入框底应用 --bg3（tokens 里它的语义就是"输入框底"）；用 --bg2 会和输入栏同色，看着像没有输入框');
+});

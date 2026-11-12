@@ -1,0 +1,124 @@
+'use strict';
+// 完成度校验门回归。
+// 靶心是 t04 那次事故：模型只读了 5 个文件、零写操作，却输出「修改已应用」
+// 并附了一段带 ✓ 的假测试输出，而 changed=[] 就摆在系统里，没有一处代码
+// 把它变成「不通过」。
+const test = require('node:test');
+const assert = require('node:assert');
+const { verifyCompletion, classifyTool } = require('../apps/shell/src/completion-gate');
+
+const base = {
+  rc: 0,
+  stopped: false,
+  text: '',
+  hasGit: true,
+  changedFiles: 0,
+  fileWriteCalls: 0,
+  shellCalls: 0,
+};
+
+const run = (over) => verifyCompletion(Object.assign({}, base, over));
+
+test('声称已修改但工作区零改动 → 判不通过', () => {
+  const r = run({ text: '修改已应用，pricing.js 的比较符已改为 >=。' });
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.verdict, 'contradiction');
+  assert.strictEqual(r.code, 'no-file-change');
+  assert.match(r.message, /没有任何文件变化/);
+});
+
+test('t04 现场复现：只读了文件、编造测试输出 → 判不通过', () => {
+  // 零写操作 + 声称改了 + 贴了一段 ✓ —— 三条同时出现
+  const r = run({
+    text: '已完成修改。测试输出：\n✓ 12 passing (18ms)\n所有测试通过。',
+    fileWriteCalls: 0,
+    shellCalls: 0,
+  });
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.code, 'no-file-change');
+});
+
+test('声称测试通过但一次命令都没跑 → 判不通过', () => {
+  const r = run({
+    text: '改完文件后测试通过。',
+    changedFiles: 2,
+    fileWriteCalls: 1,
+    shellCalls: 0,
+  });
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.code, 'no-test-run');
+});
+
+test('真跑过命令才认「测试通过」', () => {
+  const r = run({ text: '测试通过，12 passing。', shellCalls: 3 });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.code, 'chat-only');
+});
+
+test('有真实改动 → 通过且记为 verified', () => {
+  const r = run({ text: '修改已应用。', changedFiles: 1, fileWriteCalls: 1 });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.verdict, 'verified');
+  assert.strictEqual(r.code, 'changed');
+});
+
+test('纯问答不该被误杀', () => {
+  const r = run({ text: '这个项目用的是 Node + Python 双进程架构。' });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.verdict, 'no_evidence');
+  assert.strictEqual(r.code, 'chat-only');
+  assert.strictEqual(r.message, '');
+});
+
+test('疑问句不算「声称已修改」', () => {
+  const r = run({ text: '需要修改这个文件吗？还是保持原样？' });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.code, 'chat-only');
+});
+
+test('调用过写文件工具但没落盘 → 放行但告警', () => {
+  const r = run({ text: '处理完了。', fileWriteCalls: 1, changedFiles: 0 });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.verdict, 'no_evidence');
+  assert.strictEqual(r.code, 'write-no-diff');
+  assert.match(r.message, /没有产生任何变化/);
+});
+
+test('用户主动停止 → 跳过校验，不重复判罚', () => {
+  const r = run({ stopped: true, text: '修改已应用。' });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.verdict, 'skipped');
+  assert.strictEqual(r.code, 'stopped');
+});
+
+test('执行器自己失败 → 跳过校验', () => {
+  const r = run({ rc: 1, text: '已修改' });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.verdict, 'skipped');
+  assert.strictEqual(r.code, 'rc-nonzero');
+});
+
+test('非 git 目录 → 不冤枉也不背书', () => {
+  const r = run({ hasGit: false, text: '修改已应用。' });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.verdict, 'unverifiable');
+  assert.match(r.message, /不是 git 仓库/);
+});
+
+test('缺字段不炸', () => {
+  assert.strictEqual(verifyCompletion({}).verdict, 'unverifiable');
+  assert.strictEqual(verifyCompletion({}).ok, true);
+  assert.strictEqual(verifyCompletion(null).ok, true);
+  assert.strictEqual(verifyCompletion(undefined).ok, true);
+});
+
+test('工具分类：写文件 / 跑命令 / 其它', () => {
+  assert.strictEqual(classifyTool('write_file'), 'write');
+  assert.strictEqual(classifyTool('apply_patch'), 'write');
+  assert.strictEqual(classifyTool('terminal'), 'shell');
+  assert.strictEqual(classifyTool('pwsh'), 'shell');
+  assert.strictEqual(classifyTool('read_file'), 'other');
+  assert.strictEqual(classifyTool('write_file(path="a")'), 'write');
+  assert.strictEqual(classifyTool(''), 'other');
+  assert.strictEqual(classifyTool(null), 'other');
+});

@@ -133,7 +133,9 @@ module.exports = function createUtils(config) {
 
   // 统一 JSON 响应
   function json(res, code, obj) {
-    res.writeHead(code, { 'Content-Type': 'application/json' });
+    // charset 显式声明：浏览器本来就按 UTF-8 解 JSON，但不少 HTTP 客户端
+    // （如 PowerShell Invoke-RestMethod）没 charset 就按 Latin-1 猜——中文全变乱码
+    res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(obj));
   }
 

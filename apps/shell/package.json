@@ -1,15 +1,13 @@
 {
-  "name": "nova",
-  "version": "1.0.0",
-  "description": "",
+  "name": "nova-shell",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Nova 外壳：HTTP + WebSocket 服务、会话与模型路由、执行器适配（无构建链）",
   "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
     "start": "node server.js"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "dependencies": {
     "ws": "^8.21.3"
   }

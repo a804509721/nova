@@ -29,6 +29,11 @@ from nova_kernel.core.interfaces import (
     Message, Role, ToolCall, ToolResult, StreamChunk, AgentConfig, Provider, AgentMode,
 )
 from nova_kernel.core.tool_registry import ToolRegistry
+from nova_kernel.core.fail_fast import failure_key, note_failure
+
+# 会改动工作区的工具：run 里第一次碰到它们，就自动给工作区拍一份快照。
+# 审批可以关，但"关了之后必须能退回去"——快照是审批的替代品，不是它的补充。
+_WRITE_TOOLS = {"write_file", "patch_file", "terminal", "git"}
 from nova_kernel.core.event_bus import EventBus
 from nova_kernel.core.memory import MemoryManager
 from nova_kernel.core.prompt_builder import PromptBuilder
@@ -38,7 +43,6 @@ from nova_kernel.core.self_healer import SelfHealer, get_healer
 # === Soul modules ===
 from nova_kernel.core.experience_engine import ExperienceEngine
 from nova_kernel.core.task_reflection import TaskReflector
-from nova_kernel.core.meta_agent import MetaAgent
 from nova_kernel.core.rules_manager import RulesManager
 
 logger = logging.getLogger(__name__)
@@ -185,7 +189,6 @@ class AgentRunLoop:
         config: AgentConfig,
         experience_engine: ExperienceEngine | None = None,
         task_reflector: TaskReflector | None = None,
-        meta_agent: MetaAgent | None = None,
         rules_manager: RulesManager | None = None,
     ):
         self.provider = provider
@@ -200,7 +203,6 @@ class AgentRunLoop:
         # Soul modules
         self.experience_engine = experience_engine
         self.task_reflector = task_reflector
-        self.meta_agent = meta_agent
         self.rules_manager = rules_manager
         self._current_task_context: str = ""
 
@@ -585,6 +587,11 @@ class AgentRunLoop:
         # 泄漏进对话流。只有"干着干着活突然只动嘴"才值得提醒。
         self._used_tools_this_run = False
         self._no_tool_warned_once = False
+        # 失败即停：同一 (工具, 参数) 连续失败到阈值就终止本轮。
+        # 没有这条，模型会把同一个注定失败的命令一直重试到迭代上限，
+        # 每轮都烧 token、每轮都拿到同样的错误，最后还可能报「完成」。
+        self._failure_counts: dict[str, int] = {}
+        self._auto_checkpointed = False
         self._healer.reset_no_tool_call_count()
 
         # Capture original task
@@ -807,6 +814,11 @@ class AgentRunLoop:
                             })
                         continue
 
+                # 改文件前自动打点（每个 run 只打一次，失败不阻塞任务）
+                if not self._auto_checkpointed and tc.name in _WRITE_TOOLS:
+                    self._auto_checkpointed = True
+                    await self._auto_checkpoint()
+
                 # Execute with self-healing (retry + auto-repair)
                 try:
                     # Get tool schema for argument repair
@@ -890,6 +902,14 @@ class AgentRunLoop:
                         "content": content[:2000],  # Truncate for UI
                         "is_error": getattr(result, 'is_error', False),
                     })
+
+                # 失败即停（断路器）：同一个工具 + 同一份参数反复失败，
+                # 说明模型在原地打转。继续把控制权交回模型只会得到第三次、
+                # 第四次同样的错误，所以这里直接终止本轮并说清原因。
+                abort_reason = self._note_tool_failure(tc, result)
+                if abort_reason:
+                    self._state = AgentState.ERROR
+                    raise RuntimeError(abort_reason)
 
             # Rebuild messages for next iteration
             full_messages = self._build_full_messages()
@@ -1035,6 +1055,52 @@ class AgentRunLoop:
     # ------------------------------------------------------------------
     # Approval
     # ------------------------------------------------------------------
+
+    async def _auto_checkpoint(self) -> None:
+        """第一次要改工作区时拍一份快照，并把 id 告诉用户。
+
+        失败只记日志 + 提示"本次不可回滚"，绝不让快照问题拖垮任务——
+        回滚是安全网，不是前置条件。
+        """
+        if os.environ.get("NOVA_CHECKPOINT") == "0":
+            return
+        try:
+            from nova_kernel.core import checkpoint as _ckpt
+
+            started = time.monotonic()
+            meta = _ckpt.create(
+                getattr(self.config, "workspace", None) or os.getcwd(),
+                label="auto: " + (self._original_task or "")[:60],
+            )
+            cost = time.monotonic() - started
+            logger.info("auto checkpoint %s: %d files, %.1fs",
+                        meta["id"], meta["files"], cost)
+            await self._emit_notice(
+                f"改动前已创建快照 {meta['id']}（{meta['files']} 个文件，{cost:.1f}s）；"
+                "需要时用 rollback 还原（默认只预览）。"
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning("auto checkpoint failed: %s", e)
+            await self._emit_notice(f"快照创建失败（{e}）——本次改动不可回滚，请谨慎操作。")
+
+    def _failure_key(self, tool_call: ToolCall) -> str:
+        """同一工具 + 同一份参数 = 同一个失败键（实现在 core/fail_fast.py）。"""
+        return failure_key(
+            getattr(tool_call, "name", "?"), getattr(tool_call, "arguments", None)
+        )
+
+    def _note_tool_failure(self, tool_call: ToolCall, result: Any) -> str | None:
+        """记一次工具结果；触发断路器时返回终止原因，否则 None。
+
+        策略本体在 core/fail_fast.py（无依赖，可单测）。
+        """
+        return note_failure(
+            self._failure_counts,
+            getattr(tool_call, "name", "?"),
+            getattr(tool_call, "arguments", None),
+            getattr(result, "content", ""),
+            bool(getattr(result, "is_error", False)),
+        )
 
     async def _request_approval(self, tool_call: ToolCall) -> bool:
         """Request user approval for a tool call."""

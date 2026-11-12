@@ -108,6 +108,12 @@ httpServer.listen(config.listenPort, config.listenHost, () => {
       console.log(`[nova] 执行器 ${id}: ${v.ok ? '可用 ' + (v.version || '') : '不可用（' + (v.reason || '未知') + '）'}`);
     }
   }).catch(() => {});
+  // 内核入口打出来。这条日志救命：曾经出现"可用性探测全绿、一点就 WinError 5"，
+  // 原因就是入口指向了执行被拒的 .venv 垫片；有了 how 一眼能看出用的是哪条路。
+  try {
+    const e = require('./kernel-entry').kernelEntry();
+    console.log(`[nova] kernel: ${e.bin} ${e.args.join(' ')}  (via ${e.how})`);
+  } catch {}
 });
 
 // ===== 重启完成报备：交接式重启后，新壳检查 pending 标记，在原会话里补一条"重启完成" =====

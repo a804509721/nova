@@ -5,9 +5,12 @@
 // ============================================================
 const http = require('http');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { resolveInside } = require('./path-guard');
+const { readIdentityRaw, saveIdentity } = require('./memory-files');
+const ckpt = require('./checkpoint-store');
 
 module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, indexHtml, tts, nodes, llm, plugins, availability }) {
   const { readBody, qp, json, readJson, writeJson } = utils;
@@ -30,9 +33,12 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
 
   // ---- 鉴权与跨站防护 --------------------------------------------------
   // 静态资源与首页放行（首页注入 token，浏览器拿到后由 api.js 带在请求头里）。
+  // preview.html 是纯静态的设计系统预览页（无数据、无接口），和 promo/report 同类，一并放行。
+  // chat-layout.html 是布局 fixture：死的示例消息 + 真实 CSS，给"改完到底对没对齐"
+  // 一个可截图、可量像素的靶子（同样不碰任何接口）。
   // /v1/* 走网关自己的 GATEWAY_TOKEN 校验，不走这里。
   const STATIC_PREFIXES = ['/css/', '/js/', '/vendor/', '/uploads/'];
-  const PUBLIC_PAGES = new Set(['/', '/index.html', '/promo.html', '/report.html']);
+  const PUBLIC_PAGES = new Set(['/', '/index.html', '/promo.html', '/report.html', '/preview.html', '/chat-layout.html']);
   function isPublicPath(p) {
     return PUBLIC_PAGES.has(p) || STATIC_PREFIXES.some(x => p.startsWith(x));
   }
@@ -220,6 +226,57 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
     if (urlPath === '/api/notifications' && method === 'GET') { json(res, 200, store.listNotifications()); return; }
     if (urlPath === '/api/notifications/read' && method === 'POST') { store.markNotificationsRead(); json(res, 200, { ok: true }); return; }
 
+    // ===== 人设与用户画像（SOUL.md / USER.md）=====
+    // 这两个文件此前只能手动去 ~/.nova/ 找——等于「有这功能但没人知道」。
+    // 读返回完整内容（界面要编辑）；写做体积限制 + .bak 备份 + 原子写。
+    if (urlPath === '/api/identity' && method === 'GET') {
+      json(res, 200, readIdentityRaw({ workspace: currentProjectRoot(), home: os.homedir() }));
+      return;
+    }
+    if (urlPath === '/api/identity' && method === 'PUT') {
+      const b = await readBody(req);
+      const r = saveIdentity({
+        workspace: currentProjectRoot(),
+        home: os.homedir(),
+        scope: b.scope === 'global' ? 'global' : 'workspace',
+        soul: b.soul,
+        user: b.user,
+      });
+      json(res, r.ok ? 200 : 400, r);
+      return;
+    }
+
+    // ===== 快照（与内核 checkpoint.py 同一套磁盘格式）=====
+    // 之前只有 agent 能用工具列表/还原，界面上看不到——又一个「后端有、前端没入口」。
+    // GET 只读；POST 预览不写盘，只有 dry_run=false 才真的动文件。
+    if (urlPath === '/api/checkpoints' && method === 'GET') {
+      const root = currentProjectRoot();
+      json(res, 200, { checkpoints: ckpt.list(root, 20), root });
+      return;
+    }
+    if (urlPath === '/api/checkpoints/preview' && method === 'POST') {
+      const b = await readBody(req);
+      try {
+        json(res, 200, ckpt.preview(currentProjectRoot(), b.id || 'latest',
+          { removeCreated: !!b.removeCreated }));
+      } catch (e) {
+        json(res, 404, { error: e.message });
+      }
+      return;
+    }
+    if (urlPath === '/api/checkpoints/restore' && method === 'POST') {
+      const b = await readBody(req);
+      if (b.dryRun !== false) { json(res, 400, { error: '还原是破坏性操作：请先预览，再显式传 dryRun=false' }); return; }
+      try {
+        const r = ckpt.restore(currentProjectRoot(), b.id || 'latest',
+          { removeCreated: !!b.removeCreated });
+        json(res, r.ok ? 200 : 500, r);
+      } catch (e) {
+        json(res, 404, { error: e.message });
+      }
+      return;
+    }
+
     // ===== 记忆库 API =====
     if (urlPath === '/api/memory' && method === 'GET') { json(res, 200, store.listMemory()); return; }
     if (urlPath === '/api/memory' && method === 'POST') {
@@ -361,7 +418,19 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
     }
 
     // ===== 模型列表（新建会话选择器）=====
-    if (urlPath === '/api/models') { json(res, 200, models.listPublic()); return; }
+    // available/availWhy：本机执行器可用性（没装 codex/hermes 时前端标"未安装"，
+    // 避免用户选了才在聊天里收获一屏启动失败）。探测是纯 fs 的，10s 缓存，不会拖慢接口。
+    if (urlPath === '/api/models') {
+      let list = models.listPublic();
+      try {
+        const av = (agents && agents.availability) ? agents.availability() : {};
+        list = list.map(m => {
+          const a = av[m.id];
+          return a ? { ...m, available: a.available !== false, availWhy: a.reason || '' } : m;
+        });
+      } catch {}
+      json(res, 200, list); return;
+    }
     if (urlPath === '/api/nodes') { json(res, 200, nodes.listNodes()); return; }
 
     // ===== 执行器可用性（诊断用：哪个 agent 真的能跑）=====

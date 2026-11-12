@@ -6,13 +6,20 @@
 // 依赖注入：factory({ config, store, models, skills, utils }) → agentService
 // ============================================================
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { spawn, execSync, execFileSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 const createNovaKernelAdapter = require('./agents/nova-kernel.adapter');
+const { verifyCompletion, classifyTool } = require('./completion-gate');
+const {
+  resolveBin, spawnTool, buildHermesArgv, writeQueryFile, parseHermesEvent, splitLines, buildCodexArgv,
+  parseDshEvent, probeBin, explainSpawnError,
+} = require('./agents/exec');
+const { loadIdentity, formatIdentity } = require('./memory-files');
 
 module.exports = function createAgentService({ config, store, models, skills, utils, nodeService, broadcast, storeV2 }) {
-  const { shellQuote, safeSend, findDanger } = utils;
+  const { safeSend, findDanger } = utils;
   const findModel = models.findModel;
 
   // ===== 工作区初始化（项目目录 + git 仓库）=====
@@ -128,12 +135,6 @@ ${prompt}`;
       // 破坏面被圈禁在工作区内。恢复旧行为：NOVA_CODEX_SANDBOX=off。
       // 注意 exec resume 子命令不接受 -s/--approve-for-me，但 -c 配置覆盖两种模式通用。
       const sbx = sandboxEscalated ? 'danger-full-access' : String(config.codexSandbox || 'workspace-write');
-      // 参数拆成数组直传可执行文件，不再拼 shell 命令行：
-      // Windows 没有 /bin/sh，且 cmd.exe 不认 POSIX 单引号，拼字符串必然出问题。
-      const sandboxArgs = sbx === 'off'
-        ? ['--dangerously-bypass-approvals-and-sandbox']
-        : ['-c', `sandbox_mode=${sbx}`, '-c', 'approval_policy=never',
-           '-c', `sandbox_workspace_write.network_access=${config.codexSandboxNet === false ? 'false' : 'true'}`];
 
       // 上游覆盖：codex 读全局 ~/.codex/config.toml 里的 provider，那里可能指向
       // 本机 8799 的路由代理。代理没跑（重装丢配置 / 没启）时，codex 进程能起来，
@@ -150,10 +151,6 @@ ${prompt}`;
         '-c', 'model_providers.nova_upstream.requires_openai_auth=false',
       ] : [];
       const modelArgs = (up && up.model) ? ['-m', String(up.model)] : [];
-
-      const baseArgs = resumable
-        ? ['exec', 'resume', '--json', '--skip-git-repo-check', ...sandboxArgs, ...upstreamArgs, ...modelArgs, String(resumable.id)]
-        : ['exec', '--json', '--skip-git-repo-check', ...sandboxArgs, ...upstreamArgs, ...modelArgs];
       let buf = '';
       let doneSent = false;
       let sawTurnEnd = false;
@@ -165,13 +162,33 @@ ${prompt}`;
         GIT_CONFIG_VALUE_0: proj,
         ...(up ? { NOVA_CODEX_KEY: up.apiKey } : {}),
       };
-      // stdio[0]='ignore' 等价于旧命令里的 `< /dev/null`，不需要 shell 重定向
+      // 起进程：argv 直起，不再经 /bin/sh（Windows 上根本不存在这个 shell，
+      // 老实现等于让 codex 通道在 Windows 上必然失败）。沙箱用 -c key=value
+      // 两个独立参数，引号由我们自己掌握，不需要 shell 帮我们剥。
+      // stdio[0]='ignore' 等价于旧命令里的 `< /dev/null`，不需要 shell 重定向。
+      const { exe, args } = buildCodexArgv({
+        bin: resolveBin(config.codexBin || 'codex'),
+        sandbox: sbx,
+        network: config.codexSandboxNet !== false,
+        resumeId: resumable ? resumable.id : null,
+        prompt: attemptPrompt,
+      });
+      // 上游覆盖的 -c / -m 必须落在位置参数之前：resumeId 与 prompt 都是位置参数，
+      // 插在 --skip-git-repo-check 之后、resumeId 之前就一定能被 codex 当 flag 解析。
+      if (upstreamArgs.length) {
+        const at = args.indexOf('--skip-git-repo-check') + 1;
+        args.splice(at, 0, ...upstreamArgs, ...modelArgs);
+      }
+      // 起进程可能**同步抛错**（EPERM / ENOENT 在部分平台是同步抛，而不是 error 事件）。
+      // 之前这里没有 try：一次 spawn 失败会把整个工作台进程带走——
+      // 实测踩到过（沙箱里点一下 codex，服务直接退出）。适配器崩可以，
+      // 但只能死这一个 run。
       let proc;
       try {
-        proc = utils.spawnExec(config.codexBin, [...baseArgs, attemptPrompt],
-          { cwd: proj, env, stdio: ['ignore', 'pipe', 'pipe'] });
+        proc = spawnTool(exe, args, { cwd: proj, env, stdio: ['ignore', 'pipe', 'pipe'] });
       } catch (e) {
-        onTool('✗ 启动 codex 失败: ' + (e.message || e));
+        // 报错要给人话 + 下一步动作，不是裸的 "spawn EPERM"（用户实测：看不懂，以为产品坏了）
+        onTool('✗ ' + explainSpawnError('codex', e));
         try { onDone(-1, '0'); } catch {}
         return;
       }
@@ -287,9 +304,7 @@ ${prompt}`;
       });
       proc.on('error', err => {
         if (activeProc === proc) activeProc = null;
-        onTool('✗ 启动失败: ' + (err.code === 'ENOENT'
-          ? `找不到可执行文件 ${config.codexBin}（未安装或路径不对，可用 CODEX_BIN 指定）`
-          : err.message));
+        onTool('✗ ' + explainSpawnError('codex', err));
         finish(-1, '0');
       });
     }
@@ -307,37 +322,122 @@ ${prompt}`;
     };
   }
 
-  // ===== Hermes agent 执行（非交互 -z）=====
-  // 注意：不能 spawn('/bin/sh')，Windows 上没有该路径（spawn 不查 PATH），
-  // 直接以 argv 数组启动可执行文件，prompt 作为单个参数传递，免 shell 引号问题。
-  function runHermes(prompt, onDelta, onTool, onDone) {
+  // ===== Hermes agent 执行（chat --query-file + stream-json）=====
+  // 旧实现 spawn('/bin/sh', ['-c', `exec hermes -z ... --stream`]) 三个问题都是致命的：
+  //   ① `/bin/sh` 在 Windows 上不存在 → 通道必然 ENOENT（"启动失败"）；
+  //   ② `hermes -z` 没有 `--stream` 选项（文档里 -z 只接 -m / --provider /
+  //      --usage-file），argparse 会以 2 退出；
+  //   ③ 就算跑通，`-z` 的契约是"只输出最终文本"，stdout 没有工具事件——
+  //      前端全程只有一个"正在思考"，一张工具卡都不会有。
+  // 改用 `chat --query-file --format stream-json`：prompt 走文件（零转义），
+  // 事件是结构化 JSONL，工具卡、失败原因、token 用量都拿得到。
+  function runHermes(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId) {
     ensureWorkspace();
     const started = Date.now();
+    let queryFile = '';
+    let doneSent = false;
+    let buf = '';
+    let toolSeq = 0;
+    const pending = new Map(); // 工具名 → 最近一次 tool_start 的 id
+
+    const finish = (code, extra) => {
+      if (doneSent) return;
+      doneSent = true;
+      const elapsed = ((Date.now() - started) / 1000).toFixed(1);
+      try { onDone(code, elapsed, extra); } catch {}
+      if (queryFile) { try { fs.unlinkSync(queryFile); } catch {} queryFile = ''; }
+    };
+
+    const emitToolCall = payload => {
+      if (onToolCall) onToolCall(payload);
+      else if (payload.tool) onTool('⚙ ' + payload.tool + (payload.args ? ' ' + payload.args : ''));
+    };
+
     let proc;
     try {
-      proc = utils.spawnExec(config.hermesBin, ['-z', prompt, '--stream'],
-        { cwd: currentProjectDir(), env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+      queryFile = writeQueryFile(prompt, 'hermes');
+      const { exe, args } = buildHermesArgv({
+        bin: resolveBin(config.hermesBin || 'hermes'),
+        queryFile,
+        model: (modelCfg && modelCfg.model) || undefined,
+        provider: (modelCfg && modelCfg.hermesProvider) || undefined,
+        source: 'nova',
+      });
+      proc = spawnTool(exe, args, { cwd: currentProjectDir(), env: process.env });
     } catch (e) {
-      onTool('✗ 启动失败: ' + (e.message || e));
-      onDone(-1, '0');
+      onTool('✗ ' + explainSpawnError('hermes', e));
+      finish(-1);
       return { kill() {}, cancel() {} };
     }
-    proc.stdout.on('data', chunk => { const s = chunk.toString('utf8'); if (s.trim()) onDelta(s); });
-    proc.stderr.on('data', chunk => { const s = chunk.toString('utf8').trim(); if (s) onTool(s); });
-    proc.on('close', code => { onDone(code, ((Date.now() - started) / 1000).toFixed(1)); });
-    proc.on('error', err => {
-      onTool('✗ 启动失败: ' + (err.code === 'ENOENT' ? `找不到可执行文件 ${config.hermesBin}（未安装或不在 PATH）` : err.message));
-      onDone(-1, '0');
+
+    proc.stdout.on('data', chunk => {
+      const [lines, rest] = splitLines(buf + chunk.toString('utf8'));
+      buf = rest;
+      for (const line of lines) {
+        const ev = parseHermesEvent(line);
+        if (ev.kind === 'delta') {
+          if (ev.text) onDelta(ev.text);
+        } else if (ev.kind === 'session') {
+          if (convId && ev.sessionId) {
+            try { store.setConversationMeta(convId, { hermesSession: { id: ev.sessionId } }); } catch {}
+          }
+        } else if (ev.kind === 'tool_start') {
+          const id = 'h' + (++toolSeq) + '_' + Date.now().toString(36);
+          pending.set(ev.name, id);
+          emitToolCall({
+            type: 'tool_call', id, tool: ev.name,
+            args: ev.input ? JSON.stringify(ev.input).slice(0, 500) : '',
+            output: '', status: 'running',
+          });
+        } else if (ev.kind === 'tool_result') {
+          const id = pending.get(ev.name) || ('h' + (++toolSeq) + '_' + Date.now().toString(36));
+          pending.delete(ev.name);
+          emitToolCall({
+            type: 'tool_call', id, tool: ev.name,
+            output: String(ev.output || '').slice(0, 5000),
+            status: ev.isError ? 'error' : 'done',
+          });
+        } else if (ev.kind === 'result') {
+          if (ev.text) onDelta(ev.text);
+          if (ev.error) onTool('✗ ' + ((ev.error && ev.error.message) || ev.error));
+          if (ev.replayGap) onTool('⚠ 上游流曾经断开，正文可能不完整（hermes 报 replay_gap）');
+          finish(typeof ev.exitCode === 'number' ? ev.exitCode : 0, { tokens: ev.tokens });
+        }
+        // kind === 'log' / 'ignore'：不进正文。日志塞进回答会污染结论。
+      }
     });
-    return proc;
+    proc.stderr.on('data', chunk => {
+      const s = chunk.toString('utf8').trim();
+      if (s) onTool(s.slice(0, 400));
+    });
+    proc.on('error', err => {
+      onTool('✗ ' + explainSpawnError('hermes', err));
+      finish(-1);
+    });
+    proc.on('close', code => { finish(code == null ? 0 : code); });
+
+    return {
+      kill() {
+        try { proc.kill('SIGTERM'); } catch {}
+        setTimeout(() => { try { proc.kill('SIGKILL'); } catch {} }, 1500);
+      },
+      cancel() { this.kill(); },
+    };
   }
 
   // ===== dsh (DeepSeek Harness) agent 执行 —— 经宿主 dsh-agent-http 服务（容器内 node20 跑不了 dsh，由宿主 node22 跑 headless）=====
+  // 工具卡：服务端若在 SSE 里给结构化事件（tool_call / toolCall / tool_use），
+  // 就渲染成卡片；只给文本 tool 时退回一行日志。之前这里完全没有 onToolCall，
+  // dsh 任务的工具调用永远是"一行灰字"，和 hermes/node 修之前一样。
   const DSH_AGENT_URL = process.env.DSH_AGENT_URL || '';
-  function runDsh(prompt, onDelta, onTool, onDone) {
+  function runDsh(prompt, onDelta, onTool, onToolCall, onDone) {
     const started = Date.now();
-    let doneSent = false, aborted = false;
+    let doneSent = false, aborted = false, toolSeq = 0;
     const finish = (code, elapsed) => { if (doneSent) return; doneSent = true; try { onDone(code, elapsed); } catch {} };
+    const emitTool = payload => {
+      if (onToolCall) { try { onToolCall(payload); return; } catch {} }
+      if (payload && payload.tool) onTool('⚙ ' + payload.tool + (payload.args ? ' ' + payload.args : ''));
+    };
     (async () => {
       try {
         const resp = await fetch(DSH_AGENT_URL, {
@@ -358,9 +458,18 @@ ${prompt}`;
             const dl = evt.split('\n').find(l => l.startsWith('data: '));
             if (!dl) continue;
             let j; try { j = JSON.parse(dl.slice(6)); } catch { continue; }
-            if (j.delta) onDelta(j.delta);
-            else if (j.tool) onTool(j.tool);
-            else if (j.done) finish(j.code ?? 0, j.elapsed ?? ((Date.now()-started)/1000).toFixed(1));
+            const ev = parseDshEvent(j);
+            if (ev.kind === 'delta') { if (ev.text) onDelta(ev.text); }
+            else if (ev.kind === 'done') finish(ev.code, ev.elapsed ?? ((Date.now()-started)/1000).toFixed(1));
+            else if (ev.kind === 'tool') {
+              const id = ev.id || ('d' + (++toolSeq) + '_' + Date.now().toString(36));
+              emitTool({
+                type: 'tool_call', id, tool: ev.tool,
+                args: String(ev.args || '').slice(0, 500),
+                output: String(ev.output || '').slice(0, 5000),
+                status: ev.status || 'done',
+              });
+            }
           }
         }
         finish(0, ((Date.now()-started)/1000).toFixed(1));
@@ -372,9 +481,9 @@ ${prompt}`;
   }
 
   // ===== 远程节点 agent 执行（把任务派给远程机器上的 agent 节点）=====
-  function runOnNode(modelCfg, prompt, onDelta, onTool, onDone) {
+  function runOnNode(modelCfg, prompt, onDelta, onTool, onToolCall, onDone) {
     const cb = {
-      onDelta, onTool, onDone,
+      onDelta, onTool, onToolCall, onDone,
       onError: err => { onTool('✗ ' + err); onDone(-1, '0'); },
     };
     return nodeService.runOnNode(modelCfg.nodeId, prompt, modelCfg, cb);
@@ -387,10 +496,10 @@ ${prompt}`;
   function registerAgent(type, run) { AGENTS.set(type, run); }
   const DEFAULT_AGENT = 'nova-kernel';
   // 内置 agent（包装掉旧的 (prompt,...) 签名，统一为 (modelCfg,...)）
-  registerAgent('hermes', (mc, p, d, t, tc, o) => runHermes(p, d, t, o));
-  registerAgent('codex',  (mc, p, d, t, tc, o, conv, dh) => runCodex(p, d, t, o, conv, tc, dh, mc));
-  registerAgent('dsh',    (mc, p, d, t, tc, o) => runDsh(p, d, t, o));
-  registerAgent('node',   (mc, p, d, t, tc, o) => runOnNode(mc, p, d, t, o));
+  registerAgent('hermes', (mc, p, d, t, tc, o, conv) => runHermes(mc, p, d, t, tc, o, conv));
+  registerAgent('codex',  (mc, p, d, t, tc, o, conv, dh) => runCodex(p, d, t, o, conv, tc, dh));
+  registerAgent('dsh',    (mc, p, d, t, tc, o) => runDsh(p, d, t, tc, o));
+  registerAgent('node',   (mc, p, d, t, tc, o) => runOnNode(mc, p, d, t, tc, o));
 
   // ===== nova-kernel 执行器（独立 Python 内核，走 ACP JSON-RPC over stdio）=====
   // 不把内核代码搬进 Nova 的进程：nova-kernel 崩了只死一个执行器，还能部署到远程节点。
@@ -399,16 +508,95 @@ ${prompt}`;
     novaKernel.run(mc, p, d, t, tc, o, conv, dh, ws, au, thinking));
 
   // 统一执行：查注册表，未知 type 回退默认 agent
-  function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, askUserHandler, onThinking) {
+  function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, askUserHandler, onThinking, workspace) {
     let type = (modelCfg && modelCfg.type) || '';
     if (type === 'devagent') type = 'nova-kernel'; // 兼容旧 models.json 里的历史类型名
     const run = AGENTS.get(type) || AGENTS.get(DEFAULT_AGENT);
-    return run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, undefined, askUserHandler, onThinking);
+    return run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler, onThinking);
+  }
+
+  // agent 的工作目录：统一用当前项目根（无项目时 = config.defaultProject）。
+  // 之前 nova-kernel 拿的是 undefined workspace → 回退 process.cwd()（= apps/shell），
+  // agent 把用户文件写进了源码目录，diff 基线也和真实工作目录不一致。
+  function agentWorkDir() {
+    try {
+      const d = currentProjectDir();
+      fs.mkdirSync(d, { recursive: true });
+      return d;
+    } catch { return process.cwd(); }
+  }
+
+  // ===== 执行器可用性探测 =====
+  // 起因（真实事故）：会话停在 codex 上，本机根本没装 codex，用户一点发送，
+  // 界面连甩「✗ codex 启动失败：spawn EPERM」×N —— 既看不懂又没出路。
+  // 原则：**没装的执行器不该被点起来才报错**。探测只用 fs（probeBin），
+  // 不起子进程，所以在受限环境里探测本身永远不会被沙箱拒。
+  // 返回 null=可用；字符串=不可用的人话原因。
+  function checkExecutor(modelCfg) {
+    try {
+      let type = (modelCfg && modelCfg.type) || '';
+      if (type === 'devagent') type = 'nova-kernel';
+      if (type === 'codex') {
+        const bin = config.codexBin || 'codex';
+        if (!probeBin(bin)) return `本机没有找到 codex 可执行文件，先安装 codex CLI，或在「设置 → Agent」指定绝对路径（也可设 CODEX_BIN 环境变量）`;
+      } else if (type === 'hermes') {
+        const bin = config.hermesBin || 'hermes';
+        if (!probeBin(bin)) return `本机没有找到 hermes 可执行文件，先安装 hermes CLI，或在「设置 → Agent」指定绝对路径（也可设 HERMES_BIN 环境变量）`;
+      } else if (type === 'nova-kernel') {
+        const bin = process.env.NOVA_ACP_BIN || config.novaKernelBin || (process.platform === 'win32' ? 'nova-acp.exe' : 'nova-acp');
+        if (!probeBin(bin)) return `本机没有找到 nova-acp（内核入口）。请在仓库根目录跑一次 npm run kernel:install`;
+      } else if (type === 'dsh') {
+        if (!process.env.DSH_AGENT_URL) return '未配置 DSH_AGENT_URL（dsh 执行器经宿主的 HTTP 服务接入）';
+      } else if (type === 'node') {
+        const nid = modelCfg.nodeId || modelCfg.model;
+        if (!(nid && nodeService && typeof nodeService.isOnline === 'function' && nodeService.isOnline(nid))) {
+          return `远程节点离线（${nid || '未指定节点'}），先在「设置 → 远程节点」连上它`;
+        }
+      }
+    } catch {}
+    return null;
+  }
+
+  // 全量可用性表：{ modelId: { available, reason } }。给 /api/models 附加字段用。
+  // 纯对话模型（openai 等）走 HTTP，不探测本机二进制，一律视为可用。
+  let _availCache = { at: 0, map: null };
+  function availability() {
+    if (_availCache.map && Date.now() - _availCache.at < 10000) return _availCache.map;
+    const out = {};
+    let list = [];
+    try { list = models.listConfig(); } catch {}
+    for (const m of list) {
+      if (!m || !m.id) continue;
+      if (!m.canAgent) { out[m.id] = { available: true, reason: '' }; continue; }
+      const reason = checkExecutor(m) || '';
+      out[m.id] = { available: !reason, reason };
+    }
+    _availCache = { at: Date.now(), map: out };
+    return out;
+  }
+
+  // 第一个"真能跑"的 agent（nova-kernel 优先——它是本仓自带的执行器）。
+  // 智能路由和兜底选模型用：任务不能派给没装的执行器。
+  function firstAvailableAgent() {
+    const av = availability();
+    let list = [];
+    try { list = models.listConfig(); } catch {}
+    const cands = list.filter(m => m && m.canAgent && !(av[m.id] && av[m.id].available === false));
+    const isKernel = m => { const t = m.type || ''; return t === 'nova-kernel' || t === 'devagent'; };
+    return cands.find(isKernel) || cands[0] || null;
   }
 
   // ===== 群聊上下文：把会话历史注入 prompt，让每个 agent 能看到群里说了什么 =====
   function buildContext(convId, prompt) {
     let out = prompt;
+    // 跨会话身份：SOUL.md（你是谁）+ USER.md（我在跟谁说话）。
+    // 内核那边是写进系统提示；外壳这边没有系统提示，只能在每轮 prompt 前拼上——
+    // 否则 codex / hermes / dsh / 远程节点 这些执行器永远看不到这两个文件，
+    // "跨会话记忆"就只对内核对生效。两个文件都不存在时什么都不加。
+    try {
+      const identBlock = formatIdentity(loadIdentity({ workspace: currentProjectDir(), home: os.homedir() }));
+      if (identBlock) out = identBlock + '\n\n' + out;
+    } catch {}
     // 跨会话记忆：用户在记忆库里存的常驻信息，随每轮注入（上限 20 条，防 prompt 膨胀）
     try {
       const mems = (store.listMemory() || []).slice(0, 20).map(m => String(m.text || '').trim()).filter(Boolean);
@@ -607,9 +795,6 @@ ${prompt}`;
       return { text, files };
     } catch (e) { return null; }
   }
-  // 能改动工作区的工具：只有这类工具跑过，才可能产生"本次改动"
-  const MUTATING_TOOL_RE = /^(write_file|edit_file|multi_edit|apply_patch|patch|create_file|delete_file|move_file|copy_file|rename|terminal|shell|bash|powershell|run_command)/i;
-
   // ===== 待审批任务：id -> { ws, prompt, model, convId } =====
   const pendingApprovals = new Map();
 
@@ -738,11 +923,14 @@ function startRun(ws, modelCfg, prompt, convId) {
     runningConvs.add(convId);
     const runId = newRunId();
     // 改动卡片基线：开跑前记一次工作区指纹，收尾时只有真的变了才报。
-    // 目录必须是 agent 真正干活的目录——dispatchRun 传的是 undefined workspace，
-    // 适配器回退到 process.cwd()，所以这里也用 cwd，别用 currentProjectDir()（那是另一个仓库）。
-    const diffDir = process.cwd();
+    // 目录必须是 agent 真正干活的目录：现在所有执行器统一拿 agentWorkDir()
+    // （项目根，无项目时 defaultProject），diff 基线与工作目录天然一致。
+    const diffDir = agentWorkDir();
     const diffBase = gitSnapshot(diffDir);
-    let wroteFiles = false;
+    // 完成度校验的输入侧计数：只统计「成功发生」的调用（工具卡 status=done 才算），
+    // 失败调用不参与判定，避免把「试着调了但被拒」也算成证据。
+    let fileWriteCalls = 0;
+    let shellCalls = 0;
     emitRun('run.start', convId, { runId, model: modelCfg.id, mode: 'agent', prompt: String(prompt || '').slice(0, 120) });
     // codex 走"真会话记忆"(runCodex 内部用 codex session resume 续聊)，不用静态 buildContext 拼历史
     // 其它 agent(hermes 等)仍走静态历史注入
@@ -757,10 +945,13 @@ function startRun(ws, modelCfg, prompt, convId) {
       const hasLiveText = !!liveText;
       const needsFailureNote = code !== 0 && !full && !note;
       if (hasLiveText || needsFailureNote || note) {
-        // 用户主动停止时不要报「进程异常退出」——那不是异常，是用户按了停止
+        // 用户主动停止时不要报「进程异常退出」——那不是异常，是用户按了停止。
+        // 失败且没有正文时优先落**真实原因**（lastErr，如"codex 启动失败：…"）——
+        // 之前这里只写「（进程异常退出，没有文本输出）」，历史记录里全是无信息量的占位符，
+        // 原因只活在瞬时 tool 行里，刷新页面就丢了。
         const content = liveText
           ? (note ? liveText + '\n\n' + note : liveText)
-          : (note || '（进程异常退出，没有文本输出）');
+          : (note || (code !== 0 && lastErr ? lastErr : '') || '（进程异常退出，没有文本输出）');
         store.appendMessage(convId, {
           role: 'assistant',
           content,
@@ -777,24 +968,53 @@ function startRun(ws, modelCfg, prompt, convId) {
       console.log(`[agent] doneCb model=${modelCfg.id} code=${code} elapsed=${elapsed}${stopNote ? ' stopped' : ''}`);
       try {
         untrackTask(convId);
+        // ===== 完成度校验 =====
+        // 在收尾之前把「模型的声称」和「工作区的真相」对一次账：有矛盾就不认完成。
+        // 这一步以前完全不存在——真值只拿去展示，不参与成败判定。
+        const dNow = diffBase ? projectDiff(diffDir, diffBase) : null;
+        const gate = verifyCompletion({
+          rc: code,
+          stopped: !!stopNote,
+          text: full,
+          hasGit: !!diffBase,
+          changedFiles: dNow ? dNow.files : 0,
+          fileWriteCalls,
+          shellCalls,
+        });
         flushAssistant(code, elapsed, stopNote);
-        store.setConversationStatus(convId, (code === 0 || stopNote) ? 'done' : 'failed');
+        const okRun = (code === 0 || !!stopNote) && gate.ok;
+        if (!gate.ok) {
+          console.log('[agent] 完成度校验未通过: ' + gate.code + ' — ' + gate.reason);
+          try {
+            store.appendMessage(convId, {
+              role: 'assistant', model: 'system', mode: 'system', rc: 3, at: Date.now(),
+              content: gate.message,
+            });
+            safeSend(ws, { type: 'assistant_flush', convId });
+          } catch {}
+          emitRun('run.reject', convId, {
+            runId, model: modelCfg.id, code: gate.code, reason: gate.reason,
+            changedFiles: dNow ? dNow.files : 0, fileWriteCalls, shellCalls,
+          });
+        }
+        store.setConversationStatus(convId, okRun ? 'done' : 'failed');
         emitRun('run.end', convId, {
           runId, model: modelCfg.id, mode: 'agent',
-          rc: code, elapsed, ok: code === 0 || !!stopNote,
-          reason: code === 0 ? null : (stopNote || lastErr || ('exit=' + code)),
+          rc: code, elapsed, ok: okRun,
+          verify: { verdict: gate.verdict, code: gate.code, reason: gate.reason },
+          reason: okRun ? null : (gate.ok ? (stopNote || lastErr || ('exit=' + code)) : gate.reason),
         });
-        if (code === 0) {
-          const d = wroteFiles ? projectDiff(diffDir, diffBase) : null;
-          if (d) {
-            store.appendMessage(convId, { role: 'assistant', content: d.text, at: Date.now(), model: modelCfg.id, mode: 'diff', rc: 0 });
-            safeSend(ws, { type: 'diff', convId });
-          }
+        if (dNow) {
+          store.appendMessage(convId, { role: 'assistant', content: dNow.text, at: Date.now(), model: modelCfg.id, mode: 'diff', rc: 0 });
+          safeSend(ws, { type: 'diff', convId });
         }
         const notif = store.addNotification('task',
-          code === 0 ? '任务完成' : (stopNote ? '任务已停止' : '任务失败'),
-          String(prompt || '').slice(0, 30) + (code === 0 ? ' ✓' : (stopNote ? ' ⏹' : ' ✗')), convId);
-        safeSend(ws, { type: 'done', mode: 'agent', model: modelCfg.id, rc: code, elapsed, convId, reason: (code === 0 ? undefined : (stopNote || lastErr || undefined)) });
+          okRun ? '任务完成' : (stopNote ? '任务已停止' : (gate.ok ? '任务失败' : '任务未通过验收')),
+          String(prompt || '').slice(0, 30) + (okRun ? ' ✓' : (stopNote ? ' ⏹' : ' ✗')), convId);
+        safeSend(ws, {
+          type: 'done', mode: 'agent', rc: okRun ? code : 3, elapsed, convId,
+          reason: okRun ? undefined : (gate.ok ? (stopNote || lastErr || undefined) : gate.reason),
+        });
         console.log('[agent] doneCb sent done');
         safeSend(ws, { type: 'notify', notif });
       } catch (e) {
@@ -806,11 +1026,6 @@ function startRun(ws, modelCfg, prompt, convId) {
       touchTask(convId);
       lastActivity = Date.now();
       const s = String(tool);
-      // 记录本 run 有没有动过工作区（决定收尾要不要出"本次改动"卡片）
-      if (!wroteFiles) {
-        const m = /^(?:▸\s*)?([A-Za-z_][\w.-]*)/.exec(s.replace(/^\s+/, ''));
-        if (m && MUTATING_TOOL_RE.test(m[1])) wroteFiles = true;
-      }
       if (s.startsWith('__plan__')) {
         // update_plan 清单快照：推前端卡片渲染，不进 runLog / 不显示原始行
         try { safeSend(ws, { type: 'planUpdate', convId, steps: JSON.parse(s.slice(8)) }); } catch {}
@@ -824,6 +1039,12 @@ function startRun(ws, modelCfg, prompt, convId) {
       lastActivity = Date.now();
       if (!tc || !tc.id) tc = Object.assign({}, tc, { id: 'tc_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
       const isEnd = tc.status && tc.status !== 'running';
+      // 完成度校验计数：只认「工具真的成功跑完」的那次回填。
+      if (isEnd && tc.status !== 'error' && !tc.isError) {
+        const kind = classifyTool(tc.tool);
+        if (kind === 'write') fileWriteCalls++;
+        else if (kind === 'shell') shellCalls++;
+      }
       if (liveText) {
         store.appendMessage(convId, { role: 'assistant', content: liveText, at: Date.now(), model: modelCfg.id, mode: 'agent' });
         liveText = '';
@@ -863,7 +1084,27 @@ function startRun(ws, modelCfg, prompt, convId) {
         lastActivity = Date.now();
       });
     };
-    const proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler, askHandler, thinkingCb);
+    // 可用性预检：本机没装的执行器根本不去起进程。
+    // 走标准失败通道（tool 行给原因 → doneCb 结账），前端只出一张失败条，
+    // 而不是「spawn EPERM」天书 + 空泡 + 失败条叠一屏。
+    const unavailable = checkExecutor(modelCfg);
+    if (unavailable) {
+      console.log('[agent] 预检拦截：' + modelCfg.id + ' 不可用 — ' + unavailable);
+      toolCb('✗ ' + (modelCfg.name || modelCfg.id) + ' 当前不可用：' + unavailable);
+      try { doneCb(-1, '0'); } catch {}
+      return { rejected: false, cancel() {} };
+    }
+    // 兜底：任何适配器在**同步阶段**抛错（起进程 EPERM、参数拼错、依赖缺失……）
+    // 都只能让这一个 run 失败，不能带走整个工作台进程。
+    // 实测踩到过：沙箱里点一下 codex，spawn 同步抛 EPERM，服务直接退出。
+    let proc;
+    try {
+      proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler, askHandler, thinkingCb, diffDir);
+    } catch (e) {
+      console.log('[agent] dispatchRun 同步抛错: ' + ((e && e.message) || e));
+      try { doneCb(-1, '0'); } catch {}
+      return { rejected: false, cancel() {} };
+    }
     trackTask(convId, { model: modelCfg.id, type: 'agent', prompt: String(prompt).slice(0, 40) }, (reason) => { try { proc && proc.cancel ? proc.cancel(reason) : proc.kill('SIGTERM'); } catch {} });
     return proc;
   }
@@ -895,7 +1136,14 @@ function startRun(ws, modelCfg, prompt, convId) {
       };
       const dangerHandler = makeApprovalHandler(ws, modelCfg, convId);
       const p = opts.noContext ? prompt : buildContext(convId, prompt);
-      dispatchRun(modelCfg, p, delta, tool, toolCall, done, convId, dangerHandler, makeAskUserHandler(ws, convId));
+      // 同步抛错（起进程 EPERM、nova-acp 缺失……）只能死这一个请求：
+      // Promise executor 里抛出去就是 unhandled rejection，会把整个进程带走
+      try {
+        dispatchRun(modelCfg, p, delta, tool, toolCall, done, convId, dangerHandler, makeAskUserHandler(ws, convId), undefined, agentWorkDir());
+      } catch (e) {
+        tool('✗ ' + ((e && e.message) || e));
+        done(-1, '0');
+      }
     });
   }
 
@@ -1031,6 +1279,7 @@ dpp = `【群聊寒暄】用户向大家问好。请以「${mc.name || mc.id}」
     runCodex, runHermes, buildContext, buildDiscussPrompt, startRun,
     runOneRequest, runRelay, runDiscuss, stopDiscuss, pendingApprovals, pendingAskUsers,
     stopTask, getRunning, isRunning, projectDiff, dispatchRun, registerAgent,
+    checkExecutor, availability, firstAvailableAgent,
     approvalGrants: { list: readGrants, clear: () => writeGrants({ always: [], sessions: {} }), check: checkGrant },
   };
 };

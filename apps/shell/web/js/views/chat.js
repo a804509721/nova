@@ -218,7 +218,11 @@ function zoomMedia(src){
 
 export function addTool(t){
   const d=document.createElement('div');d.className='msg tool';
-  const clean=t.startsWith('⚙ ')?t:'⚙ '+t;
+  // 错误/警告行不再套「⚙ 」工具前缀，单独标红——之前 ✗ 报错也顶着齿轮混在工具流里，
+  // 失败时一屏分不清哪条是进度哪条是事故
+  const bad=/^[✗⚠]/.test(t);
+  if(bad)d.classList.add('bad');
+  const clean=(t.startsWith('⚙ ')||bad)?t:'⚙ '+t;
   d.innerHTML=`<span class="tick">›</span><span></span>`;d.querySelector('span:last-child').textContent=clean;
   els.msgs.appendChild(d);scroll();
 }
@@ -531,16 +535,30 @@ function flashCopied(btn){
 export function endRun(ok,m){
   hideThinking();
   if(state.cur){const c=state.cur.querySelectorAll('.cursor');c.forEach(x=>x.remove())}
-  if(!state.cur&&(!ok||Number(m&&m.rc)>0)){
-    state.cur=addAsst('（没有文本输出）',{model:(m&&m.model)||state.currentModel,mode:(m&&m.mode)||'agent',rc:m&&m.rc});
+  const rcNum=Number(m&&m.rc);
+  const failBar=ok&&rcNum>0&&m.mode!=='discuss'&&m.mode!=='relay'&&m.mode!=='chat';
+  // 会渲染失败条时不再补「（没有文本输出）」空气泡：原因、重试都在失败条里，
+  // 空泡只会叠噪音（实测截图：工具行+空泡+失败条同屏三连 ✗）
+  if(!state.cur&&!failBar&&(!ok||rcNum>0)){
+    const txt=(m&&m.reason)?('✗ '+m.reason):(ok?'（没有文本输出）':'（连接中断，未收到输出）');
+    state.cur=addAsst(txt,{model:(m&&m.model)||state.currentModel,mode:(m&&m.mode)||'agent',rc:m&&m.rc});
   }
   if(ok&&m.elapsed){const at=state.cur&&state.cur.querySelector('.at');if(at&&at.textContent)at.textContent+=`\n─ 完成 (${m.elapsed}s${m.mode==='agent'?(m.rc===0?'':'，失败'):''}) ─`;}
   if(state.cur){const at=state.cur.querySelector('.at');if(at)renderMarkdown(at);}
   // 失败收尾条：成败一眼可见，失败原因直接给出，一键重试
-  if(ok&&Number(m&&m.rc)>0&&m.mode!=='discuss'&&m.mode!=='relay'&&m.mode!=='chat'){
+  if(failBar){
+    // 原因如果和刚打出的 ✗ 工具行是同一段话就不重复展示（启动失败类场景两者必然相同）
+    let reason=m.reason?String(m.reason).slice(0,160):'';
+    if(reason){
+      try{
+        const tools=els.msgs.querySelectorAll('.msg.tool');
+        const last=tools.length?tools[tools.length-1].textContent:'';
+        if(last&&last.includes(reason.slice(0,40)))reason='';
+      }catch(e){}
+    }
     const line=document.createElement('div');line.className='runfail';
     line.innerHTML='✗ 本次任务失败'+(m.elapsed?'（'+esc(m.elapsed)+'s）':'')
-      +(m.reason?'<span class="rf-reason">'+esc(String(m.reason).slice(0,160))+'</span>':'')
+      +(reason?'<span class="rf-reason">'+esc(reason)+'</span>':'')
       +' <button type="button" class="rf-retry">↻ 重试/续跑</button>';
     line.querySelector('.rf-retry').onclick=()=>{
       line.remove();
