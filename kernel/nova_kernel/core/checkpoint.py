@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 import shutil
+import threading
 import time
 import uuid
 from typing import Any, Iterable
@@ -92,6 +93,28 @@ def _iter_files(root: str, ignore_dirs: set[str]) -> Iterable[str]:
 # 创建快照
 # =========================================================================
 
+_LAST_NS = 0
+_NS_LOCK = threading.Lock()
+
+
+def _next_created_ns() -> int:
+    """严格单调递增的创建序。
+
+    为什么不能只用 time.time_ns()：Windows 的时钟粒度是毫秒级的，
+    连续两次调用会返回**完全相同**的值（实测 8 次里 1 次让两份快照撞序）。
+    撞了以后排序退化成按 id 随机后缀，"最近一份"于是变成随机的。
+    这里用 max(now, last+1) 保证同进程内严格递增；
+    跨进程并发（同一工作区跑两个内核）仍可能撞，那时由 id 做稳定兜底。
+    """
+    global _LAST_NS
+    with _NS_LOCK:
+        now = time.time_ns()
+        if now <= _LAST_NS:
+            now = _LAST_NS + 1
+        _LAST_NS = now
+        return now
+
+
 def create(
     workspace: str,
     label: str = "",
@@ -115,6 +138,10 @@ def create(
 
     cid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
     created = int(time.time() * 1000)
+    # 毫秒不够用：同一毫秒内连做两份快照（自动存档 + 手动存档）会撞车，
+    # 排序退化成"按随机后缀"，于是"最近一份"变成随机的——实测 test_list_is_newest_first
+    # 六跑一挂。用单调递增的纳秒序，list/create 之间的顺序才真的等于创建顺序。
+    created_ns = _next_created_ns()
 
     if paths:
         candidates = []
@@ -167,6 +194,7 @@ def create(
     meta = {
         "id": cid,
         "created": created,
+        "created_ns": created_ns,
         "label": (label or "").strip()[:120],
         "root": root,
         "files": len(entries),
@@ -185,10 +213,19 @@ def create(
 
 
 def _manifest_created(store: str, cid: str) -> int:
+    """快照的创建序（纳秒；老 manifest 没有 created_ns 就按毫秒折算）。
+
+    排序键必须是**全序**：毫秒在快速连续创建时会撞，撞了就退回随机后缀顺序，
+    "最近一份"于是变成随机的。
+    """
     mf = os.path.join(store, cid, "manifest.json")
     try:
         with open(mf, encoding="utf-8") as f:
-            return int(json.load(f).get("created") or 0)
+            meta = json.load(f)
+        ns = meta.get("created_ns")
+        if isinstance(ns, int) and ns > 0:
+            return ns
+        return int(meta.get("created") or 0) * 1_000_000
     except (OSError, ValueError, TypeError):
         return 0
 
@@ -234,8 +271,11 @@ def list_checkpoints(workspace: str, limit: int = 20) -> list[dict[str, Any]]:
         except (OSError, ValueError):
             continue
         items.append({k: meta.get(k) for k in
-                      ("id", "created", "label", "files", "bytes", "truncated")})
-    items.sort(key=lambda m: int(m.get("created") or 0), reverse=True)
+                      ("id", "created", "created_ns", "label", "files", "bytes", "truncated")})
+    # 排序键 = (创建序, id)：id 只在 created_ns 也相同时才会参与，
+    # 作用是保证结果稳定（不会两次调用给出两种顺序），而不是判断新旧。
+    items.sort(key=lambda m: (int(m.get("created_ns") or (int(m.get("created") or 0) * 1_000_000)), str(m.get("id") or "")),
+               reverse=True)
     return items[:limit]
 
 
