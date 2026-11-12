@@ -87,6 +87,7 @@ export function addUser(content){
   });
   d.appendChild(bd);
   del.onclick=(ev)=>{ev.stopPropagation();deleteMsg(d,del);};
+  _toolGroup=null; // 用户发言打断工具分组
   els.msgs.appendChild(d);scroll();return d;
 }
 
@@ -110,6 +111,7 @@ export function addAsst(t,meta){
   if(delBtn){ delBtn.onclick=(ev)=>{ev.stopPropagation();deleteMsg(d,delBtn);}; }
   if(at&&meta&&meta.mode){embedAgentMedia(at,t,meta);}
   if(meta&&meta.mode==='diff'){renderChangesCard(d.querySelector('.at'));}
+  _toolGroup=null; // 新的助手发言打断工具分组，之后的调用另起一组
   els.msgs.appendChild(d);scroll();return d;
 }
 
@@ -227,22 +229,41 @@ function tcIcon(status){
   if(status==='error')return '<span class="tc-ok tc-bad">✗</span>';
   return '<span class="tc-ok">✓</span>';
 }
+
+// 一行摘要：参数常常是一整条命令行（PowerShell 一长串，转义后满屏反斜杠），
+// 直接把工具名当标题等于没信息。这里剥掉解释器前缀，露出真正的动作。
+function toolSummary(tc){
+  let a=String((tc&&tc.args)||'').replace(/\s+/g,' ').trim();
+  if(!a)return '';
+  a=a
+    .replace(/^["']?[A-Za-z]:[\\/][^"']*?(?:powershell|pwsh|cmd|bash|sh|python[\d.]*)\.exe["']?\s*/i,'')
+    .replace(/^["']?[^"'\s]*?\/(?:bash|sh|zsh|python[\d.]*)["']?\s*/,'')
+    .replace(/^(?:-Command|-c|-lc|-e|-NoProfile)\b\s*/i,'')
+    .replace(/^["']+|["']+$/g,'')
+    .trim();
+  return a.length>76?a.slice(0,76)+'…':a;
+}
+
 function buildToolCard(tc){
   const d=document.createElement('div');
   d.className='msg toolcard'+(tc.status==='running'?' running':' done');
   if(tc.id)d.dataset.toolId=tc.id;
-  const toolName=esc(tc.tool||'tool');
-  const statusIcon=tcIcon(tc.status);
+  const summary=toolSummary(tc);
   d.innerHTML=`
     <button class="tc-head" type="button">
-      <span class="tc-icon">${statusIcon}</span>
-      <span class="tc-name">${toolName}</span>
+      <span class="tc-icon">${tcIcon(tc.status)}</span>
+      <span class="tc-name"></span>
+      ${summary?'<span class="tc-sum"></span>':''}
       <span class="tc-chev">▾</span>
     </button>
     <div class="tc-body">
       <div class="tc-sec">参数<pre class="tc-pre"></pre></div>
       <div class="tc-sec">输出<pre class="tc-pre"></pre></div>
     </div>`;
+  // 命令行里含 < > & 很常见，统一走 textContent，不拼进 innerHTML
+  d.querySelector('.tc-name').textContent=tc.tool||'tool';
+  const sumEl=d.querySelector('.tc-sum');
+  if(sumEl)sumEl.textContent=summary;
   const secs=d.querySelectorAll('.tc-pre');
   secs[0].textContent=tc.args||'(无参数)';
   secs[1].textContent=tc.output||(tc.status==='running'?'执行中…':'');
@@ -254,23 +275,79 @@ function buildToolCard(tc){
   if(tc.status==='running')d.classList.add('open');
   return d;
 }
+
+/* ===== 工具调用归组 =====
+   一次任务常常连调 4-6 个工具，逐张卡片铺开会把正文挤成一条缝，
+   而收起状态每张只有 "bash" 三个字母，信息量几乎为零。
+   改成：连续的工具调用收进一个折叠组，组头写"执行了 N 步"，
+   运行中展开、全部完成后自动收起。中间夹了助手发言就断开重开一组。 */
+let _toolGroup = null;
+
+function openToolGroup(){
+  const g=document.createElement('div');
+  g.className='msg toolgroup open';
+  g.innerHTML='<button class="tg-head" type="button">'
+    +'<span class="tg-icon">⚙</span>'
+    +'<span class="tg-count">执行中</span>'
+    +'<span class="tg-kinds"></span>'
+    +'<span class="tc-chev">▾</span></button>'
+    +'<div class="tg-body"></div>';
+  g.querySelector('.tg-head').onclick=()=>{g.classList.toggle('open');scroll();};
+  els.msgs.appendChild(g);
+  return g;
+}
+
+function refreshToolGroup(g){
+  if(!g||!g.isConnected)return;
+  const cards=g.querySelectorAll('.toolcard');
+  const running=g.querySelectorAll('.toolcard.running').length;
+  const bad=g.querySelectorAll('.toolcard.done .tc-bad').length;
+  const cnt=g.querySelector('.tg-count');
+  if(cnt){
+    if(running)cnt.textContent='执行中 · 已跑 '+cards.length+' 步';
+    else cnt.textContent='执行了 '+cards.length+' 步'+(bad?'（'+bad+' 步失败）':'');
+  }
+  // 收起状态下组头要能看出用了什么工具，否则只剩一个步数，等于没说
+  const kinds=g.querySelector('.tg-kinds');
+  if(kinds){
+    const tally={};
+    cards.forEach(c=>{const n=(c.querySelector('.tc-name')||{}).textContent||'';if(n)tally[n]=(tally[n]||0)+1;});
+    kinds.textContent=Object.entries(tally).slice(0,3).map(([n,c])=>n+'×'+c).join(' · ');
+  }
+  // 全部完成 → 自动收起，只留一行，给正文让位
+  if(!running)g.classList.remove('open');
+}
+
+export function resetToolGroup(){ _toolGroup=null; }
+
 export function addToolCall(tc){
   if(!tc)return;
   const existing = tc.id ? els.msgs.querySelector(`[data-tool-id="${CSS.escape(String(tc.id))}"]`) : null;
-  const card = existing || buildToolCard(tc);
   if(existing){
-    card.className='msg toolcard'+(tc.status==='running'?' running':' done');
-    const icon=card.querySelector('.tc-icon');
+    existing.className='msg toolcard'+(tc.status==='running'?' running':' done');
+    const icon=existing.querySelector('.tc-icon');
     if(icon)icon.innerHTML=tcIcon(tc.status);
-    const name=card.querySelector('.tc-name');
+    const name=existing.querySelector('.tc-name');
     if(name)name.textContent=tc.tool||'tool';
-    const secs=card.querySelectorAll('.tc-pre');
+    const secs=existing.querySelectorAll('.tc-pre');
     if(secs[0])secs[0].textContent=tc.args||'(无参数)';
     if(secs[1])secs[1].textContent=tc.output||(tc.status==='running'?'执行中…':'');
-    card.classList.toggle('open',tc.status==='running');
+    existing.classList.toggle('open',tc.status==='running');
+    // 用卡片自己所在的分组兜底：中途可能已经另起过组，_toolGroup 未必指向它
+    const grp=existing.closest('.toolgroup')||_toolGroup;
+    if(tc.status==='running'&&grp){grp.classList.add('open');}
+    refreshToolGroup(grp);
     return;
   }
-  els.msgs.appendChild(card);
+  // agent 说完话立刻去调工具 → 那句话是过程话术，不是结论，弱化一级
+  const prev=els.msgs.lastElementChild;
+  if(prev&&prev.classList&&prev.classList.contains('asst')&&!prev.classList.contains('interim')){
+    prev.classList.add('interim');
+  }
+  if(!_toolGroup||!_toolGroup.isConnected)_toolGroup=openToolGroup();
+  _toolGroup.classList.add('open');
+  _toolGroup.querySelector('.tg-body').appendChild(buildToolCard(tc));
+  refreshToolGroup(_toolGroup);
   scroll();
 }
 

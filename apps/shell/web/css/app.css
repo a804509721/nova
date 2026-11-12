@@ -146,8 +146,10 @@ header .iconbtn:active{transform:scale(.96)}
 .msg.toolcard .tc-head:hover{background:rgba(var(--accentRGB),.06)}
 .msg.toolcard .tc-icon{width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;color:var(--accent2)}
 .msg.toolcard .tc-ok{color:#3ecf8e;font-weight:700}
-.msg.toolcard .tc-name{font-family:ui-monospace,Menlo,monospace;font-weight:600;flex:1;word-break:break-all}
-.msg.toolcard .tc-chev{color:var(--muted);transition:transform .15s}
+.msg.toolcard .tc-name{font-family:ui-monospace,Menlo,monospace;font-weight:600;flex:0 0 auto;white-space:nowrap}
+.msg.toolcard .tc-sum{flex:1 1 auto;min-width:0;color:var(--muted);font-family:ui-monospace,Menlo,monospace;
+  font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.msg.toolcard .tc-chev{color:var(--muted);transition:transform .15s;flex:0 0 auto}
 .msg.toolcard.open .tc-chev{transform:rotate(180deg)}
 .msg.toolcard .tc-body{display:none;border-top:1px solid var(--border);padding:8px 11px}
 .msg.toolcard.open .tc-body{display:block}
@@ -156,6 +158,29 @@ header .iconbtn:active{transform:scale(.96)}
 .msg.toolcard .tc-pre{margin:4px 0 0;padding:7px 9px;background:rgba(0,0,0,.18);border-radius:6px;
   font-family:ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;max-height:200px;overflow:auto;color:var(--text)}
 .tc-spin{display:inline-block;color:var(--warn);animation:blink 1s steps(1) infinite}
+
+/* 工具调用分组：一次任务连调多个工具时，收成一个组，
+   组头写"执行了 N 步"，避免一屏堆满只有 "bash" 三个字母的空卡片。 */
+.msg.toolgroup{align-self:stretch;margin:4px 0;border:1px solid var(--border);border-radius:10px;
+  background:rgba(var(--accentRGB),.03);overflow:hidden}
+.msg.toolgroup .tg-head{width:100%;display:flex;align-items:center;gap:8px;background:transparent;border:0;
+  color:var(--muted);padding:7px 11px;cursor:pointer;text-align:left;font:inherit;font-size:12px}
+.msg.toolgroup .tg-head:hover{color:var(--text);background:rgba(var(--accentRGB),.06)}
+.msg.toolgroup .tg-icon{color:var(--accent2)}
+.msg.toolgroup .tg-count{flex:0 0 auto;font-variant-numeric:tabular-nums}
+.msg.toolgroup .tg-kinds{flex:1;min-width:0;text-align:right;color:var(--muted);opacity:.75;
+  font-family:ui-monospace,Menlo,monospace;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.msg.toolgroup .tg-body{display:none;padding:0 8px 8px}
+.msg.toolgroup.open .tg-body{display:block}
+/* 组内卡片去掉外框和外边距，靠缩进表示从属关系 */
+.msg.toolgroup .tg-body .msg.toolcard{border:0;border-top:1px solid var(--border);border-radius:0;margin:0;
+  background:transparent;padding-left:2px}
+.msg.toolgroup .tg-body .msg.toolcard:first-child{border-top:0}
+
+/* 过程话术弱化：agent 说完就去调工具的那句是中间过程，不是结论。
+   结论后面不会再跟工具调用，所以不会被降级。 */
+.msg.asst.interim{opacity:.62}
+.msg.asst.interim .at{font-size:12.5px}
 .msg.error{align-self:center;color:var(--danger);font-size:12px}
 .msg .meta{font-size:10px;color:var(--muted);margin-top:8px;opacity:.7}
 .inputbar{display:flex;gap:10px;padding:12px 14px;background:rgba(20,27,40,.85);backdrop-filter:blur(12px);

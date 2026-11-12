@@ -77,16 +77,30 @@ export async function openConv(id){
     }
   });
   // 运行过程回放（落盘的 tool 调用序列，可折叠）
+  // 结构化工具卡片（role==='tool'）已经把「调了什么/参数/输出」画全了，
+  // runLogs 里的命令行回显是同一条数据的旧格式，再列一遍就是重复。
+  // 这里只保留卡片装不下的东西：告警、沙箱降级提示、真实错误。
   if(c.runLogs&&c.runLogs.length){
-    const rblock=document.createElement('div');rblock.className='runlog';
-    rblock.innerHTML='<div class="runlog-t">⚙ 运行过程（'+c.runLogs.length+' 条）<span class="rl-toggle">▸</span></div><div class="runlog-b" style="display:none"></div>';
-    const body=rblock.querySelector('.runlog-b');
-    body.innerHTML=c.runLogs.map(l=>{
-      let t='--:--:--';try{t=new Date(l.at).toTimeString().slice(0,8);}catch{}
-      return '<div class="rl-item"><span class="rl-time">'+t+'</span><span class="rl-text">'+esc(l.text)+'</span></div>';
-    }).join('');
-    rblock.querySelector('.runlog-t').onclick=()=>{const b=rblock.querySelector('.runlog-b');const show=b.style.display==='none';b.style.display=show?'':'none';rblock.querySelector('.rl-toggle').textContent=show?'▾':'▸';};
-    els.msgs.appendChild(rblock);
+    const ECHO=/^["']?[\w./:\\-]*(powershell|pwsh|cmd|bash|sh|python[\d.]*)(\.exe)?["']?\s/i;
+    const NOISE=/Skill descriptions were shortened|Model metadata|Reading additional input|OutputTextDelta without active item|ReasoningSummary/i;
+    const logs=c.runLogs.filter(l=>{
+      const t=String((l&&l.text)||'').trim();
+      if(!t)return false;
+      if(NOISE.test(t))return false;
+      if(ECHO.test(t))return false;
+      return true;
+    });
+    if(logs.length){
+      const rblock=document.createElement('div');rblock.className='runlog';
+      rblock.innerHTML='<div class="runlog-t">⚙ 运行提示（'+logs.length+' 条）<span class="rl-toggle">▸</span></div><div class="runlog-b" style="display:none"></div>';
+      const body=rblock.querySelector('.runlog-b');
+      body.innerHTML=logs.map(l=>{
+        let t='--:--:--';try{t=new Date(l.at).toTimeString().slice(0,8);}catch{}
+        return '<div class="rl-item"><span class="rl-time">'+t+'</span><span class="rl-text">'+esc(l.text)+'</span></div>';
+      }).join('');
+      rblock.querySelector('.runlog-t').onclick=()=>{const b=rblock.querySelector('.runlog-b');const show=b.style.display==='none';b.style.display=show?'':'none';rblock.querySelector('.rl-toggle').textContent=show?'▾':'▸';};
+      els.msgs.appendChild(rblock);
+    }
   }
   switchView('Chat');
   loadConvs();

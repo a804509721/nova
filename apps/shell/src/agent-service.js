@@ -47,8 +47,14 @@ module.exports = function createAgentService({ config, store, models, skills, ut
     let tool = '';
     let args = '';
     if (item.type === 'command_execution') {
-      tool = 'bash';
-      args = item.command || '';
+      // codex 把所有命令执行都报成 command_execution。以前一律标成 bash，
+      // 但 Windows 上实际跑的是 PowerShell，日志看着像 Linux，容易误判。
+      const cmd = String(item.command || '');
+      tool = /powershell|\bpwsh\b/i.test(cmd) ? 'powershell'
+        : /\bcmd\.exe\b/i.test(cmd) ? 'cmd'
+        : /(?:^|[\s"'/])(?:bash|sh|zsh)(?:\.exe)?(?:\s|"|$)/i.test(cmd) ? 'bash'
+        : 'exec';
+      args = cmd;
     } else {
       tool = item.name || item.command || '';
       if (item.arguments != null) {
