@@ -11,6 +11,12 @@ module.exports = function createPlanner({ models, llm }) {
   function routeTask(prompt) {
     const p = String(prompt || '').trim().toLowerCase();
     const has = re => re.test(p);
+    // 本机信息 / 系统状态 → 必须给 Agent（要真跑命令才拿得到）
+    // 这类问题若判给纯对话模型，模型只能回「没有工具权限，请你自己跑 systeminfo」，
+    // 用户看到的就是「它不干活」。放在最前面，优先于下面的运维/编码规则。
+    if (has(/(电脑|本机|这台机器|机器|硬件|系统|操作系统|配置|规格|型号|显卡|gpu|内存条|硬盘|磁盘空间|显示器|分辨率|cpu|处理器).{0,12}(配置|信息|参数|规格|怎么样|如何|多少|多大|是什么|查|看|列)|(查|看|列|显示|说说).{0,8}(电脑|本机|机器|硬件|系统|配置|内存|cpu|显卡|磁盘|硬盘)/)) {
+      return { doer: 'nova-kernel', kind: '本机信息/系统任务', conf: 0.9 };
+    }
     // 本地/隐私 → 本地模型
     if (has(/(本地|私有|离线|不出网|隐私|ollama|局域网)/)) return { doer: 'ollama', kind: '本地/隐私任务', conf: 0.9 };
     // 编码/开发 → codex

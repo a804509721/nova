@@ -104,12 +104,15 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         // 指挥 agent 干活（codex/hermes）；auto=true 时 Nova 自主规划+智能路由
         const rawPrompt = (msg.prompt || '').trim();
         if (!rawPrompt) return;
-        let modelCfg = findModel(msg.model) || findModel('huoshan') || findModel('codex');
+        let modelCfg = findModel(msg.model) || findModel('deepseek') || findModel('huoshan') || findModel('codex');
         // 智能路由：Nova 读任务，自己判断该派给谁
         if (msg.auto) {
           const route = planner.routeTask(rawPrompt) || await planner.classifyTask(rawPrompt);
           const t = findModel(route.doer);
-          if (t && t.canChat) modelCfg = t;
+          // 必须是 canChat **或** canAgent：Agent 通道（nova-kernel / codex / hermes）
+          // 的 canChat 是 false，只认 canChat 会把正确的路由结果直接丢掉，
+          // 回落到默认模型——也就是硬编码兜底的那个，路由等于白判。
+          if (t && (t.canChat || t.canAgent)) modelCfg = t;
           // 路由结果去重：同一会话连续同路由不再刷「Nova 判断」胶囊（每条都发太吵）
           const routeSig = route.kind + '→' + modelCfg.id;
           if (!msg.convId || _lastPlan.get(msg.convId) !== routeSig) {
@@ -238,7 +241,7 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
           }
           return;
         }
-        const modelCfg = findModel(p.model) || findModel('huoshan') || findModel('codex');
+        const modelCfg = findModel(p.model) || findModel('deepseek') || findModel('huoshan') || findModel('codex');
         if (msg.allow) {
           proc = agents.startRun(p.ws, modelCfg, p.prompt, p.convId);
         } else {
