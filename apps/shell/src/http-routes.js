@@ -34,9 +34,11 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
   // ---- 鉴权与跨站防护 --------------------------------------------------
   // 静态资源与首页放行（首页注入 token，浏览器拿到后由 api.js 带在请求头里）。
   // preview.html 是纯静态的设计系统预览页（无数据、无接口），和 promo/report 同类，一并放行。
+  // chat-layout.html 是布局 fixture：死的示例消息 + 真实 CSS，给"改完到底对没对齐"
+  // 一个可截图、可量像素的靶子（同样不碰任何接口）。
   // /v1/* 走网关自己的 GATEWAY_TOKEN 校验，不走这里。
   const STATIC_PREFIXES = ['/css/', '/js/', '/vendor/', '/uploads/'];
-  const PUBLIC_PAGES = new Set(['/', '/index.html', '/promo.html', '/report.html', '/preview.html']);
+  const PUBLIC_PAGES = new Set(['/', '/index.html', '/promo.html', '/report.html', '/preview.html', '/chat-layout.html']);
   function isPublicPath(p) {
     return PUBLIC_PAGES.has(p) || STATIC_PREFIXES.some(x => p.startsWith(x));
   }
