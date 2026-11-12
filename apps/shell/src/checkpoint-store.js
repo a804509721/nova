@@ -32,7 +32,13 @@ function sha1File(file) {
   return h.digest('hex');
 }
 
-/** 列出快照，最新在前（按 manifest 的 created 毫秒，不按目录名）。 */
+/**
+ * 列出快照，最新在前。
+ *
+ * 排序键与内核保持一致：优先 created_ns（纳秒），老 manifest 没有就按 created 毫秒折算。
+ * 只用毫秒会在"同一毫秒连做两份"时撞车，顺序退化成 readdir 顺序 ——
+ * 界面上的"最近一份"就成了随机的（内核侧同一个坑，测试 6 跑 1 挂）。
+ */
 function list(workspace, limit = KEEP_LIMIT) {
   const dir = storeDir(workspace);
   let ids;
@@ -41,6 +47,9 @@ function list(workspace, limit = KEEP_LIMIT) {
   } catch {
     return [];
   }
+  const order = meta => Number(meta.created_ns) > 0
+    ? Number(meta.created_ns)
+    : (Number(meta.created) || 0) * 1e6;
   const items = [];
   for (const id of ids) {
     try {
@@ -48,6 +57,7 @@ function list(workspace, limit = KEEP_LIMIT) {
       items.push({
         id: meta.id || id,
         created: Number(meta.created) || 0,
+        createdNs: order(meta),
         label: meta.label || '',
         files: Number(meta.files) || 0,
         bytes: Number(meta.bytes) || 0,
@@ -57,7 +67,7 @@ function list(workspace, limit = KEEP_LIMIT) {
       // 半成品目录（写到一半崩了）直接跳过，不因为一个坏快照让整页报错
     }
   }
-  items.sort((a, b) => b.created - a.created);
+  items.sort((a, b) => (b.createdNs - a.createdNs) || String(a.id).localeCompare(String(b.id)));
   return items.slice(0, limit);
 }
 
