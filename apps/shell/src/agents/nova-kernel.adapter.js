@@ -232,6 +232,23 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
     if (mc && mc.contextWindow) env.NOVA_CONTEXT_WINDOW = String(mc.contextWindow);
     // 内核文件工具的工作区边界以这个为准（不依赖 cwd）
     if (workspace) env.NOVA_WORKSPACE = workspace;
+    // 内核的「全局目录」是 ~/.nova（配置 / 会话库 / 规则 / 技能 / 成本库全在里面）。
+    // 在受限环境里用户主目录可能不可写 —— 实测启动第一步就崩：
+    //   nova-kernel initialize 失败: [WinError 5] 拒绝访问。: 'C:\Users\xxx\.nova'
+    // 与其让用户去改系统权限，不如把「家」搬到我们确保可写的地方：<dataDir>/kernel-home。
+    // 副作用是内核状态跟着数据目录走，备份/迁移反而更干净。
+    // 想还原成真实用户主目录：NOVA_KERNEL_REAL_HOME=1。
+    if (process.env.NOVA_KERNEL_REAL_HOME !== '1') {
+      try {
+        const khome = path.join(config.dataDir, 'kernel-home');
+        fs.mkdirSync(khome, { recursive: true });
+        const root = path.parse(khome).root; // Windows: 'C:\'，POSIX: '/'
+        env.HOME = khome;
+        env.USERPROFILE = khome;             // Python 的 ntpath.expanduser 优先读这个
+        env.HOMEDRIVE = root.replace(/[\\/]+$/, ''); // 'C:'
+        env.HOMEPATH = khome.slice(root.length - 1); // '\...\kernel-home'
+      } catch {}
+    }
     // 告诉内核壳的重启端点在哪（提示词教它用这个，而不是 taskkill）
     env.NOVA_SHELL_URL = 'http://127.0.0.1:' + (config.listenPort || 53888);
     // 本机代理会挂死 LLM 流式请求和 npm/pip 等外部网络，模型端点必须直连
