@@ -460,11 +460,22 @@ ${prompt}`;
     novaKernel.run(mc, p, d, t, tc, o, conv, dh, ws, au, thinking));
 
   // 统一执行：查注册表，未知 type 回退默认 agent
-  function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, askUserHandler, onThinking) {
+  function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, askUserHandler, onThinking, workspace) {
     let type = (modelCfg && modelCfg.type) || '';
     if (type === 'devagent') type = 'nova-kernel'; // 兼容旧 models.json 里的历史类型名
     const run = AGENTS.get(type) || AGENTS.get(DEFAULT_AGENT);
-    return run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, undefined, askUserHandler, onThinking);
+    return run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler, onThinking);
+  }
+
+  // agent 的工作目录：统一用当前项目根（无项目时 = config.defaultProject）。
+  // 之前 nova-kernel 拿的是 undefined workspace → 回退 process.cwd()（= apps/shell），
+  // agent 把用户文件写进了源码目录，diff 基线也和真实工作目录不一致。
+  function agentWorkDir() {
+    try {
+      const d = currentProjectDir();
+      fs.mkdirSync(d, { recursive: true });
+      return d;
+    } catch { return process.cwd(); }
   }
 
   // ===== 执行器可用性探测 =====
@@ -864,9 +875,9 @@ function startRun(ws, modelCfg, prompt, convId) {
     runningConvs.add(convId);
     const runId = newRunId();
     // 改动卡片基线：开跑前记一次工作区指纹，收尾时只有真的变了才报。
-    // 目录必须是 agent 真正干活的目录——dispatchRun 传的是 undefined workspace，
-    // 适配器回退到 process.cwd()，所以这里也用 cwd，别用 currentProjectDir()（那是另一个仓库）。
-    const diffDir = process.cwd();
+    // 目录必须是 agent 真正干活的目录：现在所有执行器统一拿 agentWorkDir()
+    // （项目根，无项目时 defaultProject），diff 基线与工作目录天然一致。
+    const diffDir = agentWorkDir();
     const diffBase = gitSnapshot(diffDir);
     // 完成度校验的输入侧计数：只统计「成功发生」的调用（工具卡 status=done 才算），
     // 失败调用不参与判定，避免把「试着调了但被拒」也算成证据。
@@ -1040,7 +1051,7 @@ function startRun(ws, modelCfg, prompt, convId) {
     // 实测踩到过：沙箱里点一下 codex，spawn 同步抛 EPERM，服务直接退出。
     let proc;
     try {
-      proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler, askHandler, thinkingCb);
+      proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler, askHandler, thinkingCb, diffDir);
     } catch (e) {
       console.log('[agent] dispatchRun 同步抛错: ' + ((e && e.message) || e));
       try { doneCb(-1, '0'); } catch {}
@@ -1080,7 +1091,7 @@ function startRun(ws, modelCfg, prompt, convId) {
       // 同步抛错（起进程 EPERM、nova-acp 缺失……）只能死这一个请求：
       // Promise executor 里抛出去就是 unhandled rejection，会把整个进程带走
       try {
-        dispatchRun(modelCfg, p, delta, tool, toolCall, done, convId, dangerHandler, makeAskUserHandler(ws, convId));
+        dispatchRun(modelCfg, p, delta, tool, toolCall, done, convId, dangerHandler, makeAskUserHandler(ws, convId), undefined, agentWorkDir());
       } catch (e) {
         tool('✗ ' + ((e && e.message) || e));
         done(-1, '0');

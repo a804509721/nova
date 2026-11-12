@@ -12,6 +12,10 @@
   把密钥放在工作区之外，是为了"工作区被复制/打包/误提交"时密文不可解。
   这不是 OS 钥匙串（Windows Credential Manager / macOS Keychain）的替代品，
   只保证明文不落盘、不随仓库流动。
+- **加密不了就存不下（fail closed）**。旧实现遇到主密钥建不出来（比如用户目录
+  不可写、WinError 5）会**静默降级成明文**写进 credentials.json —— 一个"看起来
+  有加密"的钥匙串，实际在磁盘上留着明文口令。这比丢凭据糟得多：丢凭据只是再问
+  一次，泄露则是永久损失。现在改为拒绝写入并向上报告，绝不让 ``plain:`` 落盘。
 - **一条凭据对应一个目标**，key 形如 ``ssh://user@host:port``。工具侧按同样的
   规则算 key，就能自动命中，不需要模型知道凭据存在。
 - **认证失败即作废**。错的口令缓存下来会变成"永远连不上且不再问人"，所以
@@ -37,6 +41,10 @@ MASTER_KEY_DIR = ".nova"
 MASTER_KEY_FILE = "master.key"
 
 
+class CredentialEncryptionError(RuntimeError):
+    """加密不可用。此时**拒绝写入**，绝不退化成明文。"""
+
+
 def ssh_target_key(username: str, host: str, port: int = 22) -> str:
     """ssh 目标的稳定 key。工具侧和钥匙串侧必须用同一个函数算。"""
     return f"ssh://{str(username).strip()}@{str(host).strip()}:{int(port or 22)}"
@@ -45,11 +53,17 @@ def ssh_target_key(username: str, host: str, port: int = 22) -> str:
 class CredentialStore:
     """按 workspace 隔离的凭据钥匙串。"""
 
-    def __init__(self, workspace: str | os.PathLike | None = None):
+    def __init__(
+        self,
+        workspace: str | os.PathLike | None = None,
+        home: str | os.PathLike | None = None,
+    ):
         self._workspace = Path(workspace or ".").expanduser()
         self._dir = self._workspace / STORE_DIR
         self._path = self._dir / STORE_FILE
-        self._key_path = Path.home() / MASTER_KEY_DIR / MASTER_KEY_FILE
+        # home 可注入：测试和"内核沙箱化部署"都不该依赖真实用户目录可写。
+        self._home = Path(home).expanduser() if home else Path.home()
+        self._key_path = self._home / MASTER_KEY_DIR / MASTER_KEY_FILE
         self._fernet: Any = None
         self._loaded = False
         self._data: dict[str, Any] = {"version": 1, "enc": "none", "entries": {}}
@@ -57,14 +71,13 @@ class CredentialStore:
     # ── 加解密 ────────────────────────────────────────────────────────
 
     def _cipher(self):
-        """惰性构造 Fernet；cryptography 缺失时返回 None（降级为不加密）。"""
+        """惰性构造 Fernet。拿不到就抛 CredentialEncryptionError —— 绝不降级明文。"""
         if self._fernet is not None:
             return self._fernet
         try:
             from cryptography.fernet import Fernet
-        except Exception:  # pragma: no cover - paramiko 会带进 cryptography
-            logger.warning("cryptography 不可用，凭据将以明文落盘（仅建议本地临时使用）")
-            return None
+        except Exception as exc:  # pragma: no cover - paramiko 会带进 cryptography
+            raise CredentialEncryptionError("cryptography 不可用，无法加密凭据") from exc
         try:
             if not self._key_path.exists():
                 self._key_path.parent.mkdir(parents=True, exist_ok=True)
@@ -74,10 +87,21 @@ class CredentialStore:
             else:
                 key = self._key_path.read_bytes().strip()
             self._fernet = Fernet(key)
-        except Exception:
-            logger.exception("读取/生成主密钥失败，凭据将以明文落盘")
-            return None
+        except Exception as exc:
+            # 典型场景：用户目录不可写（WinError 5 / EACCES）。
+            # 旧实现在这里 return None，然后 put() 写 "plain:口令" —— 静默明文落盘。
+            raise CredentialEncryptionError(
+                f"主密钥不可用（{self._key_path}）：{exc}"
+            ) from exc
         return self._fernet
+
+    def encryption_available(self) -> bool:
+        """给调用方一个不抛异常的探针：能不能安全存凭据。"""
+        try:
+            self._cipher()
+            return True
+        except CredentialEncryptionError:
+            return False
 
     @staticmethod
     def _chmod600(path: Path) -> None:
@@ -98,9 +122,38 @@ class CredentialStore:
             if isinstance(raw, dict) and isinstance(raw.get("entries"), dict):
                 self._data = raw
         except FileNotFoundError:
-            pass
+            return
         except Exception:
             logger.warning("凭据文件解析失败，本次按空库处理：%s", self._path)
+            return
+
+        # 旧版本可能已经把明文写进过文件（加密失败时静默降级）。这里做一次迁移：
+        # 能加密就立刻改写成密文；不能加密就把条目作废，让它不再被当成可用凭据。
+        # 两种处理都比"留着明文当没事发生"好。
+        entries = self._data.get("entries") or {}
+        plain_keys = [k for k, v in entries.items()
+                      if isinstance(v, dict) and str(v.get("value", "")).startswith("plain:")]
+        if not plain_keys:
+            return
+        migrated = False
+        for k in plain_keys:
+            secret = str(entries[k]["value"])[len("plain:"):]
+            try:
+                entries[k]["value"] = self._encrypt(secret)
+                migrated = True
+            except CredentialEncryptionError:
+                logger.error(
+                    "凭据 %s 之前以明文存在且当前无法加密，已作废（请重新输入）", k
+                )
+                entries[k]["stale"] = True
+                entries[k]["value"] = ""
+                migrated = True
+        if migrated:
+            try:
+                self._save()
+                logger.warning("凭据文件含明文，已迁移/清理 %d 条：%s", len(plain_keys), self._path)
+            except Exception:
+                logger.exception("明文凭据迁移落盘失败")
 
     def _save(self) -> None:
         try:
@@ -136,24 +189,34 @@ class CredentialStore:
         self._save()
         return {"kind": entry.get("kind") or "password", "value": value, "label": entry.get("label") or key}
 
-    def put(self, key: str, kind: str, value: str, label: str = "", meta: dict | None = None) -> None:
-        """存入/覆盖一条凭据。value 只以密文落盘。"""
+    def put(self, key: str, kind: str, value: str, label: str = "", meta: dict | None = None) -> bool:
+        """存入/覆盖一条凭据。value 只以密文落盘。
+
+        返回 False 表示**没存**（加密不可用）。调用方应当照常完成本次操作，
+        只是下次还得再问一次 —— 这比把口令明文留在磁盘上好得多。
+        """
         if not value:
-            return
+            return True
         self._load()
         entries = self._data.setdefault("entries", {})
         now = int(time.time() * 1000)
         prev = entries.get(key) if isinstance(entries.get(key), dict) else {}
+        try:
+            blob = self._encrypt(value)
+        except CredentialEncryptionError as exc:
+            logger.error("凭据未保存：%s（不会退化成明文落盘）", exc)
+            return False
         entries[key] = {
             "kind": kind or "password",
             "label": label or key,
-            "value": self._encrypt(value),
+            "value": blob,
             "createdAt": prev.get("createdAt") or now,
             "lastUsedAt": now,
             "stale": False,
             "meta": meta or (prev.get("meta") or {}),
         }
         self._save()
+        return True
 
     def invalidate(self, key: str) -> bool:
         """凭据被目标拒绝后作废它，下次自动重新询问。返回是否命中条目。"""
@@ -195,21 +258,22 @@ class CredentialStore:
     # ── 内部：编解码 ──────────────────────────────────────────────────
 
     def _encrypt(self, value: str) -> str:
+        """加密；加密不可用时抛错（调用方拒绝写入），不存在明文分支。"""
         cipher = self._cipher()
-        if cipher is None:
-            self._data["enc"] = "none"
-            return "plain:" + value
         self._data["enc"] = "fernet"
         return "f:" + cipher.encrypt(value.encode("utf-8")).decode("ascii")
 
     def _decrypt(self, blob: Any) -> str:
         text = str(blob or "")
+        # 老文件里的明文条目：能读出来（迁移逻辑会改写），但不当作安全存储
         if text.startswith("plain:"):
+            logger.warning("凭据以明文形式存在于旧文件中，建议重新输入以改为加密存储")
             return text[len("plain:"):]
         if not text.startswith("f:"):
             return ""
-        cipher = self._cipher()
-        if cipher is None:
+        try:
+            cipher = self._cipher()
+        except CredentialEncryptionError:
             logger.warning("凭据是密文但主密钥不可用，无法解密（换机器/主密钥丢失）")
             return ""
         try:

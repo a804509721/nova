@@ -99,7 +99,10 @@ test('codex 装了（bin 指到真实文件）→ 可用', () => {
 
 test('nova-kernel：NOVA_ACP_BIN 缺失 → 提示跑 kernel:install；存在 → 可用', () => {
   const { svc } = makeService();
-  process.env.NOVA_ACP_BIN = path.join(tmpRoot, 'missing', 'nova-acp');
+  // 名字必须"全世界都没有"：probeBin 会像 resolveBin 一样回退到 PATH 找同名文件，
+  // 而 CI 会把 kernel/.venv/Scripts 放进 PATH（nova-acp.exe 就在那儿），
+  // 用一个真实名字会让这条断言随环境飘。
+  process.env.NOVA_ACP_BIN = path.join(tmpRoot, 'missing', 'nova-acp-not-installed-xyz');
   const why = svc.checkExecutor({ id: 'nova-kernel', type: 'nova-kernel' });
   assert.ok(why && /nova-acp|kernel:install/.test(why), '应指向安装命令，实际: ' + why);
   const bin = fakeBin(path.join(tmpRoot, 'bin2'), 'nova-acp');
