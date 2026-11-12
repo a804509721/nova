@@ -45,9 +45,13 @@
 
 节点能本机执行三种 agent，`openclaw`/`codex`/`hermes` 都注册给 Nova，前端模型选择器里选哪个就跑哪个：
 
-- **hermes**：`<HERMES_BIN> -z <prompt> --stream`，逐 token 流式
-- **codex**：`codex exec --json ...`，JSON 事件流解析
+- **hermes**：`chat --query-file <临时文件> --format stream-json --quiet`——prompt 走文件（中文/引号零转义），事件是结构化 JSONL，**工具调用会作为卡片回传到控制中心**（不是一行日志）。
+- **codex**：`codex exec --json ...`，argv 直起（不经 `/bin/sh`），同样回传结构化工具卡。
 - **openclaw**（你的个人 AI 助手）：`openclaw agent exec --json --cwd <WORKDIR> <prompt>`。注意 openclaw 是**执行完一次性输出**（非逐 token 流式），`--json` 拿稳定 envelope 里的 `final`/`payloads` 文本。前提是那台机器已装好 openclaw 并完成 onboarding（有可用模型配置）。
+
+> 节点里的 `lib/streams.js` 与主仓 `apps/shell/src/agents/exec.js` 是**故意重复**的两份实现：
+> 本目录要能整包拷到别的机器上跑，不能依赖主仓路径。两份行为一致性由
+> `tests/stream-parity.test.js` 逐函数对比守卫——改一侧必须同步另一侧，否则测试会红。
 
 如果某台机器只装了其中一种，把 `NODE_AGENTS` 里没装的条目删掉，避免白注册。
 

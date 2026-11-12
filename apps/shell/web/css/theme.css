@@ -25,6 +25,12 @@
 
 /* ---------- Daylight：默认浅色 ---------- */
 :root,:root[data-theme="light"]{
+  /* 让原生控件（select 下拉、日期选择器、自动填充高亮、系统滚动条）
+     跟随主题：不声明的话，深色主题下原生控件仍是白底，滚动条也是浅色 */
+  color-scheme:light;
+  /* 滚动条颜色按主题给：此前 app.css 把滚动条写死成近黑色，
+     浅色主题下白面板配黑滚动条非常显眼（Firefox/Chrome 都受影响） */
+  --scroll-thumb:#c9d0db;
   --bg:#f7f8fa;          /* 画布 */
   --bg2:#ffffff;         /* 顶栏 / 面板 / 卡片 */
   --bg3:#f3f5f8;         /* 次级填充 */
@@ -47,7 +53,8 @@
   --user-text:#132a4d;
   --accentRGB:37,99,201;
   --accent2RGB:11,114,87;
-  --code-inline:#1b4ea8;
+  /* --code-inline 现在由 tokens.css 定义为「行内代码底色」，
+     这里不再重复定义文字色，行内代码文字统一走 --text */
   --mark-bg:rgba(245,166,35,.25);
   --mark-text:#8a5a00;
   --surface-hover:#f1f4f8;
@@ -59,6 +66,8 @@
 
 /* ---------- 深色保留：可手动切换 ---------- */
 :root[data-theme="dark-blue"]{
+  color-scheme:dark;
+  --scroll-thumb:#2b3d59;
   --bg:#0b111b;
   --bg2:#111927;
   --bg3:#16202f;
@@ -81,7 +90,7 @@
   --user-text:#ffffff;
   --accentRGB:91,157,255;
   --accent2RGB:53,214,184;
-  --code-inline:#cfd8ff;
+  /* 同上：深色下行内代码文字也走 --text，避免与 tokens.css 的底色语义打架 */
   --mark-bg:rgba(242,190,106,.22);
   --mark-text:#ffd27b;
   --surface-hover:rgba(126,170,240,.07);
@@ -425,7 +434,7 @@ body.panel-hidden .convpanel.glass-panel{display:none}
 .msg .at pre::before{content:none}
 .msg .at code,.at code{font-family:var(--mono);font-size:11.5px}
 .msg .at :not(pre)>code{
-  background:rgba(var(--accentRGB),.07);color:var(--code-inline);padding:2px 6px;border-radius:5px;
+  background:rgba(var(--accentRGB),.07);color:var(--text);padding:2px 6px;border-radius:5px;
   border:1px solid rgba(var(--accentRGB),.12);font-size:11px;
 }
 .msg .at blockquote{
@@ -898,7 +907,7 @@ pre{background:var(--bg3);color:var(--text)}
 
 /* 行内代码：浅色深蓝 / 深色淡紫。app.css 的 (0,3,1) 写死 #cfd8ff，
    用 :not(pre) 把 pre 里的代码块排除掉，优先级 (0,3,2) 压过它 */
-.msg.asst .at :not(pre)>code{color:var(--code-inline)}
+.msg.asst .at :not(pre)>code{color:var(--text)}
 /* 代码块正文（未命中 hljs 时 app.css 写死 #c9d1d9，浅色下看不见） */
 .msg.asst .at pre code{color:var(--text)}
 
@@ -1013,3 +1022,34 @@ pre{background:var(--bg3);color:var(--text)}
 .opts .opt:hover{background:var(--surface-hover)}
 .relayopt:hover{background:var(--surface-hover)}
 .notif:hover{background:var(--surface-hover)}
+
+/* ============================================================
+   会话分支 / 事件流开关 / 授权条目
+   —— 三个后端早就有的能力，前端补入口时配套的样式
+   ============================================================ */
+.convitem .fork{
+  opacity:0;color:var(--muted2);font-size:13px;width:20px;height:20px;
+  border-radius:4px;flex-shrink:0;transition:opacity var(--dur);
+  display:flex;align-items:center;justify-content:center;
+}
+.convitem:hover .fork{opacity:1}
+.convitem .fork:hover{color:var(--accent);background:rgba(var(--accentRGB),.08)}
+
+.runlog-t .rl-ev{
+  margin-left:8px;font-size:12px;line-height:1;padding:3px 6px;border-radius:5px;
+  border:1px solid var(--border);background:var(--bg2);color:var(--muted);
+  cursor:pointer;vertical-align:middle;font-family:var(--mono);
+}
+.runlog-t .rl-ev:hover{color:var(--accent);border-color:var(--accent)}
+
+.gitem{padding:5px 0;border-top:1px solid var(--border-soft);font-size:12px}
+.gitem:first-of-type{border-top:none}
+.gitem code{font-size:11.5px;word-break:break-all}
+
+.projitem .pi-ren{
+  opacity:0;color:var(--muted2);font-size:12px;width:20px;height:20px;
+  border-radius:4px;flex-shrink:0;transition:opacity var(--dur);
+  display:flex;align-items:center;justify-content:center;
+}
+.projitem:hover .pi-ren{opacity:1}
+.projitem .pi-ren:hover{color:var(--accent);background:rgba(var(--accentRGB),.08)}

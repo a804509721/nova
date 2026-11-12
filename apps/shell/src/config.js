@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const { kernelEntry } = require('./kernel-entry');
 
 // 仓库根目录（nova/）：apps/shell/src → 上三级
 // 数据、工作区、内核都在仓库根下统一管理，壳只是其中一层
@@ -15,16 +16,6 @@ const ROOT_DIR = path.join(APP_DIR, '..', '..');
 const DATA_DIR = process.env.NOVA_DATA_DIR || path.join(ROOT_DIR, 'data');
 const WEB_DIR = path.join(APP_DIR, 'web');
 const KERNEL_DIR = path.join(ROOT_DIR, 'kernel');
-
-// 内核可执行文件：优先用仓库内 venv（Windows / POSIX 两种布局）
-function resolveKernelBin(name) {
-  const candidates = [
-    path.join(KERNEL_DIR, '.venv', 'bin', name),
-    path.join(KERNEL_DIR, '.venv', 'Scripts', name + '.exe'),
-    path.join(KERNEL_DIR, '.venv', 'Scripts', name),
-  ];
-  return candidates.find(p => { try { return fs.existsSync(p); } catch { return false; } }) || '';
-}
 
 // 加密安全的随机 token（hex，长度 2×n）
 function cryptoRandom(n) {
@@ -86,8 +77,12 @@ const config = {
   codexSandbox: process.env.NOVA_CODEX_SANDBOX || 'workspace-write',
   // codex 沙箱内是否放行网络（workspace-write 默认禁网会挡掉 npm/pip 等，默认放开）
   codexSandboxNet: process.env.NOVA_CODEX_NET !== '0',
-  // nova-kernel 执行器（仓库自带 Python 内核，ACP stdio）
-  novaKernelBin: process.env.NOVA_ACP_BIN || process.env.DEVAGENT_ACP_BIN || resolveKernelBin('nova-acp'),
+  // nova-kernel 执行器（仓库自带 Python 内核，ACP stdio）。
+  // 入口解析交给 kernel-entry：.venv 的 nova-acp.exe 垫片在部分环境里
+  // "存在但执行被拒"，直接用会变成"装好了却一用就 WinError 5"。
+  // 延迟 getter：只在真正要起内核时探测一次，不拖慢测试/纯 HTTP 启动。
+  get novaKernelBin() { return kernelEntry().bin; },
+  get novaAcpArgs() { return kernelEntry().args; },
 
   // 工作区 / 技能目录
   defaultProject: process.env.NOVA_WORKSPACE || path.join(ROOT_DIR, 'workspace'),
@@ -112,12 +107,18 @@ const config = {
   ],
 
   // 默认审批配置（mode: all=全部都要审批 / danger=仅危险操作 / none=默认通过）
+  // 默认值站在「严」的一侧：danger 模式下，命中危险规则（关键词表 + 内核分级规则）
+  // 或工具声明 approval_level=always 时才弹窗，普通命令不打断工作流。
+  // 此前默认 enabled:false → mode 'none' → autoApprove=true → 一次都不问，
+  // 等于把「模型会不会执行破坏性命令」完全交给运气。
   defaultApprovals: {
     mode: 'danger',
-    enabled: false,
+    enabled: true,
     requireConfirm: true,
     dangerousKeywords: ['rm -rf', 'shutdown', 'mkfs', 'dd if=', 'drop database', 'git push --force', 'sudo rm',
-      'taskkill', 'taskkill /IM node', 'Stop-Process'],
+      'taskkill', 'taskkill /IM node', 'Stop-Process',
+      'Remove-Item -Recurse', 'rd /s', 'del /s', 'format ', 'diskpart', 'Stop-Computer',
+      'Set-ExecutionPolicy', 'reg delete'],
   },
 };
 

@@ -1,6 +1,6 @@
 {
   "name": "nova",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Nova — 编码 agent 工作台：Node 外壳 + 自有 Python 内核",
   "scripts": {
@@ -8,7 +8,10 @@
     "dev": "node start.js --no-open",
     "kernel:install": "node start.js --reinstall --no-open",
     "check": "node scripts/check-syntax.js",
-    "test": "node --test tests/*.test.js && node scripts/run-python-tests.js",
+    "ci": "node scripts/ci.js",
+    "test": "node scripts/run-tests.js",
+    "eval": "node evals/run.js",
+    "eval:selfcheck": "node evals/run.js --self-check",
     "migrate": "node scripts/migrate-conversations.js",
     "backup": "node scripts/backup-data.mjs",
     "restore": "node scripts/restore-data.mjs"

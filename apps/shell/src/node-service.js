@@ -49,6 +49,7 @@ module.exports = function createNodeService({ config, store, models, utils }) {
         if (msg.type === 'register') handleRegister(ws, msg);
         else if (msg.type === 'delta') handleDelta(msg);
         else if (msg.type === 'tool') handleTool(msg);
+    else if (msg.type === 'tool_call') handleToolCall(msg);
         else if (msg.type === 'done') handleDone(msg);
         else if (msg.type === 'pong') handlePong(ws, msg);
       });
@@ -138,6 +139,16 @@ module.exports = function createNodeService({ config, store, models, utils }) {
 
   function handleDelta(msg) { const t = tasks.get(msg.taskId); if (t) { try { t.callbacks.onDelta(msg.text); } catch {} } }
   function handleTool(msg) { const t = tasks.get(msg.taskId); if (t) { try { t.callbacks.onTool(msg.text); } catch {} } }
+  // 结构化工具卡：节点把 hermes/codex 的事件映射成 tool_call 发过来，
+  // 控制中心据此渲染「执行中 / 完成 / 失败」卡片，而不是一行滚动日志。
+  function handleToolCall(msg) {
+    const t = tasks.get(msg.taskId);
+    if (!t) return;
+    const cb = t.callbacks || {};
+    if (typeof cb.onToolCall === 'function') {
+      try { cb.onToolCall(msg.payload || {}); } catch {}
+    }
+  }
   function handleDone(msg) {
     const t = tasks.get(msg.taskId);
     console.log(`[node] 收到节点完成: taskId=${msg.taskId} rc=${msg.rc} found=${!!t}`);

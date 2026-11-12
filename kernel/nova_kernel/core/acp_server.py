@@ -141,6 +141,11 @@ def _build_tool_registry() -> ToolRegistry:
         SSHTool,
         LoadToolsTool,
         WebSearchTool,
+        ScreenshotTool,
+        UIActionTool,
+        CheckpointTool,
+        RollbackTool,
+        RememberTool,
         WebFetchTool,
         URLExtractTool,
         DelegateTaskTool,
@@ -168,6 +173,11 @@ def _build_tool_registry() -> ToolRegistry:
         WebFetchTool,            # 抓单个 URL
         URLExtractTool,          # 批量摘链接
         ViewImageTool,           # 看图
+        ScreenshotTool,          # 截屏（GUI 任务的第一步）
+        UIActionTool,            # 鼠标键盘窗口（截屏的"动"配对）
+        CheckpointTool,          # 快照
+        RollbackTool,            # 回滚（默认只预览）
+        RememberTool,            # 记住用户偏好（跨会话 USER.md）
         ProcessManagementTool,   # 进程管理
         ChatSearchTool,          # 搜历史对话
         TaskReportTool,          # 长跑任务汇报
@@ -237,6 +247,10 @@ def _make_approval_guard(
     `tool_lookup(name)` 用来查工具的 approval_level 声明。没有它的时候退化回
     纯关键词判定——那正是之前 ssh_exec 被无声放行的原因。
     """
+    # 延迟导入：tools 包会连带 import 一批工具实现，放在模块级会和内核
+    # 的导入顺序耦合（本文件里其它 tools 导入也都是延迟的）。
+    from nova_kernel.tools.approval import detect_structural_danger
+
     compiled = _compile_patterns(patterns)
 
     async def _guard(tool_call: Any) -> bool:
@@ -250,6 +264,14 @@ def _make_approval_guard(
             if regex.search(blob):
                 hit = regex.pattern
                 break
+
+        # 结构化兜底：approval.py 那套分级规则（含 Windows 破坏性操作）此前
+        # 全仓没有任何调用点，等于写了没接线。外挂关键词表只做子串匹配，
+        # 打不过 PowerShell 的书写差异，所以这里补一次工具无关的判定。
+        if not hit:
+            structural = detect_structural_danger(getattr(tool_call, "arguments", None))
+            if structural:
+                hit = "danger:" + structural
 
         # 工具自己的门槛声明：always 的工具不能靠"没命中关键词"逃掉审批
         level = "danger"

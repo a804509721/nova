@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>聊天布局 fixture — 用于像素级核对</title>
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/desktop.css">
+<link rel="stylesheet" href="css/theme.css">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/modern.css">
+<style>
+  /* 只补 fixture 需要的最小骨架，不引入任何布局规则——
+     量出来的数字才代表真实聊天页，而不是这个页面的私有样式。 */
+  html, body { height: 100%; }
+  body { display: flex; }
+  .chatcol { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #msgs { flex: 1; overflow-y: auto; }
+</style>
+</head>
+<body>
+  <div class="chatcol">
+    <div id="msgs">
+      <div class="msg user"><div class="hd"><span class="m u">我</span></div><div class="ub">帮我看一下这个布局，消息为什么都是居中的？顺便确认输入框和消息列是不是对不齐。</div></div>
+
+      <div class="msg asst">
+        <div class="hd"><span class="av">D</span><span class="m">DeepSeek V4.1 Flash</span></div>
+        <div class="at">
+          <p>找到了：<code>.msg</code> 上写了 <code>margin: 0 auto</code>，在 flex 列里左右 auto 会平分剩余空间，于是每条消息都被居中。</p>
+          <p>顺手确认一下输入框：它的宽度必须和消息列的可视宽度严格相等，否则宽屏下边缘会错开。</p>
+        </div>
+      </div>
+
+      <div class="msg toolcard done">
+        <button class="tc-head" type="button">
+          <span class="tc-icon"><span class="tc-ok">✓</span></span>
+          <span class="tc-name">write_file</span>
+          <span class="tc-chev">▾</span>
+        </button>
+      </div>
+
+      <div class="msg user"><div class="ub">好，改吧。</div></div>
+    </div>
+
+    <div class="composer">
+      <div class="inputbar">
+        <div class="inputwrap">
+          <textarea id="q" rows="1" placeholder="输入任务，/ 选技能或指令，回车发送…"></textarea>
+        </div>
+        <button id="send" title="发送"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg></button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

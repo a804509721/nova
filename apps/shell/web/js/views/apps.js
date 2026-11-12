@@ -33,9 +33,41 @@ export async function renderApps(){
       <span class="ac-go">打开 ›</span>
     </div>`).join('')
     + status
+    + '<div class="apphint" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
+    + '<button class="btn" id="intCheck" type="button" title="逐个探测已配置的集成是否真的连得上">自检集成</button>'
+    + '<button class="btn" id="plugReload" type="button" title="重新加载 plugins/ 下的模块">重载插件</button>'
+    + '<span id="opsMsg" style="font-size:12px;color:var(--muted)"></span></div>'
     + '<div class="apphint">外挂应用由 plugins/proxies 配置驱动反代接入；外部服务地址在设置 / NOVA_APP_CENTER_URL 等环境变量里配置。</div>';
   g.querySelectorAll('.appcard').forEach(c=>c.onclick=()=>openApp(c.dataset.id));
   g.querySelectorAll('[data-cfg]').forEach(b=>b.onclick=()=>switchView('Settings'));
+
+  // 自检集成：/api/integrations 只回答"配没配"，/api/integrations/check 才回答
+  // "连不连得上"。后者一直有后端、没入口，于是"已配置"常常被误读成"能用"。
+  const intBtn=g.querySelector('#intCheck');
+  if(intBtn)intBtn.onclick=async()=>{
+    const msg=g.querySelector('#opsMsg');
+    if(msg)msg.textContent='自检中…';
+    try{
+      const r=await api.checkIntegrations();
+      const list=(r&&r.integrations)||[];
+      const bad=list.filter(x=>!x.ok);
+      if(msg)msg.textContent=bad.length
+        ? '✗ '+bad.length+'/'+list.length+' 项不通：'+bad.map(x=>x.name+(x.error?'（'+x.error+'）':'')).join('、')
+        : '✓ '+list.length+' 项全部连通';
+    }catch(e){ if(msg)msg.textContent='自检失败：'+((e&&e.message)||e); }
+  };
+
+  // 重载插件：/api/plugins/reload 同样一直没入口，改了 plugins/ 只能重启整个壳。
+  const rlBtn=g.querySelector('#plugReload');
+  if(rlBtn)rlBtn.onclick=async()=>{
+    if(!confirm('重载 plugins/ 下的模块？进行中的任务不受影响，页面会刷新一次。'))return;
+    const msg=g.querySelector('#opsMsg');
+    try{
+      await api.reloadPlugins();
+      if(msg)msg.textContent='已重载，刷新中…';
+      setTimeout(()=>location.reload(),400);
+    }catch(e){ if(msg)msg.textContent='重载失败：'+((e&&e.message)||e); }
+  };
 }
 
 export function openApp(id){
