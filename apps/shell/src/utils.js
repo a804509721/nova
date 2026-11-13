@@ -90,6 +90,20 @@ module.exports = function createUtils(config) {
     return spawn(b.cmd, b.argv, { ...opts, windowsVerbatimArguments: b.verbatim });
   }
 
+  // 判断一段输出是不是"这个命令根本不存在"的 shell 报错
+  // 为什么要专门判：Windows cmd 找不到命令时退出码 1 + stderr 一句人话，
+  // 而 probeBin 原本"有输出就算存在"的宽容逻辑会把它当成可用。
+  // cmd 的中文报错是 GBK 字节被当 utf8 解，汉字全变 U+FFFD，
+  // 所以除了明文匹配，还要容忍"命令名被引号包住 + 一串乱码"这种形态。
+  const NOT_FOUND_RE = /(not recognized as an internal or external command|不是内部或外部命令|command not found|no such file or directory)/i;
+  function looksLikeCommandNotFound(bin, errText) {
+    const t = String(errText || '').trim();
+    if (!t) return false;
+    if (NOT_FOUND_RE.test(t)) return true;
+    const base = String(bin).split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
+    return /^['"`\u2018\u2019]/.test(t) && t.includes(base) && /\uFFFD{2,}/.test(t);
+  }
+
   // 探测一个可执行文件能不能真的跑起来（--version 握手，带超时）
   // 用途：路由前确认 agent 可用，避免把任务派给没装的 hermes 后只看到 ENOENT
   function probeBin(bin, args = ['--version'], timeoutMs = 8000) {
@@ -106,8 +120,12 @@ module.exports = function createUtils(config) {
       proc.on('error', e => { clearTimeout(timer); finish({ ok: false, reason: e.code === 'ENOENT' ? '未安装或不在 PATH' : e.message }); });
       proc.on('close', code => {
         clearTimeout(timer);
+        // 先排除"命令不存在"，再看退出码：
         // 有些 CLI 用非 0 退出码表示"参数不认识"，只要握手有输出就算存在
         const text = (out + err).trim();
+        if (looksLikeCommandNotFound(bin, err || out)) {
+          return finish({ ok: false, reason: '未安装或不在 PATH' });
+        }
         finish(code === 0 || text.length > 0 ? { ok: true, version: text.split('\n')[0].slice(0, 80) } : { ok: false, reason: `退出码 ${code}` });
       });
     });
