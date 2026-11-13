@@ -5,6 +5,22 @@
 // ============================================================
 const fs = require('fs');
 
+// 当前阶段：所有任务只交给 Nova 内核执行（集中打磨内核能力）。
+// 其余执行器条目仍完整保留在 models.json 里，只是运行时不再被当作
+// 「可派单目标」暴露，也不会被任何入口选中；纯对话模型继续当推理后端。
+// 想恢复多执行器：把 ONLY_NOVA 改成 false 即可，配置文件不用动。
+const ONLY_NOVA = true;
+const ACTIVE_EXECUTOR = 'nova-kernel';
+const EXECUTOR_TYPES = new Set(['codex', 'hermes', 'dsh', 'node', 'nova-kernel', 'devagent']);
+
+function executorView(m) {
+  if (!ONLY_NOVA || !m || m.id === ACTIVE_EXECUTOR) return m;
+  // canChat 也要一起关掉：否则这些执行器会退化成「纯对话模型」，
+  // 被后台任务 / 编排大脑挑走，等于换了个入口绕过单执行器策略。
+  if (EXECUTOR_TYPES.has(m.type)) return { ...m, canAgent: false, canChat: false };
+  return m;
+}
+
 module.exports = function createModelsService(config) {
   let MODELS = [];
   const secrets = config.envSecrets || {};
@@ -91,20 +107,22 @@ module.exports = function createModelsService(config) {
     loadModels();
   }
 
-  // 按 id 查找模型
+  // 按 id 查找模型（走执行器策略视图，派单方拿不到被停用的执行器）
   function findModel(id) {
-    return MODELS.find(m => m.id === id);
+    return executorView(MODELS.find(m => m.id === id));
   }
 
   // 公开列表（前端新建会话选择器用，不含密钥/接口）
   function listPublic() {
-    return MODELS.map(m => ({ id: m.id, name: m.name, canChat: m.canChat, canAgent: m.canAgent,
+    return MODELS.map(executorView).map(m => ({ id: m.id, name: m.name, canChat: m.canChat, canAgent: m.canAgent,
       canImage: !!m.canImage, group: m.group || '',
       contextWindow: Number(m.contextWindow) || null,
       costConfigured: !!(Number(m.costPerM) || Number(m.costPerMOut)) }));
   }
 
   // 配置列表（设置页用，apiKey 与 channels[].apiKey 全部打码）
+  // 这里返回**磁盘原始配置**，故意不套 executorView：设置页要能改回多执行器，
+  // 且点保存时不能把运行时的「暂不派单」状态写回 models.json。
   function listConfig() {
     return MODELS.map(m => ({
       ...m,

@@ -1,6 +1,6 @@
 // ============================================================
 // Nova — WebSocket 协议层
-// 处理客户端的 run(含 auto 自动挑选执行器) / relay / discuss / approval_resp / stop
+// 处理客户端的 run / relay / discuss / approval_resp / stop
 // 依赖注入：factory({ config, store, models, skills, planner, agents, utils }) → { attachWss }
 // 外挂服务 WS 升级转发已插件化（plugins/proxies 的 handleUpgrade，经 setPlugins 注入）
 //
@@ -9,6 +9,10 @@
 // 对话界面单独接单，也不会再把"路由自述胶囊"当一条消息发给用户。
 // ============================================================
 const { WebSocketServer } = require('ws');
+
+// 当前只由 Nova 内核接单。老协议 / 旧会话 / 外部脚本里残留的其它 agent id
+// 一律在这里被忽略，保证 relay / discuss / 编排 / 群成员都绕不过去。
+const ACTIVE_EXECUTOR = 'nova-kernel';
 
 module.exports = function createWsHandler({ config, store, models, skills, planner, agents, llm, utils, terminal, orchestrator, availability }) {
   const { safeSend, findDanger, readJson } = utils;
@@ -25,7 +29,7 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
 
   // 默认编排大脑：优先找"能真的调通"的便宜模型作拆解/汇总大脑
   function findDefaultBrain() {
-    for (const id of ['huoshan', 'deepseek', 'minimax', 'codex']) {
+    for (const id of ['huoshan', 'deepseek', 'minimax']) {
       const m = findModel(id);
       if (m && (m.canChat || m.canAgent) && hasCredentials(m)) return m.id;
     }
@@ -97,58 +101,24 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
       }
       if (msg.type === 'run') {
 
-        // 指挥 agent 干活（codex/hermes）；auto=true 时 Nova 自主规划+智能路由
+        // 单执行器：无论客户端传 model / auto / skill，一律归到 Nova 内核。
+        // 老客户端、外部脚本、旧会话里残留的 codex/hermes 选值全部忽略，
+        // 避免「换个入口又派给挂掉的执行器」。
         const rawPrompt = (msg.prompt || '').trim();
         if (!rawPrompt) return;
-        // 兜底顺序：指定的可用执行器 → 第一个真能跑的 Agent → 仓库自带内核。
-        // 单模式下纯对话模型不再参与兜底：那只会得到一段没有工具、也读不到
-        // 仓库上下文的空回答。找不到执行器就明说，不静默降级。
-        let modelCfg = findModel(msg.model);
-        if (!modelCfg || !modelCfg.canAgent || !hasCredentials(modelCfg)) {
-          modelCfg = (agents.firstAvailableAgent && agents.firstAvailableAgent())
-            || models.listPublic().map(m => findModel(m.id)).find(m => m && m.canAgent && hasCredentials(m))
-            || findModel('nova-kernel');
-        }
+        const modelCfg = findModel(ACTIVE_EXECUTOR);
         if (!modelCfg || !modelCfg.canAgent) {
-          safeSend(ws, { type: 'error', text: '本机没有可用的 Agent 执行器，请到「模型与执行器」里检查配置' });
+          safeSend(ws, { type: 'error', text: 'Nova 内核未就绪，请到「模型与执行器」里检查配置' });
           return;
         }
-        // 自动挑选执行器：Nova 读任务，只在执行器之间判断该派给谁
-        if (msg.auto) {
-          const route = planner.routeTask(rawPrompt) || await planner.classifyTask(rawPrompt);
-          const t = findModel(route.doer);
-          // planner 只返回执行器；这里再验一次 canAgent，防止外部注入的 planner 越界
-          if (t && t.canAgent) modelCfg = t;
-          // 路由不能派给本机没装的执行器（否则用户看到的是启动失败刷屏）。
-          // 命中不可用 agent → 明示一句"为什么换人"，然后换第一个真能跑的；
-          // 一个能跑的 Agent 都没有 → 明确报错，不再降级到纯对话。
-          try {
-            if (modelCfg && modelCfg.canAgent && agents.checkExecutor) {
-              const why = agents.checkExecutor(modelCfg);
-              if (why) {
-                const alt = agents.firstAvailableAgent && agents.firstAvailableAgent();
-                if (alt) {
-                  safeSend(ws, { type: 'plan', text: `⚠ ${modelCfg.name || modelCfg.id} 当前不可用（${why}），改派 ${alt.name || alt.id}`, convId: msg.convId || null });
-                  modelCfg = alt;
-                } else {
-                  safeSend(ws, { type: 'error', text: `⚠ ${modelCfg.name || modelCfg.id} 当前不可用（${why}），且本机没有其它可用 Agent，任务未执行` });
-                  return;
-                }
-              }
-            }
-          } catch {}
-        }
-        // Hermes 原生 skill 触发：注入技能完整定义，强制切到 hermes 走真 skill 执行
+        // skill 仍把完整定义注入 prompt，但不再借机把执行器切成 hermes
         let execPrompt = rawPrompt;
         if (msg.skill) {
           const hSkill = skills.findHermesSkill(msg.skill);
-          const hModel = findModel('hermes');
-          if (hSkill && hModel && hModel.canAgent) {
+          if (hSkill) {
             execPrompt = `请加载并使用技能「${hSkill.name}」处理以下任务（技能介绍：${hSkill.desc}）。技能完整定义如下：\n\n${hSkill.content}\n\n=== 用户任务 ===\n${rawPrompt}`;
-            modelCfg = hModel;
           }
         }
-        if (!modelCfg || !modelCfg.canAgent) { safeSend(ws, { type: 'error', text: '该模型不能执行 agent 任务' }); return; }
 
         // 执行器可用性前置拦截：没装/没配就别启动。
         // 以前是照样 spawn，用户只看得到一行 `spawn /bin/sh ENOENT`，既不知道
@@ -159,7 +129,7 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
           if (st && !st.ok) {
             safeSend(ws, {
               type: 'error',
-              text: `执行器「${modelCfg.name}」当前不可用：${st.reason || '未知原因'}。可改用 Nova 内核执行同类任务；若刚安装完成，等一分钟缓存过期后重试。`,
+              text: `Nova 内核当前不可用：${st.reason || '未知原因'}。可运行 npm run kernel:install 重装内核；若刚装完，等一分钟缓存过期后重试。`,
             });
             safeSend(ws, { type: 'done', mode: 'agent', model: modelCfg.id, rc: -1, elapsed: '0', convId: msg.convId || null });
             return;
@@ -196,7 +166,7 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         return;
       } else if (msg.type === 'relay') {
         // 接力协作：多个 agent 依次接力执行同一任务
-        const agentsList = (msg.agents || []).filter(a => { const m = findModel(a); return m && m.canAgent; });
+        const agentsList = [ACTIVE_EXECUTOR]; // 单执行器：忽略客户端传来的其它 agent
         if (!agentsList.length) { safeSend(ws, { type: 'error', text: '接力需要至少一个可执行 agent' }); return; }
         const convId = (msg.convId && store.getConversation(msg.convId)) ? msg.convId : store.createConversation().id;
         store.appendMessage(convId, { role: 'user', content: msg.prompt, at: Date.now(), model: agentsList[0], mode: 'relay' });
@@ -205,7 +175,7 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         return;
       } else if (msg.type === 'discuss') {
         // 群聊讨论：agent 们围绕话题互相接话
-        const agentsList = (msg.agents || []).filter(a => { const m = findModel(a); return m && m.canAgent; });
+        const agentsList = [ACTIVE_EXECUTOR]; // 单执行器：忽略客户端传来的其它 agent
         if (!agentsList.length) { safeSend(ws, { type: 'error', text: '讨论需要至少一个 agent' }); return; }
         const convId = (msg.convId && store.getConversation(msg.convId)) ? msg.convId : store.createConversation().id;
         const rounds = Math.max(1, Math.min(5, parseInt(msg.rounds) || 2));
@@ -213,19 +183,19 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         agents.runDiscuss(ws, agentsList, msg.prompt, convId, rounds);
         return;
       } else if (msg.type === 'orchestrate') {
-        // 编排内容：用户给大目标，Nova 大脑拆解成步骤，派多个 agent 依次执行后汇总
+        // 编排：大脑拆步骤，执行一律由 Nova 内核完成
         const brainId = msg.brain || findDefaultBrain();
         if (!findModel(brainId)) { safeSend(ws, { type: 'error', text: '大脑模型不存在' }); return; }
         const convId = (msg.convId && store.getConversation(msg.convId)) ? msg.convId : store.createConversation().id;
         store.appendMessage(convId, { role: 'user', content: msg.prompt, at: Date.now(), model: 'orchestrate', mode: 'orchestrate' });
         agents.stopDiscuss(convId);
-        orchestrator.runOrchestrate(ws, msg.prompt, convId, brainId, msg.execs);
+        orchestrator.runOrchestrate(ws, msg.prompt, convId, brainId, [ACTIVE_EXECUTOR]);
         return;
       } else if (msg.type === 'update_group') {
         // 微信群化：会话中途增/删群成员（不重建会话）
         const convId = msg.convId;
         if (!convId || !store.getConversation(convId)) { safeSend(ws, { type: 'error', text: '会话不存在' }); return; }
-        const newAgentIds = (msg.agents || []).filter(a => { const m = findModel(a); return m && m.canAgent; });
+        const newAgentIds = [ACTIVE_EXECUTOR]; // 群成员同样只剩内核
         const ok = store.setGroupMembers(convId, newAgentIds);
         if (ok) {
           // 广播给所有在线端，让大家的成员列表即时同步
@@ -254,7 +224,7 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
           }
           return;
         }
-        const modelCfg = findModel(p.model) || findModel('deepseek') || findModel('huoshan') || findModel('codex');
+        const modelCfg = findModel(ACTIVE_EXECUTOR);
         if (msg.allow) {
           proc = agents.startRun(p.ws, modelCfg, p.prompt, p.convId);
         } else {

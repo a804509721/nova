@@ -81,18 +81,15 @@ test('路由：本机配置类问题必须派给 Agent', () => {
   }
 });
 
-test('路由：普通闲聊不再落到纯对话模型', () => {
+test('路由：普通闲聊也固定落到 Nova 内核', () => {
   const createPlanner = require('../apps/shell/src/planner');
   const planner = createPlanner({ models: { findModel: () => null }, llm: {} });
-  // 翻译不再有「对话/文字 → deepseek」这条规则：规则拿不准交分类器，
-  // 而分类器只在执行器里选，最终落到内核。
-  const tr = planner.routeTask('帮我翻译一句话');
-  assert.ok(!tr || tr.doer !== 'deepseek', '不能再派给纯对话模型: ' + JSON.stringify(tr));
-  // 纯寒暄规则拿不准 → 交给分类器（null）
-  assert.strictEqual(planner.routeTask('你好呀'), null);
-  // 但"电脑配置"类不能漏
-  const cfg = planner.routeTask('帮我看下当前电脑的配置');
-  assert.ok(cfg && /kernel|codex|hermes/.test(cfg.doer), '电脑配置必须派给 Agent');
+  // 单执行器阶段不再有「规则拿不准 → 交分类器」的分叉，也不再有
+  // 「对话/文字 → deepseek」规则：任何输入都直接由内核接单。
+  for (const q of ['帮我翻译一句话', '你好呀', '帮我看下当前电脑的配置']) {
+    const r = planner.routeTask(q);
+    assert.equal(r.doer, 'nova-kernel', '不能再派给别的执行器或纯对话模型: ' + q);
+  }
 });
 
 test('源码守卫：协议层不再存在纯对话执行路径', () => {

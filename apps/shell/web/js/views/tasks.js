@@ -64,8 +64,8 @@ export function renderTasks(){
 
 /* ===== 新建后台任务 ===== */
 function openNewTask(){
-  const models=state.models.filter(m=>m.canAgent||m.canChat);
-  if(!models.length){addErr('没有可用模型');return;}
+  const models=state.models.filter(m=>m.canAgent);
+  if(!models.length){addErr('Nova 内核未就绪');return;}
   const opts=models.map(m=>`<option value="${m.id}">${esc(m.name)}${m.canAgent?'（可执行）':''}</option>`).join('');
   openModal('📋 新建后台任务',
     '<div class="mfield"><label>模型</label><select id="ntModel">'+opts+'</select></div>'+
@@ -142,11 +142,10 @@ function renderTemplates(list){
 
 function openNewTemplate(existing){
   const editing=!!(existing&&existing.id);
-  const models=state.models.filter(m=>m.canAgent||m.canChat);
-  if(!models.length){ addErr('没有可用模型'); return; }
+  const models=state.models.filter(m=>m.canAgent);
+  if(!models.length){ addErr('Nova 内核未就绪'); return; }
   const prefer=(existing&&existing.model)||null;
-  const defaultModel=prefer
-    ||(models.find(m=>m.id==='huoshan')?models.find(m=>m.id==='huoshan').id:(models.find(m=>m.id==='codex')?models.find(m=>m.id==='codex').id:models[0].id));
+  const defaultModel=(prefer&&models.some(m=>m.id===prefer))?prefer:models[0].id;
   const opts=models.map(m=>`<option value="${esc(m.id)}" ${m.id===defaultModel?'selected':''}>${esc(m.name)}${m.canAgent?'（可执行）':''}</option>`).join('');
   openModal(editing?'📑 编辑模板':'📑 新建模板',
     '<div class="mfield"><label>名称</label><input type="text" id="tplName" placeholder="给模板起个名字"></div>'+

@@ -44,7 +44,7 @@
     <div class="cp-model">
       <div class="sel" id="modelSel">
         <span class="sec" id="selSec">Agent</span>
-        <span class="mname" id="selName">🤖 自动挑选</span>
+        <span class="mname" id="selName">Nova 内核</span>
         <span class="grp" id="selGrp"></span>
         <span class="caret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
       </div>
@@ -84,7 +84,7 @@
         <button class="iconbtn ch-side" id="btnSideM" title="打开侧栏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
         <button class="iconbtn ch-side" id="btnTermToggle" title="终端（显示/隐藏）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3M13 15h5"/></svg></button>
         <div class="nx-ch-title" id="nxChTitle">未命名会话</div>
-        <select id="chModel" class="ch-model" title="切换本会话使用的执行器（对之后的消息生效）"></select>
+        <select id="chModel" class="ch-model" title="当前会话的执行器"></select>
         <div class="flexsp"></div>
         <div class="status"><span class="dot" id="dot"></span><span id="stat">连接中</span></div>
       </div>
@@ -96,7 +96,7 @@
         </div>
       </div>
       <div id="msgs">
-        <div class="msg sys" id="welcome">输入任务即可开始。Nova 由带工具的执行器处理，需要读文件、跑命令时会直接动手。</div>
+        <div class="msg sys" id="welcome">输入任务即可开始。全部任务由 Nova 内核执行，需要读文件、跑命令时会直接动手。</div>
       </div>
       <div id="imgPreview" class="imgpreview" style="display:none"></div>
       <div id="vidPreview" class="imgpreview" style="display:none"></div>
@@ -115,7 +115,7 @@
         <div class="inputbar">
           <input type="file" id="attachInput" class="attachfile" accept="image/*,video/*,.mp4,.webm,.mov,.ogg,.ogv,.m4v" multiple>
           <div class="inputwrap">
-            <button id="orchBtn" class="iconbtn orchbtn" type="button" title="编排模式：把大目标交给 Nova 自动拆解→派多个agent执行→汇总"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.2"/><circle cx="5" cy="19" r="2.2"/><circle cx="19" cy="19" r="2.2"/><path d="M12 7.2V12m0 0-5.6 5M12 12l5.6 5"/></svg></button>
+            <button id="orchBtn" class="iconbtn orchbtn" type="button" title="编排模式：把大目标交给 Nova 拆解成分步任务，由内核依次执行并汇总"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.2"/><circle cx="5" cy="19" r="2.2"/><circle cx="19" cy="19" r="2.2"/><path d="M12 7.2V12m0 0-5.6 5M12 12l5.6 5"/></svg></button>
             <button id="longrunBtn" class="iconbtn" type="button" title="长跑模式：给一个目标，agent 多轮自主推进，每轮自动 commit 并在此报备"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="19" r="1.8"/><circle cx="19" cy="5" r="1.8"/><path d="M7 19h7a4 4 0 0 0 0-8h-4a4 4 0 0 1 0-8h3"/></svg></button>
             <button id="attachBtn" class="iconbtn attachbtn" type="button" title="添加图片或视频"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.4 11.05-9.2 9.2a6 6 0 0 1-8.49-8.49l8.46-8.46a4 4 0 0 1 5.66 5.66l-8.46 8.46a2 2 0 0 1-2.83-2.83l7.07-7.07"/></svg></button>
             <textarea id="q" placeholder="输入任务，/ 选技能或指令，回车发送…" rows="1"></textarea>
@@ -304,7 +304,7 @@
 <!-- 新建会话弹层：分组选择模型 -->
 <div class="sheet" id="sheet">
   <div class="sheetpanel">
-    <div class="sheethead"><h3>执行器与群聊</h3><button class="iconbtn" id="sheetClose"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+    <div class="sheethead"><h3>执行器</h3><button class="iconbtn" id="sheetClose"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
     <div class="sheetbody" id="sheetBody"></div>
   </div>
 </div>

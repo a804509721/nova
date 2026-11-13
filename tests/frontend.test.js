@@ -127,22 +127,28 @@ test('聊天布局：输入框要有可辨认的填充，不能白底浮在白�
     '输入框底应用 --bg3（tokens 里它的语义就是"输入框底"）；用 --bg2 会和输入栏同色，看着像没有输入框');
 });
 
-// ===== 单模式：Nova 只有 agent 一条执行路径 =====
-test('单模式：界面与发送链路不再有第二条「纯对话」路径', () => {
+// ===== 单执行器：Nova 只有内核一条执行路径 =====
+test('单执行器：界面与发送链路都只认 Nova 内核', () => {
   const chat = read('apps/shell/web/js/views/chat.js');
   const conv = read('apps/shell/web/js/views/conv.js');
   const planner = read('apps/shell/src/planner.js');
   const ws = read('apps/shell/src/ws-handler.js');
+  const svc = read('apps/shell/src/models-service.js');
 
   assert.doesNotMatch(chat, /type:\s*'chat'/, '发送消息不得再走 type:chat');
   assert.doesNotMatch(chat, /const type\s*=\s*m&&m\.canAgent/, '不得再按模型能力分叉消息类型');
-  assert.match(chat, /payload=\{type:'run',prompt:/, '手动选执行器时也必须发 run');
+  assert.match(chat, /payload=\{type:'run',prompt:/, '发送必须走 run');
+  assert.match(chat, /model:'nova-kernel'/, '发送目标固定为 Nova 内核');
   assert.doesNotMatch(chat, /'huoshan'/, '长跑模式不得回退到纯对话模型');
+  assert.doesNotMatch(chat, /payload\.model='hermes'/, 'skill 不得借机把执行器切成 hermes');
 
   assert.doesNotMatch(conv, /filter\(m=>m\.canChat\)/, '模型下拉不得再列纯对话模型');
-  assert.match(conv, /filter\(m=>m\.canAgent\)/, '下拉应只列执行器');
+  assert.match(conv, /filter\(m=>m\.canAgent\)/, '下拉只列可执行器');
+  assert.doesNotMatch(conv, /data-id="auto"/, '选择面板不得再有「自动挑选」');
+  assert.doesNotMatch(conv, /data-mode="group"/, '单执行器阶段不得再开放群聊入口');
   assert.doesNotMatch(conv, /纯对话<\/span>/, '选择面板不得再有「纯对话」分组');
 
+  assert.match(svc, /canAgent: false/, '模型服务要把其它执行器标成不可派单');
   assert.doesNotMatch(planner, /pick\('deepseek'/, '路由规则不得再派单给纯对话模型');
   assert.match(ws, /msg\.type === 'chat'/, '老协议要归一化成 run，不能静默丢弃');
   assert.doesNotMatch(ws, /Nova 判断/, '不得再把内部分派当消息发给用户');

@@ -171,13 +171,14 @@ async function embedAgentMedia(at, text, meta){
   if(!at||!text)return;
   const re=/(?:[^\s'\"`：:，。！？、；（）【】\/\\]+[\/\\])?([^\s'\"`：:，。！？、；（）【】\/\\]{1,120})\.(mp4|webm|mov|ogg|ogv|m4v|png|jpe?g|gif|webp)/gi;
   const cands=[];let m;
-  while((m=re.exec(text))){ if(m[1]) cands.push(m[1]+'.'+m[2]); }
+  while((m=re.exec(text))){ const full=(m[0]||'').trim(); if(full) cands.push(full); if(m[1]){ const baseOnly=m[1]+'.'+m[2]; if(baseOnly!==full) cands.push(baseOnly); } }
   if(!cands.length)return;
   for(const base of cands){
     try{
-      const r=await fetch('/api/raw?path='+encodeURIComponent(base));
+      const tok=(window.NOVA_TOKEN?'&token='+encodeURIComponent(window.NOVA_TOKEN):'');
+      const src='/api/raw?path='+encodeURIComponent(base)+tok;
+      const r=await fetch(src);
       if(!r.ok)continue;
-      const src='/api/raw?path='+encodeURIComponent(base);
       const ct=(r.headers.get('Content-Type')||'').toLowerCase();
       if(ct.startsWith('video/')){
         const v=document.createElement('video');
@@ -714,24 +715,20 @@ export async function submit(){
     payload={
       type:'orchestrate',prompt:q+imgAttachText,convId:state.currentConv,
       brain:(()=>{try{return localStorage.getItem('nova-brain')||''}catch{return ''}})(),
-      execs:state.models.filter(m=>m.canAgent).map(m=>m.id),
+      execs:['nova-kernel'],
     };
   }else if(groupAct){
     const deep = discussQ !== null;
     setStat(deep?'群聊讨论中':'群聊接话中','');
     const rounds = deep ? (state.curGroupRounds||2) : 1;
-    payload={type:'discuss',agents:groupAct,prompt:deep?discussQ:q,rounds,convId:state.currentConv};
+    payload={type:'discuss',agents:['nova-kernel'],prompt:deep?discussQ:q,rounds,convId:state.currentConv};
     hideDiscussBar();
-  }else if(state.currentModel==='auto'){
-    setStat('挑选执行器…','');
-    payload={type:'run',auto:true,prompt:q+fileAttachText,convId:state.currentConv};
   }else{
-    // 单模式：任何输入都是一次 agent 任务。
-    // auto 只影响"挑哪个执行器"，不改变消息类型，也不改变附件能力。
+    // 单执行器阶段：任何输入都固定交给 Nova 内核，不再挑选、不再降级。
     setStat('发送中','');
-    payload={type:'run',prompt:q+imgAttachText,model:state.currentModel,convId:state.currentConv};
+    payload={type:'run',prompt:q+imgAttachText,model:'nova-kernel',convId:state.currentConv};
     state.lastAgentPrompt=q; // 失败重试条直接复用这条 prompt
-    if(state.pendingSkill){payload.skill=state.pendingSkill;payload.model='hermes';state.pendingSkill=null;}
+    if(state.pendingSkill){payload.skill=state.pendingSkill;state.pendingSkill=null;}
   }
   if(hasVideo){
     const vtxt=state.pendingVideos.map(v=>'\n[附件视频: '+v.url+' · '+v.name+']').join('\n');
@@ -852,7 +849,7 @@ export function initChat(){
     try{
       const r=await fetch('/api/longrun/start',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({convId:state.currentConv,goal:goal.trim(),
-          model:state.currentModel==='auto'?'nova-kernel':state.currentModel})});
+          model:'nova-kernel'})});
       const j=await r.json();
       if(!j.ok)alert('长跑启动失败：'+(j.error||'未知错误'));
     }catch(e){ alert('长跑启动失败：'+e.message); }

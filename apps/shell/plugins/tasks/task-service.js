@@ -79,7 +79,9 @@ module.exports = function createTaskService({ config, store, models, agents, llm
     return new Promise(resolve => {
       store.updateTask(task.id, { status: 'running', startedAt: Date.now() });
       const started = Date.now();
-      const mc = models.findModel(task.model);
+      // 单执行器阶段：忽略任务记录里残留的 codex / hermes / 纯对话模型，
+      // 一律交给内核。否则旧任务会绕到 canChat 分支退化成一段没有工具的回答。
+      const mc = models.findModel('nova-kernel');
       const elap = () => ((Date.now() - started) / 1000).toFixed(1);
       const adapter = { safeSend: obj => broadcast({ ...obj, taskId: task.id, convId: task.convId || null }) };
       let full = '';

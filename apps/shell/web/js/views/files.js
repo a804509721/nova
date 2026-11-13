@@ -130,7 +130,7 @@ export async function openFile(path){
   const vidExt=['mp4','webm','mov','ogg','ogv','m4v'];
   const imgExt=['gif','jpg','jpeg','png','webp'];
   if(vidExt.includes(ext)||imgExt.includes(ext)){
-    const url='/api/raw?path='+encodeURIComponent(path);
+    const url='/api/raw?path='+encodeURIComponent(path)+(window.NOVA_TOKEN?'&token='+encodeURIComponent(window.NOVA_TOKEN):'');
     const inner = vidExt.includes(ext)
       ? '<video class="msgvideo" style="max-width:100%;max-height:70vh" controls preload="metadata" playsInline src="'+url+'"></video>'
       : '<img class="fimg" src="'+url+'" alt="" style="max-width:100%;max-height:70vh;border-radius:8px;display:block">';
