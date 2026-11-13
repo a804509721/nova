@@ -237,10 +237,10 @@ function openEditAgentModal(id){
   };
 }
 
-/* ================= 模型管理（纯对话 LLM）================= */
+/* ================= 模型管理（推理后端 LLM）================= */
 function modelsPageHTML(){
   return pageHead('模型')+
-    '<div class="setnote">纯对话模型（LLM）：openai 兼容接口，接网关/供应商把 baseUrl 填成「网关地址+/v1」即可用（如 octopus），只能对话、不能执行任务。</div>'+
+    '<div class="setnote">推理后端（LLM）：openai 兼容接口，接网关/供应商把 baseUrl 填成「网关地址+/v1」即可用（如 octopus）。它们作为执行器、编排大脑与对外网关的模型，不在对话界面单独接单。</div>'+
     '<div class="sethead"><h3>模型列表</h3><button class="setadd" id="addModelBtn">＋ 新增模型</button></div>'+
     '<div id="modelCards"></div>';
 }

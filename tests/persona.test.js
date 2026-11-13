@@ -2,13 +2,14 @@
 // 人格注入回归。
 //
 // 真实事故：用户问「你是谁」，Nova 答「我是 DeepSeek，由深度求索公司创造的 AI 助手」。
-// 根因：agent 路径由内核注入 "You are Nova"，但**纯对话**路径（deepseek/qwen/minimax、
-// 以及智能路由降级到对话模型）只发了 [user]，一条 system 都没有 —— 模型按训练身份作答。
+// 根因（纯对话模式时代）：agent 路径由内核注入 "You are Nova"，但纯对话路径
+// 只发了 [user]，一条 system 都没有 —— 模型按训练身份作答。
 //
-// 钉三件事：
+// 现在 Nova 统一为 agent 单模式，协议层不再直连模型；人设由内核注入、
+// 对外 OpenAI 兼容网关仍复用 persona 模块。钉三件事：
 //   1. 人设有名字、有"不猜厂商"、有"磁盘文件不定义你是谁"三条锚点
 //   2. withPersona 会补 system，且不会重复注入
-//   3. ws-handler 的两条纯对话路径确实调用了 withPersona（源码守卫）
+//   3. 源码守卫：协议层不得把纯对话调用偷偷加回来
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -69,15 +70,14 @@ test('withPersona：补一条 system，且不重复注入', () => {
   assert.strictEqual(withPersona(null, fakeCtx()).length, 1);
 });
 
-test('源码守卫：ws-handler 的两条纯对话路径都必须带人设', () => {
+test('源码守卫：ws-handler 不再直连对话模型', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'apps', 'shell', 'src', 'ws-handler.js'), 'utf8');
-  const calls = src.match(/withPersona\(/g) || [];
-  assert.ok(calls.length >= 2,
-    'ws-handler 里应有 2 处 withPersona（type=chat 分支 + 智能路由降级分支），实际: ' + calls.length);
-  assert.match(src, /require\('\.\/persona'\)/, 'ws-handler 没引入 persona 模块');
+  assert.ok(!src.includes('withPersona('), '单模式下协议层不应再组装聊天消息');
+  assert.ok(!src.includes('streamOpenAIChat('), '单模式下协议层不应再流式调模型');
+  assert.ok(!src.includes("require('./persona')"), '协议层不该再依赖 persona 模块');
 });
 
-test('源码守卫：纯对话调用不再裸发 [user]', () => {
+test('源码守卫：不得出现裸发 [user] 的模型调用', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'apps', 'shell', 'src', 'ws-handler.js'), 'utf8');
   assert.doesNotMatch(src, /streamOpenAIChat\(modelCfg, \[\{ role: 'user', content: rawPrompt \}\]/,
     '又出现"只发一条 user 消息"的写法了——那等于把人设丢掉');

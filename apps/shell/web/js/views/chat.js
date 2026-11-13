@@ -669,19 +669,16 @@ export async function submit(){
   let imgAttachText='';
   if(hasImg){
     if(groupAct){addErr('群聊暂不支持图片，请用普通对话');clearPendingImages();return;}
-    if(state.currentModel==='auto'){addErr('auto 规划暂不支持图片');clearPendingImages();return;}
-    const m=state.models.find(mm=>mm.id===state.currentModel);
-    // 编排与 agent 统一上传为附件；只有纯视觉对话才直接走多模态消息
-    if(state.curOrchestrate||!m||!m.canImage||m.canAgent){
-      for(const img of state.pendingImages){
-        try{
-          const dataB64=(img.dataUrl||'').split(',')[1];
-          if(!dataB64){continue;}
-          const r=await api.upload(img.name||'image.png',dataB64,'image/png');
-          if(r&&r.url)imgAttachText+='\n[附件图片: '+r.url+' · '+(img.name||'image')+']';
-          else addErr('图片上传失败');
-        }catch(err){addErr('图片上传出错：'+(err&&err.message||err));}
-      }
+    // 单模式：目标全是带工具的执行器，图片一律上传为附件、由执行器按路径读取。
+    // 不再有「纯视觉对话模型直接走多模态 messages」这条旁路，auto 也不再特殊。
+    for(const img of state.pendingImages){
+      try{
+        const dataB64=(img.dataUrl||'').split(',')[1];
+        if(!dataB64){continue;}
+        const r=await api.upload(img.name||'image.png',dataB64,'image/png');
+        if(r&&r.url)imgAttachText+='\n[附件图片: '+r.url+' · '+(img.name||'image')+']';
+        else addErr('图片上传失败');
+      }catch(err){addErr('图片上传出错：'+(err&&err.message||err));}
     }
   }
 
@@ -726,21 +723,14 @@ export async function submit(){
     payload={type:'discuss',agents:groupAct,prompt:deep?discussQ:q,rounds,convId:state.currentConv};
     hideDiscussBar();
   }else if(state.currentModel==='auto'){
-    setStat('Nova 规划中…','');
+    setStat('挑选执行器…','');
     payload={type:'run',auto:true,prompt:q+fileAttachText,convId:state.currentConv};
   }else{
-    const m=state.models.find(mm=>mm.id===state.currentModel);
-    const type=m&&m.canAgent?'run':'chat';
+    // 单模式：任何输入都是一次 agent 任务。
+    // auto 只影响"挑哪个执行器"，不改变消息类型，也不改变附件能力。
     setStat('发送中','');
-    if(hasImg&&m&&m.canImage&&!m.canAgent){
-      // 多模态：走 messages 数组，content 为 [{type:'text',...},{type:'image_url',...}]
-      const content=[{type:'text',text:q}];
-      state.pendingImages.forEach(img=>content.push({type:'image_url',image_url:{url:img.dataUrl}}));
-      payload={type:'chat',messages:[{role:'user',content}],model:state.currentModel,convId:state.currentConv};
-    }else{
-      payload={type,prompt:q+imgAttachText,model:state.currentModel,convId:state.currentConv};
-      if(type==='run')state.lastAgentPrompt=q; // 失败重试条直接复用这条 prompt
-    }
+    payload={type:'run',prompt:q+imgAttachText,model:state.currentModel,convId:state.currentConv};
+    state.lastAgentPrompt=q; // 失败重试条直接复用这条 prompt
     if(state.pendingSkill){payload.skill=state.pendingSkill;payload.model='hermes';state.pendingSkill=null;}
   }
   if(hasVideo){
@@ -837,17 +827,10 @@ export function renderVidPreview(){
 
 /* 根据当前模型刷新附件按钮可用性（图片不支持的模型,附件按钮仍可发视频） */
 /* 附件按钮始终可用（视频任何模型都能发）；图片是否支持单独判断 */
-function canSendImage(){
-  return !!(state.curGroupAgents&&state.curGroupAgents.length) ? false
-        : state.currentModel==='auto' ? false
-        : (()=>{const m=state.models.find(mm=>mm.id===state.currentModel);return !!(m&&!m.canAgent&&m.canImage);})();
-}
 export function updateImgBtnState(){
   if(!els.attachBtn)return;
-  // 不 disabled：视频始终可发。仅当连视频都不该发（群聊/auto）时置灰
-  const ok = !!(state.curGroupAgents&&state.curGroupAgents.length) ? false
-           : state.currentModel==='auto' ? false
-           : true;
+  // 单模式下附件一律走上传，auto 与手动选执行器行为一致；只保留群聊限制
+  const ok = !!(state.curGroupAgents&&state.curGroupAgents.length) ? false : true;
   els.attachBtn.disabled=!ok;
   els.attachBtn.title=ok?'添加图片或视频':'当前模式不支持附件';
 }
@@ -869,7 +852,7 @@ export function initChat(){
     try{
       const r=await fetch('/api/longrun/start',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({convId:state.currentConv,goal:goal.trim(),
-          model:state.currentModel==='auto'?'huoshan':state.currentModel})});
+          model:state.currentModel==='auto'?'nova-kernel':state.currentModel})});
       const j=await r.json();
       if(!j.ok)alert('长跑启动失败：'+(j.error||'未知错误'));
     }catch(e){ alert('长跑启动失败：'+e.message); }

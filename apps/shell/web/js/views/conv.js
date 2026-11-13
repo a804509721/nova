@@ -62,9 +62,9 @@ export async function openConv(id){
   if(c.model&&state.models.some(mm=>mm.id===c.model)){
     const mm=state.models.find(x=>x.id===c.model);
     if(mm&&mm.available===false){
-      // 会话记住的 Agent 本机没装：不硬切过去（否则一发送就是启动失败），先回智能路由
+      // 会话记住的 Agent 本机没装：不硬切过去（否则一发送就是启动失败），先回自动挑选
       state.currentModel='auto';
-      setStat((mm.name||c.model)+' 本机未安装，已临时改用智能路由；'+(mm.availWhy||'安装后可切回'),'err');
+      setStat((mm.name||c.model)+' 本机未安装，已临时改用自动挑选；'+(mm.availWhy||'安装后可切回'),'err');
     }else{
       state.currentModel=c.model;
     }
@@ -160,9 +160,12 @@ export function syncChModel(){
   if(!sel)return;
   if(state.groupMode){sel.style.display='none';return}
   sel.style.display='';
-  if(sel.options.length!==state.models.length+1){
-    sel.innerHTML='<option value="auto">🤖 智能路由</option>'+
-      state.models.filter(m=>m.canChat).map(m=>m.available===false
+  // 单模式：下拉只列能真正动手的执行器。纯对话模型退为推理后端，
+  // 仍可在「模型与执行器」设置里配置，但不再作为可直接派单的目标。
+  const execs=state.models.filter(m=>m.canAgent);
+  if(sel.options.length!==execs.length+1){
+    sel.innerHTML='<option value="auto">🤖 自动挑选</option>'+
+      execs.map(m=>m.available===false
         ? '<option value="'+esc(m.id)+'" disabled title="'+esc(m.availWhy||'本机未安装')+'">'+esc(m.name||m.id)+'（未安装）</option>'
         : '<option value="'+esc(m.id)+'">'+esc(m.name||m.id)+'</option>').join('');
   }
@@ -191,8 +194,8 @@ export function renderModelSel(){
     return;
   }
   const m=state.models.find(mm=>mm.id===state.currentModel)||{};
-  els.selName.textContent=state.currentModel==='auto'?'🤖 智能路由':(m.name||'选择模型');
-  els.selSec.textContent=state.currentModel==='auto'?'路由':(m.canAgent?'Agent':'模型');
+  els.selName.textContent=state.currentModel==='auto'?'🤖 自动挑选':(m.name||'选择执行器');
+  els.selSec.textContent=state.currentModel==='auto'?'自动':'Agent';
   // 分组名与类型名相同时不要重复显示（原来会渲染成 "Agent | Codex Agent | Agent"）
   const grp=state.currentModel==='auto'?'自动':(m.group||'');
   els.selGrp.textContent=(grp&&grp!==els.selSec.textContent)?grp:'';
@@ -213,14 +216,12 @@ function groupModels(list){
 
 export function buildSheet(){
   const agents=state.models.filter(m=>m.canAgent);
-  const chats=state.models.filter(m=>!m.canAgent);
-  let solo='<div class="sheetopt'+(state.currentModel==='auto'?' sel':'')+'" data-id="auto"><span class="nm">🤖 智能路由<span class="tag">自动</span></span><span class="ck">✓</span></div>';
-  if(agents.length)solo+='<div class="sheetsec">Agent<span class="en">能执行任务</span></div>'+groupModels(agents);
-  if(chats.length)solo+='<div class="sheetsec">模型<span class="en">纯对话</span></div>'+groupModels(chats);
+  let solo='<div class="sheetopt'+(state.currentModel==='auto'?' sel':'')+'" data-id="auto"><span class="nm">🤖 自动挑选<span class="tag">自动</span></span><span class="ck">✓</span></div>';
+  if(agents.length)solo+='<div class="sheetsec">执行器<span class="en">能读文件 / 跑命令 / 改代码</span></div>'+groupModels(agents);
   const agentOpts=agents.map(a=>`<div class="relayopt" data-id="${a.id}"><span class="rnum"></span><span class="nm">${esc(a.name)}<span class="tag">干</span></span></div>`).join('');
   els.sheetBody.innerHTML=`
     <div class="modetabs"><span class="mtab on" data-mode="solo">单人</span><span class="mtab" data-mode="group">群聊讨论</span></div>
-    <div class="msolo">${solo}<p class="relayhint" style="margin:10px 4px 2px">点选即切换当前会话的模型，不会新建会话。</p></div>
+    <div class="msolo">${solo}<p class="relayhint" style="margin:10px 4px 2px">点选即切换当前会话的执行器，不会新建会话。</p></div>
     <div class="mgroup" style="display:none">
       <p class="relayhint">选要拉进群的 agent（至少2个）。新建后你发的每条消息群里全员可见，各自判断谁来接；「讨论：」开头则多轮深入（会弹出轮数选择）。</p>
       <div class="relaybody">${agentOpts}</div>
@@ -340,7 +341,7 @@ export async function selectModel(id){
   }catch(e){ addErr('新建会话失败'); }
 }
 
-// 新建会话直通：零选择，默认智能路由（或当前模型），不再弹窗
+// 新建会话直通：零选择，默认自动挑选执行器（或当前执行器），不再弹窗
 export async function newConvDirect(){
   try{
     const c=await api.newConversation({model:state.currentModel||'auto'});
@@ -360,7 +361,7 @@ export async function loadLastConv(){
 export function initModels(){
   api.models().then(r=>{
     state.models=r;
-    // 默认智能路由：新建会话零选择，模型随时在输入区切换
+    // 默认自动挑选：新建会话零选择，执行器随时在输入区切换
     state.currentModel='auto';
     renderModelSel();buildSheet();
     loadLastConv();

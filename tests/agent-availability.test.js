@@ -7,7 +7,7 @@
 //
 // 修法钉三层，这里逐层回归：
 //   1. checkExecutor：没装的执行器返回**人话原因**（纯 fs 探测，不起子进程）
-//   2. availability / firstAvailableAgent：给 /api/models 和智能路由供数
+//   2. availability / firstAvailableAgent：给 /api/models 和自动挑选执行器供数
 //   3. startRun 预检：不可用的执行器根本不去 dispatch，一次失败收尾，原因随行
 const test = require('node:test');
 const assert = require('node:assert');

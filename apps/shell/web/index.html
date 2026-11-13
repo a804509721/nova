@@ -43,8 +43,8 @@
     </div>
     <div class="cp-model">
       <div class="sel" id="modelSel">
-        <span class="sec" id="selSec">模型</span>
-        <span class="mname" id="selName">选择模型</span>
+        <span class="sec" id="selSec">Agent</span>
+        <span class="mname" id="selName">🤖 自动挑选</span>
         <span class="grp" id="selGrp"></span>
         <span class="caret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
       </div>
@@ -84,7 +84,7 @@
         <button class="iconbtn ch-side" id="btnSideM" title="打开侧栏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
         <button class="iconbtn ch-side" id="btnTermToggle" title="终端（显示/隐藏）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3M13 15h5"/></svg></button>
         <div class="nx-ch-title" id="nxChTitle">未命名会话</div>
-        <select id="chModel" class="ch-model" title="切换本会话使用的模型（对之后的消息生效）"></select>
+        <select id="chModel" class="ch-model" title="切换本会话使用的执行器（对之后的消息生效）"></select>
         <div class="flexsp"></div>
         <div class="status"><span class="dot" id="dot"></span><span id="stat">连接中</span></div>
       </div>
@@ -96,7 +96,7 @@
         </div>
       </div>
       <div id="msgs">
-        <div class="msg sys" id="welcome">选择模型，输入任务即可开始；带「干」标签的模型能真正执行编码任务。</div>
+        <div class="msg sys" id="welcome">输入任务即可开始。Nova 由带工具的执行器处理，需要读文件、跑命令时会直接动手。</div>
       </div>
       <div id="imgPreview" class="imgpreview" style="display:none"></div>
       <div id="vidPreview" class="imgpreview" style="display:none"></div>
@@ -199,7 +199,7 @@
         <div class="menu-item" data-page="about"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M12 12v4"/></svg></span><div><div class="mt">关于</div><div class="md">Nova 信息</div></div><span class="arr">›</span></div>
         <div class="menu-group">Agent</div>
         <div class="menu-item" data-page="agents"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="12" rx="3"/><path d="M7 7V5a2 2 0 0 1 4 0v2m2 0V5a2 2 0 0 1 4 0v2M9 13h6"/></svg></span><div><div class="mt">Agent</div><div class="md">所有 agent，含本地与远程节点</div></div><span class="arr">›</span></div>
-        <div class="menu-item" data-page="models"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="2" y="2" width="20" height="20" rx="4"/><path d="M9 12h6"/></svg></span><div><div class="mt">模型</div><div class="md">纯对话模型（LLM）</div></div><span class="arr">›</span></div>
+        <div class="menu-item" data-page="models"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="2" y="2" width="20" height="20" rx="4"/><path d="M9 12h6"/></svg></span><div><div class="mt">模型与执行器</div><div class="md">推理后端、Agent 执行器</div></div><span class="arr">›</span></div>
         <div class="menu-item" data-page="nodes"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="3"/><path d="M8 21h8m-4-4v4"/></svg></span><div><div class="mt">远程节点</div><div class="md">已连接的分布式 agent 节点</div></div><span class="arr">›</span></div>
         <div class="menu-item" data-page="appr"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 5v6c0 5.5 3.8 9.7 8 11 4.2-1.3 8-5.5 8-11V5z"/><path d="m9 12 2 2 4-4"/></svg></span><div><div class="mt">审批</div><div class="md">危险操作确认规则</div></div><span class="arr">›</span></div>
         <div class="menu-group">自动化</div>
@@ -304,7 +304,7 @@
 <!-- 新建会话弹层：分组选择模型 -->
 <div class="sheet" id="sheet">
   <div class="sheetpanel">
-    <div class="sheethead"><h3>模型与群聊</h3><button class="iconbtn" id="sheetClose"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+    <div class="sheethead"><h3>执行器与群聊</h3><button class="iconbtn" id="sheetClose"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
     <div class="sheetbody" id="sheetBody"></div>
   </div>
 </div>

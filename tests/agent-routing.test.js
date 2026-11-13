@@ -40,10 +40,14 @@ test('hermes 不可用时降级到内核，并在类型里说明原因', () => {
   assert.match(r.kind, /hermes 未安装/);
 });
 
-test('hermes 不可用不影响纯对话模型的选择', () => {
+test('文字/咨询类任务不再派给纯对话模型', () => {
   const planner = makePlanner({ hermes: false, codex: false });
-  const r = planner.routeTask('帮我总结一下这篇文章');
-  assert.equal(r.doer, 'deepseek');
+  for (const q of ['帮我总结一下这篇文章', '帮我翻译一句话', '对话内直接播放怎么做']) {
+    const r = planner.routeTask(q);
+    // 规则拿不准就交分类器（null）；命中规则也只能是执行器
+    assert.ok(!r || r.doer !== 'deepseek', `「${q}」不能再派给纯对话模型`);
+    if (r) assert.ok(['nova-kernel', 'codex', 'hermes'].includes(r.doer), `「${q}」应落到执行器`);
+  }
 });
 
 test('执行器都在时仍按关键词原样派发', () => {
@@ -53,7 +57,7 @@ test('执行器都在时仍按关键词原样派发', () => {
   assert.equal(planner.routeTask('看下这台电脑的配置').doer, 'nova-kernel');
 });
 
-test('分类器不会推荐没装好的执行器', async () => {
+test('分类器候选清单只列执行器，且不会推荐没装好的执行器', async () => {
   let sysPrompt = '';
   const models = {
     findModel: id => ({
@@ -63,13 +67,40 @@ test('分类器不会推荐没装好的执行器', async () => {
       deepseek: { id: 'deepseek', canChat: true },
     })[id],
   };
-  const llm = { streamOpenAIChat: async (m, msgs, onDelta) => { sysPrompt = msgs[0].content; onDelta('{"doer":"deepseek","reason":"闲聊"}'); } };
+  const llm = { streamOpenAIChat: async (m, msgs, onDelta) => { sysPrompt = msgs[0].content; onDelta('{"doer":"codex","reason":"开发任务"}'); } };
   const planner = createPlanner({ models, llm, isAgentAvailable: id => id !== 'hermes' });
   const r = await planner.classifyTask('随便聊聊');
-  assert.equal(r.doer, 'deepseek');
+  assert.equal(r.doer, 'codex');
   assert.ok(sysPrompt.includes('codex'), '可用执行器应出现在候选里');
   assert.ok(sysPrompt.includes('nova-kernel'), '内核应出现在候选里');
   assert.ok(!sysPrompt.includes('hermes('), '不可用的 hermes 不应出现在候选清单');
+  assert.ok(!sysPrompt.includes('deepseek('), '纯对话模型不应出现在派单候选清单');
+  assert.ok(!sysPrompt.includes('minimax('), '纯对话模型不应出现在派单候选清单');
+});
+
+test('分类器吐出旧的纯对话 id 时，统一拦下改派内核', async () => {
+  const models = {
+    findModel: id => ({
+      codex: { id: 'codex', canAgent: true },
+      'nova-kernel': { id: 'nova-kernel', canAgent: true },
+      deepseek: { id: 'deepseek', canChat: true, canAgent: false },
+    })[id],
+  };
+  const llm = { streamOpenAIChat: async (m, msgs, onDelta) => { onDelta('{"doer":"deepseek","reason":"这是咨询问题"}'); } };
+  const planner = createPlanner({ models, llm, isAgentAvailable: () => true });
+  const r = await planner.classifyTask('对话内直接播放怎么做');
+  assert.equal(r.doer, 'nova-kernel', '纯对话 id 必须被 pick 拦下');
+});
+
+test('分类器不可用 / 返回垃圾时也只落到执行器', async () => {
+  const planner = makePlanner({});
+  assert.equal((await planner.classifyTask('你好')).doer, 'nova-kernel');
+  const broken = createPlanner({
+    models: { findModel: id => ({ deepseek: { id: 'deepseek', canChat: true }, 'nova-kernel': { id: 'nova-kernel', canAgent: true } })[id] },
+    llm: { streamOpenAIChat: async () => { throw new Error('offline'); } },
+    isAgentAvailable: () => true,
+  });
+  assert.equal((await broken.classifyTask('你好')).doer, 'nova-kernel');
 });
 
 test('跨平台启动：Windows 上不使用 /bin/sh', () => {

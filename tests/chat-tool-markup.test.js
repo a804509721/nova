@@ -1,7 +1,7 @@
 'use strict';
-// 纯对话模式不该把"工具调用标记"当正文吐给用户。
+// 工具调用标记不该被当正文吐给用户。
 //
-// 真实事故：用户问「帮我看下当前电脑的配置」，界面上出现
+// 真实事故（纯对话模式时代）：用户问「帮我看下当前电脑的配置」，界面上出现
 //     <｜tool▁calls｜>
 //     <｜tool▁invoke name="Bash"｜>{"command":"uname -a"}<｜/tool▁invoke｜>
 //     <｜/tool▁calls｜>
@@ -10,7 +10,10 @@
 // 三层防护，逐层钉死：
 //   1. 流式过滤器整段吞掉工具块（含被切碎成多个 delta 的情况）
 //   2. 收尾兜底：停在工具块里不留半截标记
-//   3. 路由：本机信息类任务必须派给 Agent，而不是没有工具的对话模型
+//   3. 路由：本机信息类任务必须派给 Agent
+//
+// 现在 Nova 已统一为 agent 单模式，纯对话执行路径整体移除。过滤器模块与
+// 这些单测保留下来：万一将来有人把直连模型的路径加回来，防护还在。
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -78,12 +81,13 @@ test('路由：本机配置类问题必须派给 Agent', () => {
   }
 });
 
-test('路由：普通闲聊仍然走对话模型（不能全塞给 Agent）', () => {
+test('路由：普通闲聊不再落到纯对话模型', () => {
   const createPlanner = require('../apps/shell/src/planner');
   const planner = createPlanner({ models: { findModel: () => null }, llm: {} });
-  // 翻译属于"对话/文字"，必须落到对话模型，不能被新规则误抓成 Agent 任务
+  // 翻译不再有「对话/文字 → deepseek」这条规则：规则拿不准交分类器，
+  // 而分类器只在执行器里选，最终落到内核。
   const tr = planner.routeTask('帮我翻译一句话');
-  assert.ok(!tr || !/kernel|codex|hermes/.test(tr.doer), '翻译不该派给 Agent: ' + JSON.stringify(tr));
+  assert.ok(!tr || tr.doer !== 'deepseek', '不能再派给纯对话模型: ' + JSON.stringify(tr));
   // 纯寒暄规则拿不准 → 交给分类器（null）
   assert.strictEqual(planner.routeTask('你好呀'), null);
   // 但"电脑配置"类不能漏
@@ -91,9 +95,14 @@ test('路由：普通闲聊仍然走对话模型（不能全塞给 Agent）', ()
   assert.ok(cfg && /kernel|codex|hermes/.test(cfg.doer), '电脑配置必须派给 Agent');
 });
 
-test('源码守卫：两条对话路径都接入了标记过滤器', () => {
+test('源码守卫：协议层不再存在纯对话执行路径', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'apps', 'shell', 'src', 'ws-handler.js'), 'utf8');
-  const uses = (src.match(/createToolMarkupStripper\(\)/g) || []).length;
-  assert.ok(uses >= 2, '应有 2 处（chat 分支 + 智能路由降级分支），实际: ' + uses);
-  assert.match(src, /NEED_AGENT_HINT/, '缺少"需要 Agent"的兜底提示');
+  assert.ok(!src.includes('NEED_AGENT_HINT'), '纯对话兜底提示已随该路径一起废弃');
+  assert.ok(!src.includes('createToolMarkupStripper('), '协议层不该再直连模型流式输出');
+  assert.ok(!src.includes('withPersona('), '协议层不该再组装聊天消息');
+  assert.ok(!src.includes('Nova 判断'), '内部派单不该当消息发给用户');
+  assert.ok(!src.includes("mode: 'chat'"), '不应再有 chat 模式的 done 事件');
+  // 老客户端的 type:'chat' 仍要被归一化，不能静默丢弃
+  assert.match(src, /msg\.type === 'chat'/, '缺少老协议归一化');
+  assert.match(src, /type: 'run', prompt:/, '老协议必须归一化成一次 agent run');
 });

@@ -39,6 +39,6 @@ export function fmtTime(ts){
 }
 
 export function modelName(models,id){
-  if(id==='auto')return '智能路由';
+  if(id==='auto')return '自动挑选执行器';
   return (models.find(mm=>mm.id===id)||{}).name||'';
 }
