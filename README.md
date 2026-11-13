@@ -1,5 +1,7 @@
 # Nova — 自托管编码 Agent 工作台
 
+> 当前版本 **0.2.0**：单执行器模式（所有任务交给自带 Nova 内核）+ v7「深蓝精密」界面。
+
 Nova 是部署在自己电脑/服务器上的 AI 工作台：手机或浏览器里连任意大模型，指挥编码 Agent 真正干活——跑代码、改文件、执行命令、提交 Git。
 
 核心设计是 **Node 外壳 + 自研 Python 内核** 双进程架构：外壳负责界面、会话、模型路由和审批交互；内核负责 Agent 循环、工具执行、自愈与记忆。两者之间只有一份 stdio JSON-RPC 2.0 契约。
@@ -17,7 +19,7 @@ Nova 是部署在自己电脑/服务器上的 AI 工作台：手机或浏览器�
 │                                              │
 │  ┌── adapters ─────────────────────────┐     │
 │  │ nova-kernel.adapter → 下方 Python 内核 │     │
-│  │ codex / hermes / dsh / node …       │     │
+│  │ codex/hermes/dsh/node（单执行器下停用）│     │
 │  └──────────┬──────────────────────────┘     │
 └─────────────┼────────────────────────────────┘
               │ stdin/stdout 一行一条 JSON
@@ -56,11 +58,12 @@ nova/
 │   ├── plugins/             # 内置插件：cron（定时）/ longrun（长跑）/ tasks / proxies
 │   ├── agent-node/          # 远程节点代理（把别的机器挂成 agent 节点）
 │   ├── web/                 # 前端（原生 ES Module，无构建、无框架）
-│   │   ├── css/tokens.css   # **设计令牌：颜色/间距/字号/圆角/阴影的唯一来源**
-│   │   ├── css/modern.css   # **视觉层：组件外观（新样式只往这两个文件加）**
+│   │   ├── css/v5.css       # **当前权威层：v7「深蓝精密」视觉（视觉改动只改这里）**
+│   │   ├── css/tokens.css   # 设计令牌：颜色/间距/字号/圆角/阴影
+│   │   ├── css/modern.css   # 组件外观（配套 tokens）
 │   │   ├── css/app.css      # 基础组件层（历史）
 │   │   ├── css/desktop.css  # 桌面布局与响应式（历史）
-│   │   ├── css/theme.css    # 结构与历史规则（颜色已被 tokens.css 接管）
+│   │   ├── css/theme.css    # 结构与历史规则（颜色已被上层接管）
 │   │   ├── preview.html     # 设计系统预览：不开 Nova 也能看整套组件
 │   │   └── js/views/        # 各视图模块（chat / conv / tasks / settings …）
 │   │       └── settings/    # 设置子页，一页一个文件（新页请放这里）
@@ -116,6 +119,14 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
 | `costPerM` / `costPerMOut` | 每百万 token 成本，用于用量统计 |
 | `group` | 界面分组（本地/云端/Agent/节点） |
 
+> **两个必看约定（都真踩过）**
+>
+> 1. **必须有一条 `id` 叫 `nova-kernel` 的条目**。单执行器模式下内核按这个 id 找配置，
+>    写错或缺失，发任何消息都报「Nova 内核未就绪，请到「模型与执行器」里检查配置」。
+> 2. **`contextWindow` 必须与后端实际一致**。本地 llama.cpp 的 `-c` 会被 slot 数平分
+>    （不写 `-np` 默认 4 槽，`-c 16384` 到手只剩 9216）；配大了 Nova 按大预算发请求，
+>    后端直接 400 `exceed_context_size_error`。
+
 支持任意 OpenAI 兼容端点：DeepSeek、火山方舟（coding 端点）、MiniMax、Ollama 本地模型等。
 
 **模型配置支持热加载**：`models.json` 被 fs.watch 监听（300ms 防抖），改完保存即生效，不用重启。设置页返回的密钥一律打码，保存时打码值会还原为内存中的真实 key，不会被覆盖。
@@ -143,7 +154,8 @@ node start.js --skip-kernel  # 只用 codex/hermes 等外部 agent 时跳过内�
 
 ## 外壳能力（apps/shell）
 
-- **多 Agent 接入**：本仓库 Python 内核（nova-kernel）之外，还能挂 codex（会话 resume 真记忆）、hermes、DeepSeek Harness、远程节点（agent-node）。所有执行器统一走 `apps/shell/src/agents/exec.js` 起进程——**argv 直起，不经 shell**（旧实现用 `spawn('/bin/sh', ['-c', …])`，而 Windows 没有 `/bin/sh`，codex 与 hermes 两个通道在 Windows 上必然 ENOENT）。hermes 走 `chat --query-file --format stream-json`：prompt 落临时文件（中文/引号零转义），事件是结构化 JSONL，工具卡、失败原因与 token 用量都拿得到；codex 的沙箱配置改成 `-c key=value` 独立参数，不再需要 shell 剥引号。
+- **单执行器（当前模式）**：所有任务只派给本仓库的 Python 内核。`apps/shell/src/models-service.js` 里 `ONLY_NOVA = true`、`ACTIVE_EXECUTOR = 'nova-kernel'`：**其余属于执行器类型的条目在运行时被强制 `canAgent:false, canChat:false`**（配置本身完整保留在 `models.json`，不删不改）。所以 `models.json` 里**必须恰好有一条 `id` 为 `nova-kernel` 的条目**，它决定内核用哪个后端模型；id 不同的内核条目（如 `huoshan-kernel`、`qwen38-unc`）会被降级成"不可派单"。缺这一条时，发任何消息都会报「Nova 内核未就绪」。想恢复多执行器：把 `ONLY_NOVA` 改成 `false`，配置文件一个字都不用动。
+- **多执行器适配器（保留未启用）**：codex（会话 resume 真记忆）、hermes、DeepSeek Harness、远程节点（agent-node）。所有执行器统一走 `apps/shell/src/agents/exec.js` 起进程——**argv 直起，不经 shell**（旧实现用 `spawn('/bin/sh', ['-c', …])`，而 Windows 没有 `/bin/sh`，codex 与 hermes 两个通道在 Windows 上必然 ENOENT）。hermes 走 `chat --query-file --format stream-json`：prompt 落临时文件（中文/引号零转义），事件是结构化 JSONL，工具卡、失败原因与 token 用量都拿得到；codex 的沙箱配置改成 `-c key=value` 独立参数，不再需要 shell 剥引号。
 - **审批模式**：默认 `danger`（命中危险规则才弹卡片确认；`all` = 全部确认，`none` = 全放行）。`config.js` 的 `dangerousKeywords` 是用户可改的词表，内核分级规则与它并行生效。
 - **看门狗**：交互式任务 15 分钟无任何输出自动收尾并落系统消息；longrun/task 型任务有自己的轮次心跳，不受此管。
 - **启动自愈**：服务重启后自动把遗留的 `running` 会话清扫为 `failed`，界面不再永远转圈。
@@ -196,32 +208,43 @@ Python 测试只用标准库，不需要装 pytest。
 
 ## 设计系统（前端样式）
 
-样式分三层，**从下往上只允许新增，不允许回头改上层的颜色**：
+样式分**六层**，加载顺序就是优先级顺序（同权重下后者胜），**只允许往上加，不许回头改上层**：
 
-| 文件 | 职责 | 能不能改颜色 |
-|---|---|---|
-| `css/tokens.css` | 颜色 / 间距 / 字号 / 圆角 / 阴影 / 动效 | **只能改这里** |
-| `css/modern.css` | 组件外观（侧栏、消息、输入框、卡片、弹层…） | 用 token，不写裸色值 |
-| `css/app.css` · `desktop.css` · `theme.css` | 历史层：基础结构与旧规则 | 不要再加新样式 |
+| 层 | 文件 / 行数 | 职责 | 能不能动 |
+|---|---|---|---|
+| 1 | `css/app.css` · 932 | 基础组件、移动优先（最老一层） | 不再加新样式 |
+| 2 | `css/desktop.css` · 204 | 桌面布局覆盖（含 id+class 选择器，权重偏高） | 不再加新样式 |
+| 3 | `css/theme.css` · 1054 | 旧设计系统，颜色已被上层接管 | 不再加新样式 |
+| 4 | `css/tokens.css` · 166 | 设计令牌真源 | 改颜色/间距/字号只改这里 |
+| 5 | `css/modern.css` · 860 | 组件外观 | 用 token，不写裸色值 |
+| 6 | **`css/v5.css` · 1155** | **当前权威层：v7「深蓝精密」** | **视觉改动只改这里** |
 
-加载顺序：`app → desktop → theme → hljs → xterm → tokens → modern`。
-`tokens.css` 在 `theme.css` 之后加载，所以它覆盖旧色值是**有意的**——单一真源。
+实际加载：`app → desktop → theme → hljs → xterm → tokens → modern → v5`。
 
-两条硬规矩：
+三条硬规矩：
 
-1. **视觉改动只改 `modern.css`，只动外观**（颜色/间距/字号/圆角/阴影/动效），
-   不碰 `display` / `position` / `flex`——那些属于结构层，改了容易在没有浏览器的
-   情况下把布局弄崩。
-2. **新样式不许新增 class**：目标选择器都用既有 class（含 JS 动态生成的），
-   否则要连带改 JS，那是另一类改动。
+1. **视觉改动只改 `v5.css`**，不动 HTML / JS / 分层结构 / 断点 / 令牌名——
+   v6 与 v7 两次换肤都只动这一个文件。
+2. **不新增 class**：目标选择器复用既有 class（含 JS 动态生成的那些），
+   否则就得连带改 JS，那是另一类改动。
+3. **改了样式没生效，九成是被更高层压住或同层权重不够**。
+   排查顺序：`v5.css → modern.css → theme.css → desktop.css → app.css`；
+   窄屏还有 `#msgs` / `#convPanel` 这类 id 前缀造成的权重坑。
 
-改完怎么看效果：直接打开 `apps/shell/web/preview.html`——它用同一套 CSS 渲染
-侧栏、对话、工具卡、失败条、输入框、设置页、审批卡，右上角可切明暗。
-**预览页对了，线上基本就对了**；预览页不对，线上一定不对。
+**v7 的要点**（详见 [`docs/UI-V7.md`](docs/UI-V7.md)）：
+
+- 一套色相贯穿——冷白画布 `#F1F5FB` → 深海军蓝侧栏 `#0D1B33` → 电光蓝，不再暖冷打架
+- 层次只靠明度差，不靠纹理：卡片纯白 `#FFFFFF` 与画布整整差一档，方格底纹已删
+- 圆角 2px → 6–9px（2px 像没做完，16px 又太像通用 SaaS）
+- 唯一彩色是电光蓝，只给「可操作 / 当前 / 重点」；顶栏底部那条左起电蓝、向右淡出的
+  1px 发丝线是全页唯一装饰线
+
+改完怎么看效果：打开 `apps/shell/web/preview.html`——同一套 CSS 渲染侧栏、对话、
+工具卡、失败条、输入框、设置页、审批卡，右上角可切明暗。
+**预览页对了线上基本就对了；预览页不对，线上一定不对。**
 
 配色约束：两套主题的 token 键集必须完全一致（各 25 个颜色 token），
-正文与次要文字对背景的对比度不低于 WCAG AA（4.5）——`scripts/ci.js` 之前用
-一次性脚本核过，改动配色后请重跑同类检查。
+正文与次要文字对背景的对比度不低于 WCAG AA（4.5）。
 
 ## 常用运维
 
