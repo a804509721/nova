@@ -2,7 +2,8 @@
 import { state, els } from '../state.js';
 import { esc, statusBadge, fmtTime, modelName, agentAvatar, agentAvatarClass } from '../utils.js';
 import { api } from '../api.js';
-import { switchView, addAsst, addUser, addToolCall, addErr, setStat, contentToParts, updateImgBtnState, renderMarkdown } from './chat.js';
+import { switchView, addAsst, addUser, addToolCall, addErr, setStat, contentToParts, updateImgBtnState, renderMarkdown, showEmptyState } from './chat.js';
+import { icon } from '../icons.js';
 import { sendGroupMembers } from '../ws.js';
 
 /* ===== 会话列表 ===== */
@@ -15,7 +16,7 @@ function shortModelLabel(s){
 }
 export async function loadConvs(){
   const r=await api.conversations();state.convs=await r;
-  if(!state.convs.length){els.convList.innerHTML='<div class="empty"><span class="eico">💬</span>暂无会话，点上方「新建」开始</div>';return}
+  if(!state.convs.length){els.convList.innerHTML='<div class="empty"><span class="eico">'+icon('chat')+'</span>暂无会话，点上方「新建」开始</div>';return}
   els.convList.innerHTML=state.convs.map(c=>{
     const time=fmtTime(c.updatedAt);
     const isGroup=!!(c.groupAgents&&c.groupAgents.length);
@@ -24,14 +25,20 @@ export async function loadConvs(){
       :modelName(state.models,c.model);
     // 最后一条消息的预览不再渲染：它是原始 markdown 前 28 字（"**结果 1：… `js` 文件数量**"），
     // 截断后读不出含义，还把标题挤成 10 个字。信息留给标题和元信息行。
+    // 行首加一枚类型图标：单人 = 气泡，群聊 = 节点，运行中 = 呼吸圆点，一眼分清三类。
+    const ico = c.status==='running'
+      ? '<span class="ci-live"></span>'
+      : (isGroup?icon('network'):icon('chat'));
     return `<div class="convitem ${isGroup?'group':''} ${c.id===state.currentConv?'active':''}" data-id="${c.id}">
+      <span class="ci-ico ${c.status==='running'?'is-run':''}">${ico}</span>
       <div class="ct"><div class="ctitle"><span class="ct-t">${esc(c.title)}</span></div>
       <div class="cmeta">${statusBadge(c.status)}${isGroup?'<span class="cgroup">群聊</span>':'<span class="cmodel">'+esc(shortModelLabel(mlabel))+'</span>'}<span class="cm-dot">·</span>${c.messageCount} 条<span class="cm-dot">·</span>${time}</div></div>
-      <button class="fork" data-fork="${c.id}" title="分支：把这个会话复制成新会话">⑂</button>
-      <button class="del" data-del="${c.id}">✕</button></div>`;
+      <button class="fork" data-fork="${c.id}" title="分支：把这个会话复制成新会话">${icon('git')}</button>
+      <button class="del" data-del="${c.id}" title="删除会话">${icon('close')}</button></div>`;
   }).join('');
   els.convList.querySelectorAll('.convitem').forEach(el=>{
-    el.onclick=e=>{if(e.target.dataset.del||e.target.dataset.fork)return;openConv(el.dataset.id)};
+    // 按钮里现在是 svg，点到的是 <path> 而不是按钮本身，用 closest 兜住
+    el.onclick=e=>{if(e.target.closest('.del')||e.target.closest('.fork'))return;openConv(el.dataset.id)};
   });
   // 会话分支：后端 /api/conversations/:id/fork 一直存在，但前端从来没有入口——
   // README 把它当主推功能写着，界面上却找不到。这里补一个按钮。
@@ -112,7 +119,7 @@ export async function openConv(id){
     // 摘要被滤掉不等于原始账本没价值（rc / 模型 / 成败只在事件流里）。
     if(logs.length){
       const rblock=document.createElement('div');rblock.className='runlog';
-      rblock.innerHTML='<div class="runlog-t">⚙ 运行提示（'+logs.length+' 条）<button class="rl-ev" type="button" title="按事件流时间线查看（含 rc / 模型 / 成败）">⏱</button><span class="rl-toggle">▸</span></div><div class="runlog-b" style="display:none"></div>';
+      rblock.innerHTML='<div class="runlog-t">'+icon('tool')+' 运行提示（'+logs.length+' 条）<button class="rl-ev" type="button" title="按事件流时间线查看（含 rc / 模型 / 成败）">'+icon('clock')+'</button><span class="rl-toggle">▸</span></div><div class="runlog-b" style="display:none"></div>';
       const body=rblock.querySelector('.runlog-b');
       const renderLogs=()=>{
         body.innerHTML=logs.map(l=>{
@@ -146,6 +153,8 @@ export async function openConv(id){
       els.msgs.appendChild(rblock);
     }
   }
+  // 空会话：铺起点卡，而不是留一整屏白
+  if(!els.msgs.children.length)showEmptyState();
   switchView('Chat');
   loadConvs();
   updateImgBtnState();

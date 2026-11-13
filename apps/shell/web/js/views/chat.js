@@ -2,6 +2,7 @@
 import { state, els } from '../state.js';
 import { api } from '../api.js';
 import { esc, agentColor, agentAvatar, agentAvatarClass } from '../utils.js';
+import { icon, toolIcon, toolKind } from '../icons.js';
 import { openModal, closeModal } from '../modal.js';
 import { loadConvs, openConv, renderModelSel, buildSheet } from './conv.js';
 import { loadFiles } from './files.js';
@@ -28,10 +29,16 @@ export function switchView(name){
 
 /* ===== 聊天渲染 ===== */
 export function scroll(){els.msgs.scrollTop=els.msgs.scrollHeight}
+/** 有真实消息进来时收掉首屏起点卡，否则它会挂在第一条消息上面 */
+function clearEmptyState(){
+  const e=els.msgs&&els.msgs.querySelector('.nx-empty');
+  if(e)e.remove();
+}
 export function setStat(t,cls){els.stat.textContent=t;els.dot.className='dot '+(cls||'')}
 
 export function showThinking(label){
   if(state.thinkingEl)return;
+  clearEmptyState();
   const d=document.createElement('div');d.className='msg typing';
   let t=label||'正在思考…';
   if(t.length>16)t=t.slice(0,16)+'…';
@@ -64,13 +71,14 @@ export function contentToParts(c){
 }
 
 export function addUser(content){
+  clearEmptyState();
   const d=document.createElement('div');d.className='msg user';
   const{text,hasImage,images,videos}=contentToParts(content);
   d.dataset.i = state.msgSeq++;
   // 头行：标签 + 删除
   const hd=document.createElement('div');hd.className='hd';
   const who=document.createElement('span');who.className='m u';who.textContent='我';
-  const del=document.createElement('button');del.className='delbtn';del.type='button';del.title='删除消息';del.textContent='✕';
+  const del=document.createElement('button');del.className='delbtn';del.type='button';del.title='删除消息';del.innerHTML=icon('close');
   hd.appendChild(who);hd.appendChild(del);
   d.appendChild(hd);
   // 正文
@@ -92,14 +100,19 @@ export function addUser(content){
 }
 
 export function addAsst(t,meta){
+  clearEmptyState();
   const d=document.createElement('div');d.className='msg asst'+(meta&&meta.mode==='diff'?' diffmsg':'');
   d.dataset.i = state.msgSeq++;
   const mid=meta&&meta.model?meta.model:(state.currentModel||'');
   const mname=meta&&meta.model?((state.models.find(mm=>mm.id===meta.model)||{}).name||''):((state.models.find(mm=>mm.id===state.currentModel)||{}).name||'');
-  const tag=(meta&&meta.mode==='relay')?' 🔗':(meta&&meta.mode==='discuss')?' 💬':(meta&&meta.mode==='agent')?' 干':(meta&&meta.mode==='diff')?' 📝改动':(meta&&meta.mode==='task')?' 📋':'';
-  const ttsBtnHTML = '<button class="ttsbtn" type="button" title="朗读/停止" aria-label="朗读">🔊</button>';
-  const delBtnHTML = '<button class="delbtn" type="button" title="删除消息" aria-label="删除消息">✕</button>';
-  d.innerHTML=`<div class="hd"><span class="av ${agentAvatarClass(mid)}">${esc(agentAvatar(mid))}</span><span class="m ${agentColor(mid)}">${esc(mname)}${tag}</span>${delBtnHTML}<button class="cpbtn" type="button" title="复制消息" aria-label="复制消息">⧉</button>${ttsBtnHTML}</div><div class="at"></div>`;
+  // 模式徽章：原来是一个裸 emoji（🔗/💬/干/📝/📋）跟在模型名后面，
+  // emoji 在不同字体里基线乱飘，深色下还发白。改成「线性图标 + 小字」的实体徽章。
+  const MODE_TAG={relay:['network','接力'],discuss:['chat','讨论'],agent:['zap','执行'],diff:['edit','改动'],task:['report','任务']};
+  const mt=MODE_TAG[meta&&meta.mode]||null;
+  const tag=mt?' <span class="mtag mt-'+(meta&&meta.mode)+'">'+icon(mt[0])+mt[1]+'</span>':'';
+  const ttsBtnHTML = '<button class="ttsbtn" type="button" title="朗读/停止" aria-label="朗读">'+icon('volume')+'</button>';
+  const delBtnHTML = '<button class="delbtn" type="button" title="删除消息" aria-label="删除消息">'+icon('close')+'</button>';
+  d.innerHTML=`<div class="hd"><span class="av ${agentAvatarClass(mid)}">${esc(agentAvatar(mid))}</span><span class="m ${agentColor(mid)}">${esc(mname)}${tag}</span>${delBtnHTML}<button class="cpbtn" type="button" title="复制消息" aria-label="复制消息">${icon('copy')}</button>${ttsBtnHTML}</div><div class="at"></div>`;
   const atEl0=d.querySelector('.at');atEl0.textContent=t||'';atEl0.style.whiteSpace='pre-wrap';
   if(meta&&meta.elapsed){const mm=d.querySelector('.at');mm.textContent+=(mm.textContent?'\n':'')+'─ 完成 ('+meta.elapsed+'s,'+(meta.rc===0?'成功':'失败')+') ─'}
   const at=d.querySelector('.at');
@@ -230,9 +243,9 @@ export function addTool(t){
 
 /* ===== 工具调用卡片（结构化）：展示 agent 正在调用的工具 + 参数 + 输出 ===== */
 function tcIcon(status){
-  if(status==='running')return '<span class="tc-spin">◌</span>';
-  if(status==='error')return '<span class="tc-ok tc-bad">✗</span>';
-  return '<span class="tc-ok">✓</span>';
+  if(status==='running')return '<span class="tc-spin">'+icon('loader')+'</span>';
+  if(status==='error')return '<span class="tc-ok tc-bad">'+icon('close')+'</span>';
+  return '<span class="tc-ok">'+icon('check')+'</span>';
 }
 
 // 一行摘要：参数常常是一整条命令行（PowerShell 一长串，转义后满屏反斜杠），
@@ -256,6 +269,7 @@ function buildToolCard(tc){
   const summary=toolSummary(tc);
   d.innerHTML=`
     <button class="tc-head" type="button">
+      <span class="tc-tool tc-kind-${toolKind(tc.tool)}">${toolIcon(tc.tool)}</span>
       <span class="tc-icon">${tcIcon(tc.status)}</span>
       <span class="tc-name"></span>
       ${summary?'<span class="tc-sum"></span>':''}
@@ -292,7 +306,7 @@ function openToolGroup(){
   const g=document.createElement('div');
   g.className='msg toolgroup open';
   g.innerHTML='<button class="tg-head" type="button">'
-    +'<span class="tg-icon">⚙</span>'
+    +'<span class="tg-icon">'+icon('tool')+'</span>'
     +'<span class="tg-count">执行中</span>'
     +'<span class="tg-kinds"></span>'
     +'<span class="tc-chev">▾</span></button>'
@@ -330,8 +344,14 @@ export function addToolCall(tc){
   const existing = tc.id ? els.msgs.querySelector(`[data-tool-id="${CSS.escape(String(tc.id))}"]`) : null;
   if(existing){
     existing.className='msg toolcard'+(tc.status==='running'?' running':' done');
-    const icon=existing.querySelector('.tc-icon');
-    if(icon)icon.innerHTML=tcIcon(tc.status);
+    const stIco=existing.querySelector('.tc-icon');
+    if(stIco)stIco.innerHTML=tcIcon(tc.status);
+    // 工具名可能后到（先 running 再确认具体工具），图标与底色跟着刷新
+    const toolIco=existing.querySelector('.tc-tool');
+    if(toolIco){
+      toolIco.innerHTML=toolIcon(tc.tool);
+      toolIco.className='tc-tool tc-kind-'+toolKind(tc.tool);
+    }
     const name=existing.querySelector('.tc-name');
     if(name)name.textContent=tc.tool||'tool';
     const secs=existing.querySelectorAll('.tc-pre');
@@ -832,7 +852,65 @@ export function updateImgBtnState(){
   els.attachBtn.title=ok?'添加图片或视频':'当前模式不支持附件';
 }
 
+/* ===== 首屏空状态 =====
+   原来这里只有一行灰字「输入任务即可开始」，打开就是一片空白，既不知道该问什么，
+   也看不出这个工具能干什么。改成：一枚徽标 + 一句话定位 + 四张可点的起点卡。
+   点卡片把提示词填进输入框（不直接发送），用户还能改。 */
+const SUGGEST=[
+  {ic:'read',t:'看懂这个项目',d:'读懂目录与启动方式',
+   p:'先读一下这个项目的 README 和目录结构，用几句话讲清楚它是干什么的、怎么启动、关键目录分别放什么。'},
+  {ic:'edit',t:'改一处样式',d:'挑一处观感做改进',
+   p:'看一下当前界面，挑一处最影响观感的样式做改进，改完告诉我改了哪个文件、为什么这么改。'},
+  {ic:'check',t:'跑一遍检查',d:'语法检查与测试',
+   p:'跑一遍这个项目的检查与测试，把失败项按严重程度列出来。先不要改代码，只要结论。'},
+  {ic:'sparkle',t:'写个小工具',d:'从想法到能跑的脚本',
+   p:'我想写一个小工具，先给我方案和文件结构，我确认之后你再动手写代码。'},
+];
+
+function emptyStateHTML(){
+  return '<div class="nx-empty" id="welcome">'
+    +'<div class="nx-es-mark">'+icon('sparkle')+'</div>'
+    +'<h1 class="nx-es-title">今天做点什么</h1>'
+    +'<p class="nx-es-sub">全部任务由 Nova 内核执行 —— 需要读文件、跑命令、查网络时会直接动手，危险操作前会先问你。</p>'
+    +'<div class="nx-es-grid">'
+    + SUGGEST.map((s,i)=>'<button class="nx-es-card" type="button" data-i="'+i+'">'
+        +'<span class="nx-es-ico">'+icon(s.ic)+'</span>'
+        +'<span class="nx-es-t">'+esc(s.t)+'</span>'
+        +'<span class="nx-es-d">'+esc(s.d)+'</span>'
+        +'<span class="nx-es-go">'+icon('arrow')+'</span>'
+      +'</button>').join('')
+    +'</div>'
+    +'<div class="nx-es-hint"><kbd>/</kbd> 调技能<i>·</i><kbd>Enter</kbd> 发送<i>·</i><kbd>Shift</kbd>+<kbd>Enter</kbd> 换行</div>'
+    +'</div>';
+}
+
+function bindEmptyState(){
+  const box=els.msgs.querySelector('.nx-empty');
+  if(!box)return;
+  box.querySelectorAll('.nx-es-card').forEach(b=>{
+    b.onclick=()=>{
+      const s=SUGGEST[Number(b.dataset.i)];
+      if(!s)return;
+      els.input.value=s.p;
+      els.input.dispatchEvent(new Event('input'));
+      els.input.focus();
+      const n=els.input.value.length;
+      try{els.input.setSelectionRange(n,n)}catch(_){}
+    };
+  });
+}
+
+/** 空白会话 / 首屏用：铺一屏起点卡。有消息时不要调用。 */
+export function showEmptyState(){
+  if(!els.msgs)return;
+  els.msgs.innerHTML=emptyStateHTML();
+  bindEmptyState();
+}
+// 调试/回归用：控制台或截图脚本可直接铺空状态（沿用 window.__nova_state 的惯例）
+window.__novaShowEmpty=showEmptyState;
+
 export function initChat(){
+  showEmptyState();
   els.send.onclick=submit;
   // 编排模式切换按钮：点击切换 state.curOrchestrate + 高亮样式
   const orchBtn=document.getElementById('orchBtn');

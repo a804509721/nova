@@ -7,9 +7,15 @@ export const agentColor = id => ({codex:'a-codex',hermes:'a-hermes',deepseek:'a-
 
 // agent 头像（微信群化：每个 agent 独立圆头像 + 颜色）；emoji 用对应模型特征，无匹配用首字符
 export const agentAvatar = id => ({
-  codex:'⎇', hermes:'Ψ', dsh:'◆', openclawnode:'⌂', deepseek:'◈', minimax:'✦', ollama:'●', huoshan:'◉', auto:'⚡'
+  codex:'⎇', hermes:'Ψ', dsh:'◆', openclawnode:'⌂', deepseek:'◈', minimax:'✦', ollama:'●', huoshan:'◉', auto:'⚡',
+  // 单执行器阶段的主力：Nova 内核原来落到 '?'，消息头一排问号很扎眼
+  'nova-kernel':'N',
 }[id]||'?');
-export const agentAvatarClass = id => ({codex:'av-codex',hermes:'av-hermes',dsh:'av-dsh',openclawnode:'av-claw',deepseek:'av-deep',minimax:'av-mini',ollama:'av-ollama',huoshan:'av-huo'}[id]||'av-other');
+export const agentAvatarClass = id => ({
+  codex:'av-codex',hermes:'av-hermes',dsh:'av-dsh',openclawnode:'av-claw',
+  deepseek:'av-deep',minimax:'av-mini',ollama:'av-ollama',huoshan:'av-huo',
+  'nova-kernel':'av-deep',
+}[id]||'av-other');
 
 export function statusBadge(s){
   // 正常态（done / 未知）不挂徽章，只标异常态，避免列表满屏绿勾
