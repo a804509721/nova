@@ -217,7 +217,33 @@ class TestStableFingerprint(TempHome):
         rec = read_record()
         self.assertTrue(rec.get("sha256"), "出过 prompt 就该留下指纹")
         self.assertTrue(rec["segments"].get("identity"))
+        self.assertTrue(rec["segments"].get("persona"))
         self.assertTrue(rec["segments"].get("tools"))
+
+    def test_editing_soul_md_is_named_as_persona_change(self):
+        # 这条是 P0.3 的验收：「改了 SOUL.md，要么看到 stable 变更，要么就是没生效」。
+        # 只说"stable 变了"没用——要能说清是哪一段变的。
+        self.write_identity("第一版人格")
+        make_builder(self.workspace).build_parts(tools=[])
+        before = read_record()
+
+        self.write_identity("第二版人格")
+        make_builder(self.workspace).build_parts(tools=[])
+        after = read_record()
+
+        self.assertNotEqual(before["segments"]["persona"], after["segments"]["persona"],
+                            "改了 SOUL.md，persona 段的指纹必须变")
+        self.assertEqual(before["segments"]["identity"], after["segments"]["identity"],
+                         "人设文案没改，identity 段不该跟着动")
+
+    def test_soul_change_is_reported_in_changed_list(self):
+        # 先落一条基线（只含稳定段），再改 persona：变更清单里该只有 persona
+        record_stable_prefix("sha-1", {"identity": "同一段人设", "persona": "第一版人格", "tools": "同一批工具"})
+        rec = record_stable_prefix("sha-2", {"identity": "同一段人设", "persona": "第二版人格", "tools": "同一批工具"})
+        named = " ".join(rec["changed"])
+        self.assertIn("persona", named)
+        self.assertNotIn("identity", named, "没变的段不该被点名")
+        self.assertNotIn("tools", named, "没变的段不该被点名")
 
 
 if __name__ == "__main__":

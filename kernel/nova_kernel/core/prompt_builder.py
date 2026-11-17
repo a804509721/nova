@@ -145,6 +145,7 @@ class PromptBuilder:
         }
         self._record_stable(parts["stable"], {
             "identity": identity,
+            "persona": persona_block,
             "tools": "\n\n".join(p for p in (tools_block, inactive_block) if p),
         })
         return parts

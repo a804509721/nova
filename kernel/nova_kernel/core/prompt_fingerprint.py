@@ -28,7 +28,8 @@ FILE_NAME = ".prompt-stable.json"
 
 # 段名 → 人话。日志和 /prompt diff 都用这张表。
 SEGMENT_LABELS = {
-    "identity": "identity（人设文案 / SOUL.md）",
+    "identity": "identity（人设文案，改 prompt_builder 才动它）",
+    "persona": "persona（SOUL.md / USER.md，人写的那一份）",
     "tools": "tools（工具清单，load_tools 会动它）",
     "context": "context（记忆 / 规则 / 工作区事实）",
     "volatile": "volatile（每轮事实）",
