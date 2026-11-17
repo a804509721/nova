@@ -22,6 +22,22 @@
  * 纯函数、无 IO、无依赖：便于单测，也便于以后挪到内核侧复用。
  */
 
+// 取证范围：完成度校验必须盯「内核实际能写到的根」，否则会误判。
+// 开启 NOVA_ALLOW_OUTSIDE_WORKSPACE 后，内核能写整个仓库（apps/、kernel/…），
+// 但校验器如果还只盯 workspace/，就会把真实落盘看成「零改动」——
+// 这正是线上反复报 no-file-change、逼模型陷入自证死循环的根因。
+function pickCheckDir(o) {
+  const opt = o || {};
+  return opt.allowOutside && opt.rootDir ? opt.rootDir : opt.workspaceDir;
+}
+
+// 内部文件：检查点快照、凭据等，不算作「本次任务的改动」。
+// 路径可能是工作区内的 .nova/...，也可能是仓库根下的 apps/shell/.nova/...，
+// 所以匹配任意层级的 .nova/ 目录段，而非仅开头的那一段。
+function isInternalPath(rel) {
+  return /(^|[\\/])\.nova[\\/]/.test(String(rel || ''));
+}
+
 // 会写文件的工具（成功调用却没产生改动时值得怀疑）
 const FILE_WRITE_TOOL_RE = /^(write_file|edit_file|multi_edit|apply_patch|patch_file|create_file|delete_file|move_file|copy_file|rename_file|notebook_edit)$/i;
 // 能跑命令的工具（"测试通过"必须有它的痕迹）
@@ -92,8 +108,13 @@ function verifyCompletion(input) {
   const claimsEdit = CLAIM_EDIT_RE.test(text);
   const claimsTest = CLAIM_TEST_RE.test(text);
 
-  // 3. 声称改了文件，工作区零改动 —— 这就是 t04 那个洞
-  if (claimsEdit && changedFiles === 0) {
+  // 3. 声称改了文件，工作区零改动 —— 这就是 t04 那个洞。
+  // 关键前提：本次必须真的调用过写文件工具（fileWriteCalls > 0）。
+  // 否则「已上线 / 已生效 / 已修改」很可能是在续接上下文中汇报上一轮的成果
+  // （典型：用户问「好了吗」，模型复述之前已完成的改动），本次本就无需落盘。
+  // 没有写动作就判 no-file-change，会把正常的确认类问答冤枉成失败——
+  // 2026-11-17 线上「嗯 好了吗」→ 复述 catchup-plan.html 已上线 → 被误判，即此例。
+  if (claimsEdit && changedFiles === 0 && fileWriteCalls > 0) {
     return fail('contradiction', 'no-file-change',
       '声称已修改/已应用，但工作区零改动（changed=0）',
       '✗ 未通过完成度校验：回答里声称「已修改 / 已应用」，但本次运行工作区**没有任何文件变化**。'
@@ -122,4 +143,4 @@ function verifyCompletion(input) {
   return pass('no_evidence', 'chat-only', '未声称改动，工作区未变化');
 }
 
-module.exports = { verifyCompletion, classifyTool };
+module.exports = { verifyCompletion, classifyTool, pickCheckDir, isInternalPath };

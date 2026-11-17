@@ -11,16 +11,29 @@ const path = require('path');
 const crypto = require('crypto');
 const { execSync, execFileSync } = require('child_process');
 const createNovaKernelAdapter = require('./agents/nova-kernel.adapter');
-const { verifyCompletion, classifyTool } = require('./completion-gate');
+const { verifyCompletion, classifyTool, pickCheckDir, isInternalPath } = require('./completion-gate');
 const {
   resolveBin, spawnTool, buildHermesArgv, writeQueryFile, parseHermesEvent, splitLines, buildCodexArgv,
   parseDshEvent, probeBin, explainSpawnError,
 } = require('./agents/exec');
-const { loadIdentity, formatIdentity } = require('./memory-files');
+const { identityText } = require('./identity-bridge');
+const wsReplay = require('./ws-replay');
 
 module.exports = function createAgentService({ config, store, models, skills, utils, nodeService, broadcast, storeV2 }) {
-  const { safeSend, findDanger } = utils;
+  const { safeSend: _rawSafeSend, findDanger } = utils;
   const findModel = models.findModel;
+
+  // 断线重放：凡带 convId 的实时消息，先盖单调 seq 存进有界缓冲再发。
+  // 客户端重连后带 lastSeq 请求补发，断线期间的 delta / tool / done 就不丢，
+  // 不必刷新页面重拉历史。无 convId 的连接级消息（pong/running_list）不缓冲。
+  // 这里在本服务作用域内重定向 safeSend，所有现有调用点自动带上缓冲，零遗漏；
+  // 不改动 utils 里的原函数，避免影响 ws-handler 等其它使用者。
+  const safeSend = (ws, obj) => {
+    try {
+      if (obj && obj.convId) return _rawSafeSend(ws, wsReplay.record(obj.convId, obj));
+    } catch {}
+    return _rawSafeSend(ws, obj);
+  };
 
   // ===== 工作区初始化（项目目录 + git 仓库）=====
   // 目录 = 当前项目根（随项目切换），无项目时退回默认工作区
@@ -504,15 +517,15 @@ ${prompt}`;
   // ===== nova-kernel 执行器（独立 Python 内核，走 ACP JSON-RPC over stdio）=====
   // 不把内核代码搬进 Nova 的进程：nova-kernel 崩了只死一个执行器，还能部署到远程节点。
   const novaKernel = createNovaKernelAdapter({ config, utils, getApprovals: () => skills.getApprovals(), storeV2, emitEvent: store.emitEvent });
-  registerAgent('nova-kernel', (mc, p, d, t, tc, o, conv, dh, ws, au, thinking) =>
-    novaKernel.run(mc, p, d, t, tc, o, conv, dh, ws, au, thinking));
+  registerAgent('nova-kernel', (mc, p, d, t, tc, o, conv, dh, ws, au, thinking, images) =>
+    novaKernel.run(mc, p, d, t, tc, o, conv, dh, ws, au, thinking, images));
 
   // 统一执行：查注册表，未知 type 回退默认 agent
-  function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, askUserHandler, onThinking, workspace) {
+  function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, askUserHandler, onThinking, workspace, images) {
     let type = (modelCfg && modelCfg.type) || '';
     if (type === 'devagent') type = 'nova-kernel'; // 兼容旧 models.json 里的历史类型名
     const run = AGENTS.get(type) || AGENTS.get(DEFAULT_AGENT);
-    return run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler, onThinking);
+    return run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler, onThinking, images);
   }
 
   // agent 的工作目录：统一用当前项目根（无项目时 = config.defaultProject）。
@@ -590,11 +603,10 @@ ${prompt}`;
   function buildContext(convId, prompt) {
     let out = prompt;
     // 跨会话身份：SOUL.md（你是谁）+ USER.md（我在跟谁说话）。
-    // 内核那边是写进系统提示；外壳这边没有系统提示，只能在每轮 prompt 前拼上——
-    // 否则 codex / hermes / dsh / 远程节点 这些执行器永远看不到这两个文件，
-    // "跨会话记忆"就只对内核对生效。两个文件都不存在时什么都不加。
+    // 块从内核 identity.py 拿（identity-bridge），和对话路径逐字节相同——
+    // 以前这里自己解析 md，格式和内核漂成了两种措辞。
     try {
-      const identBlock = formatIdentity(loadIdentity({ workspace: currentProjectDir(), home: os.homedir() }));
+      const identBlock = identityText({ workspace: currentProjectDir(), home: os.homedir() });
       if (identBlock) out = identBlock + '\n\n' + out;
     } catch {}
     // 跨会话记忆：用户在记忆库里存的常驻信息，随每轮注入（上限 20 条，防 prompt 膨胀）
@@ -728,7 +740,9 @@ ${prompt}`;
       // 否则同一 run 会出现两条「已终止」。cancel 没走通才用兜底强解。
       const note = '✗ 超过 ' + MIN + ' 分钟没有任何输出（网络或内核可能卡死），已自动终止，可直接重发任务重试。';
       let ok = false;
-      try { t.cancel(note); ok = true; } catch {}
+      // 看门狗是系统超时，不是用户点停止。显式 stopped:false，
+      // 否则 completion-gate 会把超时也写成「用户主动停止」，排查时又被带沟里。
+      try { t.cancel(note, { stopped: false }); ok = true; } catch {}
       if (!ok || runningConvs.has(convId)) releaseStuckConv(convId);
     }
   }, 60 * 1000).unref();
@@ -740,7 +754,6 @@ ${prompt}`;
   // ===== 项目改动摘要（git diff），任务结束后把改了什么发给用户 =====
   // 过滤内核内部状态文件（.nova/：longrun 报告、会话记忆等）——agent 每跑
   // 一轮都会写这些，不该当成"项目改动"反复报给用户。
-  const INTERNAL_FILE_RE = /^["']?\.{1,2}[\\/]+\.nova[\\/]/;
   function stripQuotes(p) { return String(p || '').trim().replace(/^"|"$/g, ''); }
   function fileSig(abs) {
     try {
@@ -759,7 +772,7 @@ ${prompt}`;
         if (!line.trim()) continue;
         const code = line.slice(0, 2).trim();
         const rel = stripQuotes(line.slice(3));
-        if (!rel || INTERNAL_FILE_RE.test(rel)) continue;
+        if (!rel || isInternalPath(rel)) continue;
         map.set(rel, { code, sig: fileSig(path.join(dir, rel)) });
       }
       return map;
@@ -913,7 +926,7 @@ ${prompt}`;
   }
 
   // ===== 单个 agent 任务执行（发出 start、跑 agent、落库+通知）=====
-function startRun(ws, modelCfg, prompt, convId) {
+function startRun(ws, modelCfg, prompt, convId, images) {
     // 并发锁：同会话已完成上一条任务前，忽略新消息(避免抢同一 codex 会话)
     if (convId && runningConvs.has(convId)) {
       console.log('[agent] convId=' + convId + ' 正在运行，忽略并发消息');
@@ -923,9 +936,16 @@ function startRun(ws, modelCfg, prompt, convId) {
     runningConvs.add(convId);
     const runId = newRunId();
     // 改动卡片基线：开跑前记一次工作区指纹，收尾时只有真的变了才报。
-    // 目录必须是 agent 真正干活的目录：现在所有执行器统一拿 agentWorkDir()
-    // （项目根，无项目时 defaultProject），diff 基线与工作目录天然一致。
-    const diffDir = agentWorkDir();
+    // 取证目录必须跟内核实际能写到的范围一致：
+    //  - 默认锁在工作区，取 agentWorkDir()（项目根，无项目时 defaultProject）；
+    //  - 开了 NOVA_ALLOW_OUTSIDE_WORKSPACE 后内核能写整个仓库，取证也得放宽到
+    //    仓库根，否则 apps/ 下的真实落盘会被看成「零改动」，触发 no-file-change
+    //    误判，逼模型反复自证、陷入死循环。
+    const diffDir = pickCheckDir({
+      allowOutside: process.env.NOVA_ALLOW_OUTSIDE_WORKSPACE === '1',
+      workspaceDir: agentWorkDir(),
+      rootDir: config.rootDir,
+    });
     const diffBase = gitSnapshot(diffDir);
     // 完成度校验的输入侧计数：只统计「成功发生」的调用（工具卡 status=done 才算），
     // 失败调用不参与判定，避免把「试着调了但被拒」也算成证据。
@@ -987,7 +1007,10 @@ function startRun(ws, modelCfg, prompt, convId) {
           console.log('[agent] 完成度校验未通过: ' + gate.code + ' — ' + gate.reason);
           try {
             store.appendMessage(convId, {
-              role: 'assistant', model: 'system', mode: 'system', rc: 3, at: Date.now(),
+              role: 'assistant', model: 'system', mode: 'system', rc: 3, at: Date.now(), elapsed,
+              // failReason 存短原因（= 实时 done 的 reason），供历史回放画成同款失败条；
+              // content 保留完整说明。二者分开：刷新前后看到的原因一致，不会「内容变了」。
+              failReason: gate.reason,
               content: gate.message,
             });
             safeSend(ws, { type: 'assistant_flush', convId });
@@ -1099,13 +1122,15 @@ function startRun(ws, modelCfg, prompt, convId) {
     // 实测踩到过：沙箱里点一下 codex，spawn 同步抛 EPERM，服务直接退出。
     let proc;
     try {
-      proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler, askHandler, thinkingCb, diffDir);
+      proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler, askHandler, thinkingCb, diffDir, images);
     } catch (e) {
       console.log('[agent] dispatchRun 同步抛错: ' + ((e && e.message) || e));
       try { doneCb(-1, '0'); } catch {}
       return { rejected: false, cancel() {} };
     }
-    trackTask(convId, { model: modelCfg.id, type: 'agent', prompt: String(prompt).slice(0, 40) }, (reason) => { try { proc && proc.cancel ? proc.cancel(reason) : proc.kill('SIGTERM'); } catch {} });
+    // opts 必须透传：watchdog 超时会传 {stopped:false}，把它当「用户主动停止」
+    // 会让 run.end 的原因写错，排查时以为用户手贱点了停止。
+    trackTask(convId, { model: modelCfg.id, type: 'agent', prompt: String(prompt).slice(0, 40) }, (reason, opts) => { try { proc && proc.cancel ? proc.cancel(reason, opts) : proc.kill('SIGTERM'); } catch {} });
     return proc;
   }
 

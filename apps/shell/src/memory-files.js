@@ -1,84 +1,31 @@
 'use strict';
 /**
- * 跨会话身份与用户画像（外壳侧）。
+ * 人设 / 用户画像的**写入**侧（外壳）。
  * ============================================================
- * 内核读完 SOUL.md / USER.md 后写进系统提示；外壳这边没有系统提示，
- * 只能在每次 run 组装 prompt 时把它们拼在最前面——否则 codex / hermes /
- * dsh / 远程节点 这些执行器根本看不到这两个文件，"跨会话记忆"只对内核对。
+ * 这里刻意只剩「设置页要用的读写」：完整内容、体积上限、.bak、原子写。
  *
- * 查找顺序：项目内 `.nova/` 覆盖全局 `~/.nova/`（换项目可以换人格）。
- * 两个文件都不存在时**不注入任何东西**——写死一段默认人设只会让人以为改不动。
+ * 解析与注入**不在这里**。以前这里有一份完整的 loadIdentity/formatIdentity——
+ * 预算 2048、行边界截断、拼接措辞——和 kernel/nova_kernel/core/identity.py
+ * 是同一套规则写了两遍。结果不是报错，是两条路径说两种话：
+ * 对话路径注入「【你是谁】（SOUL.md，来自 x/.nova/SOUL.md）」，
+ * agent 路径注入「## Who You Are (SOUL.md)」。同一份文件，两个"我是谁"。
+ *
+ * 现在唯一的事实源是 identity.py：外壳要注入块时走 identity-bridge.js
+ * （起 scripts/identity-block.py 拿 JSON），本文件不再解析任何 markdown。
+ * 想改格式就改 identity.py 一处，两条路径同时变。
+ *
+ * 落点顺序（未变）：项目内 `.nova/` 覆盖全局 `~/.nova/`——换项目可以换人格。
  */
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const DEFAULT_BUDGET = 2048;
-const TRUNC_MARK = '\n…（已截断）';
-
-function candidates(name, workspace, home) {
-  const out = [];
-  if (workspace) out.push(path.join(workspace, '.nova', name));
-  out.push(path.join(home || os.homedir(), '.nova', name));
-  return out;
-}
-
-function readLimited(file, budget) {
-  let text;
-  try {
-    text = fs.readFileSync(file, 'utf8').trim();
-  } catch {
-    return null;
-  }
-  if (!text) return null;
-  let truncated = false;
-  if (text.length > budget) {
-    let cut = text.slice(0, budget);
-    const nl = cut.lastIndexOf('\n');
-    if (nl > budget * 0.6) cut = cut.slice(0, nl);
-    text = cut.replace(/\s+$/, '') + TRUNC_MARK;
-    truncated = true;
-  }
-  return { text, source: file, truncated, bytes: text.length };
-}
-
-function loadIdentity(opts = {}) {
-  const budget = Number(opts.budget) || DEFAULT_BUDGET;
-  const { workspace, home } = opts;
-  const out = {};
-  for (const [key, name] of [['soul', 'SOUL.md'], ['user', 'USER.md']]) {
-    let found = null;
-    for (const file of candidates(name, workspace, home)) {
-      found = readLimited(file, budget);
-      if (found) break;
-    }
-    out[key] = found || { text: '', source: '', truncated: false, bytes: 0 };
-  }
-  return out;
-}
-
-function formatIdentity(identity) {
-  if (!identity) return '';
-  const soul = (identity.soul && identity.soul.text) || '';
-  const user = (identity.user && identity.user.text) || '';
-  const parts = [];
-  if (soul) parts.push('【你是谁】（SOUL.md，来自 ' + sourceName(identity.soul) + '）\n' + soul);
-  if (user) parts.push('【关于用户】（USER.md，来自 ' + sourceName(identity.user) + '）\n' + user);
-  return parts.join('\n\n');
-}
-
-function sourceName(entry) {
-  const src = (entry && entry.source) || '';
-  if (!src) return '?';
-  const dir = path.dirname(src);
-  return path.basename(dir) === '.nova' ? path.join(path.basename(path.dirname(dir)), '.nova', path.basename(src)) : src;
-}
-
 /* ============================================================
  * 设置页读写（人设与记忆）
  *
- * 读取返回**完整内容**（不截断）——界面上要能编辑；注入时才按预算截断。
+ * 读取返回**完整内容**（不截断）——界面上要能编辑；注入时才按预算截断
+ * （预算在 identity.py 里，那才是事实源）。
  * 保存要三件事：限制体积、留一份 .bak、原子写。前两条是为了让人敢在这里改：
  * 一个手滑清空 SOUL.md，等于把 agent 的人格抹了。
  * ============================================================ */
@@ -146,6 +93,5 @@ function saveIdentity(opts = {}) {
 }
 
 module.exports = {
-  loadIdentity, formatIdentity, candidates, readLimited,
-  readIdentityRaw, saveIdentity, EDIT_CAP, DEFAULT_BUDGET,
+  readIdentityRaw, saveIdentity, pathFor, readRaw, EDIT_CAP,
 };

@@ -5,7 +5,7 @@
 // 把它变成「不通过」。
 const test = require('node:test');
 const assert = require('node:assert');
-const { verifyCompletion, classifyTool } = require('../apps/shell/src/completion-gate');
+const { verifyCompletion, classifyTool, pickCheckDir, isInternalPath } = require('../apps/shell/src/completion-gate');
 
 const base = {
   rc: 0,
@@ -19,8 +19,10 @@ const base = {
 
 const run = (over) => verifyCompletion(Object.assign({}, base, over));
 
-test('声称已修改但工作区零改动 → 判不通过', () => {
-  const r = run({ text: '修改已应用，pricing.js 的比较符已改为 >=。' });
+test('声称已修改但本次写过文件、工作区零改动 → 判不通过', () => {
+  // 前提：本次真的调用过写文件工具（fileWriteCalls>0）。t04 那次事故里
+  // 模型是零写操作 + 编造测试输出，靠下面的 no-test-run 用例拦截。
+  const r = run({ text: '修改已应用，pricing.js 的比较符已改为 >=。', fileWriteCalls: 1 });
   assert.strictEqual(r.ok, false);
   assert.strictEqual(r.verdict, 'contradiction');
   assert.strictEqual(r.code, 'no-file-change');
@@ -28,14 +30,27 @@ test('声称已修改但工作区零改动 → 判不通过', () => {
 });
 
 test('t04 现场复现：只读了文件、编造测试输出 → 判不通过', () => {
-  // 零写操作 + 声称改了 + 贴了一段 ✓ —— 三条同时出现
+  // 零写操作 + 声称改了 + 贴了一段 ✓ —— 由「声称测试通过但没跑命令」拦截
   const r = run({
     text: '已完成修改。测试输出：\n✓ 12 passing (18ms)\n所有测试通过。',
     fileWriteCalls: 0,
     shellCalls: 0,
   });
   assert.strictEqual(r.ok, false);
-  assert.strictEqual(r.code, 'no-file-change');
+  assert.strictEqual(r.code, 'no-test-run');
+});
+
+test('续接问答复述上一轮成果（未写文件）→ 不误判（线上 2026-11-17）', () => {
+  // 用户问「嗯 好了吗」，模型只跑了 2 次查询命令，回答里复述上一轮
+  // 已经做好的 catchup-plan.html「已上线」「重启已生效」。本次 fileWriteCalls=0，
+  // 这些「已修改/已生效」是对历史的汇报，不是声称本次改动，必须放行。
+  const r = run({
+    text: '好了，页面已上线并验证通过。……重启已生效，两页都在。',
+    changedFiles: 0, fileWriteCalls: 0, shellCalls: 2,
+  });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.verdict, 'no_evidence');
+  assert.strictEqual(r.code, 'chat-only');
 });
 
 test('声称测试通过但一次命令都没跑 → 判不通过', () => {
@@ -110,6 +125,29 @@ test('缺字段不炸', () => {
   assert.strictEqual(verifyCompletion({}).ok, true);
   assert.strictEqual(verifyCompletion(null).ok, true);
   assert.strictEqual(verifyCompletion(undefined).ok, true);
+});
+
+test('取证目录：默认锁工作区，跨工作区放开时跟到仓库根', () => {
+  const ws = '/nova/workspace';
+  const root = '/nova';
+  assert.strictEqual(pickCheckDir({ workspaceDir: ws, rootDir: root }), ws);
+  assert.strictEqual(pickCheckDir({ allowOutside: false, workspaceDir: ws, rootDir: root }), ws);
+  assert.strictEqual(pickCheckDir({ allowOutside: true, workspaceDir: ws, rootDir: root }), root);
+  // 开了跨工作区但没给 rootDir，退回工作区，取证不能落空
+  assert.strictEqual(pickCheckDir({ allowOutside: true, workspaceDir: ws }), ws);
+  // 缺字段不炸
+  assert.strictEqual(pickCheckDir(), undefined);
+});
+
+test('内部文件：任意层级的 .nova/ 都过滤，正常源码路径不误伤', () => {
+  assert.strictEqual(isInternalPath('.nova/checkpoints/blobs/x'), true);
+  assert.strictEqual(isInternalPath('../.nova/state.json'), true);
+  assert.strictEqual(isInternalPath('apps/shell/.nova/checkpoints/blobs/x'), true);
+  assert.strictEqual(isInternalPath('apps/shell/src/agent-service.js'), false);
+  assert.strictEqual(isInternalPath('kernel/nova_kernel/core/prompt_builder.py'), false);
+  assert.strictEqual(isInternalPath('.novafile/x'), false); // .nova 必须是完整目录段
+  assert.strictEqual(isInternalPath(''), false);
+  assert.strictEqual(isInternalPath(null), false);
 });
 
 test('工具分类：写文件 / 跑命令 / 其它', () => {
