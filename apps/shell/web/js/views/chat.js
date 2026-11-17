@@ -3,6 +3,7 @@ import { state, els } from '../state.js';
 import { api } from '../api.js';
 import { esc, agentColor, agentAvatar, agentAvatarClass } from '../utils.js';
 import { icon, toolIcon, toolKind } from '../icons.js';
+import { dockAddLine, dockToolCall, dockShowPlan, dockResetPlan, bindDock } from './rundock.js';
 import { openModal, closeModal } from '../modal.js';
 import { loadConvs, openConv, renderModelSel, buildSheet } from './conv.js';
 import { loadFiles } from './files.js';
@@ -34,7 +35,14 @@ function clearEmptyState(){
   const e=els.msgs&&els.msgs.querySelector('.nx-empty');
   if(e)e.remove();
 }
-export function setStat(t,cls){els.stat.textContent=t;els.dot.className='dot '+(cls||'')}
+// 状态栏版本标记：改完前端到底有没有生效，肉眼就能判断（老代码没有这个后缀）。
+// 同时写一份到 window.__novaStat / console，方便远程排障。
+const UI_VER = 'md1';
+export function setStat(t,cls){
+  els.stat.textContent = (t === '已连接') ? (t + ' · ' + UI_VER) : t;
+  els.dot.className='dot '+(cls||'');
+  if (typeof window !== 'undefined') window.__novaUI = UI_VER;
+}
 
 export function showThinking(label){
   if(state.thinkingEl)return;
@@ -95,7 +103,6 @@ export function addUser(content){
   });
   d.appendChild(bd);
   del.onclick=(ev)=>{ev.stopPropagation();deleteMsg(d,del);};
-  _toolGroup=null; // 用户发言打断工具分组
   els.msgs.appendChild(d);scroll();return d;
 }
 
@@ -124,7 +131,6 @@ export function addAsst(t,meta){
   if(delBtn){ delBtn.onclick=(ev)=>{ev.stopPropagation();deleteMsg(d,delBtn);}; }
   if(at&&meta&&meta.mode){embedAgentMedia(at,t,meta);}
   if(meta&&meta.mode==='diff'){renderChangesCard(d.querySelector('.at'));}
-  _toolGroup=null; // 新的助手发言打断工具分组，之后的调用另起一组
   els.msgs.appendChild(d);scroll();return d;
 }
 
@@ -230,150 +236,53 @@ function zoomMedia(src){
   }
 }
 
+/* ===== 过程输出：正文只留结论，过程进右侧运行面板 =====
+   以前每条 terminal 命令/输出都是正文里的一行（命令 JSON + 多行输出），
+   一屏就被明细塞满，读结论要往下翻很久——翻的时候它还在动。
+   现在：
+   - 普通过程行（工具回显、命令输出摘要）只进右侧面板「命令」区（最多留 5 条）；
+   - ✗/⚠ 失败行**仍然进正文**、单独标红常显，同时面板里也留一份——
+     事故不能被搬进侧栏，那是唯一必须一眼看到的东西。 */
 export function addTool(t){
-  const d=document.createElement('div');d.className='msg tool';
-  // 错误/警告行不再套「⚙ 」工具前缀，单独标红——之前 ✗ 报错也顶着齿轮混在工具流里，
-  // 失败时一屏分不清哪条是进度哪条是事故
   const bad=/^[✗⚠]/.test(t);
-  if(bad)d.classList.add('bad');
-  const clean=(t.startsWith('⚙ ')||bad)?t:'⚙ '+t;
-  d.innerHTML=`<span class="tick">›</span><span></span>`;d.querySelector('span:last-child').textContent=clean;
-  els.msgs.appendChild(d);scroll();
-}
-
-/* ===== 工具调用卡片（结构化）：展示 agent 正在调用的工具 + 参数 + 输出 ===== */
-function tcIcon(status){
-  if(status==='running')return '<span class="tc-spin">'+icon('loader')+'</span>';
-  if(status==='error')return '<span class="tc-ok tc-bad">'+icon('close')+'</span>';
-  return '<span class="tc-ok">'+icon('check')+'</span>';
-}
-
-// 一行摘要：参数常常是一整条命令行（PowerShell 一长串，转义后满屏反斜杠），
-// 直接把工具名当标题等于没信息。这里剥掉解释器前缀，露出真正的动作。
-function toolSummary(tc){
-  let a=String((tc&&tc.args)||'').replace(/\s+/g,' ').trim();
-  if(!a)return '';
-  a=a
-    .replace(/^["']?[A-Za-z]:[\\/][^"']*?(?:powershell|pwsh|cmd|bash|sh|python[\d.]*)\.exe["']?\s*/i,'')
-    .replace(/^["']?[^"'\s]*?\/(?:bash|sh|zsh|python[\d.]*)["']?\s*/,'')
-    .replace(/^(?:-Command|-c|-lc|-e|-NoProfile)\b\s*/i,'')
-    .replace(/^["']+|["']+$/g,'')
-    .trim();
-  return a.length>76?a.slice(0,76)+'…':a;
-}
-
-function buildToolCard(tc){
-  const d=document.createElement('div');
-  d.className='msg toolcard'+(tc.status==='running'?' running':' done');
-  if(tc.id)d.dataset.toolId=tc.id;
-  const summary=toolSummary(tc);
-  d.innerHTML=`
-    <button class="tc-head" type="button">
-      <span class="tc-tool tc-kind-${toolKind(tc.tool)}">${toolIcon(tc.tool)}</span>
-      <span class="tc-icon">${tcIcon(tc.status)}</span>
-      <span class="tc-name"></span>
-      ${summary?'<span class="tc-sum"></span>':''}
-      <span class="tc-chev">▾</span>
-    </button>
-    <div class="tc-body">
-      <div class="tc-sec">参数<pre class="tc-pre"></pre></div>
-      <div class="tc-sec">输出<pre class="tc-pre"></pre></div>
-    </div>`;
-  // 命令行里含 < > & 很常见，统一走 textContent，不拼进 innerHTML
-  d.querySelector('.tc-name').textContent=tc.tool||'tool';
-  const sumEl=d.querySelector('.tc-sum');
-  if(sumEl)sumEl.textContent=summary;
-  const secs=d.querySelectorAll('.tc-pre');
-  secs[0].textContent=tc.args||'(无参数)';
-  secs[1].textContent=tc.output||(tc.status==='running'?'执行中…':'');
-  d.querySelector('.tc-head').onclick=()=>{
-    d.classList.toggle('open');
-    scroll();
-  };
-  // 运行中默认展开，完成默认收起（除非用户已手动展开）
-  if(tc.status==='running')d.classList.add('open');
-  return d;
-}
-
-/* ===== 工具调用归组 =====
-   一次任务常常连调 4-6 个工具，逐张卡片铺开会把正文挤成一条缝，
-   而收起状态每张只有 "bash" 三个字母，信息量几乎为零。
-   改成：连续的工具调用收进一个折叠组，组头写"执行了 N 步"，
-   运行中展开、全部完成后自动收起。中间夹了助手发言就断开重开一组。 */
-let _toolGroup = null;
-
-function openToolGroup(){
-  const g=document.createElement('div');
-  g.className='msg toolgroup open';
-  g.innerHTML='<button class="tg-head" type="button">'
-    +'<span class="tg-icon">'+icon('tool')+'</span>'
-    +'<span class="tg-count">执行中</span>'
-    +'<span class="tg-kinds"></span>'
-    +'<span class="tc-chev">▾</span></button>'
-    +'<div class="tg-body"></div>';
-  g.querySelector('.tg-head').onclick=()=>{g.classList.toggle('open');scroll();};
-  els.msgs.appendChild(g);
-  return g;
-}
-
-function refreshToolGroup(g){
-  if(!g||!g.isConnected)return;
-  const cards=g.querySelectorAll('.toolcard');
-  const running=g.querySelectorAll('.toolcard.running').length;
-  const bad=g.querySelectorAll('.toolcard.done .tc-bad').length;
-  const cnt=g.querySelector('.tg-count');
-  if(cnt){
-    if(running)cnt.textContent='执行中 · 已跑 '+cards.length+' 步';
-    else cnt.textContent='执行了 '+cards.length+' 步'+(bad?'（'+bad+' 步失败）':'');
-  }
-  // 收起状态下组头要能看出用了什么工具，否则只剩一个步数，等于没说
-  const kinds=g.querySelector('.tg-kinds');
-  if(kinds){
-    const tally={};
-    cards.forEach(c=>{const n=(c.querySelector('.tc-name')||{}).textContent||'';if(n)tally[n]=(tally[n]||0)+1;});
-    kinds.textContent=Object.entries(tally).slice(0,3).map(([n,c])=>n+'×'+c).join(' · ');
-  }
-  // 全部完成 → 自动收起，只留一行，给正文让位
-  if(!running)g.classList.remove('open');
-}
-
-export function resetToolGroup(){ _toolGroup=null; }
-
-export function addToolCall(tc){
-  if(!tc)return;
-  const existing = tc.id ? els.msgs.querySelector(`[data-tool-id="${CSS.escape(String(tc.id))}"]`) : null;
-  if(existing){
-    existing.className='msg toolcard'+(tc.status==='running'?' running':' done');
-    const stIco=existing.querySelector('.tc-icon');
-    if(stIco)stIco.innerHTML=tcIcon(tc.status);
-    // 工具名可能后到（先 running 再确认具体工具），图标与底色跟着刷新
-    const toolIco=existing.querySelector('.tc-tool');
-    if(toolIco){
-      toolIco.innerHTML=toolIcon(tc.tool);
-      toolIco.className='tc-tool tc-kind-'+toolKind(tc.tool);
-    }
-    const name=existing.querySelector('.tc-name');
-    if(name)name.textContent=tc.tool||'tool';
-    const secs=existing.querySelectorAll('.tc-pre');
-    if(secs[0])secs[0].textContent=tc.args||'(无参数)';
-    if(secs[1])secs[1].textContent=tc.output||(tc.status==='running'?'执行中…':'');
-    existing.classList.toggle('open',tc.status==='running');
-    // 用卡片自己所在的分组兜底：中途可能已经另起过组，_toolGroup 未必指向它
-    const grp=existing.closest('.toolgroup')||_toolGroup;
-    if(tc.status==='running'&&grp){grp.classList.add('open');}
-    refreshToolGroup(grp);
+  if(bad){
+    const d=document.createElement('div');d.className='msg tool bad';
+    d.innerHTML='<span class="tick">›</span><span></span>';
+    d.querySelector('span:last-child').textContent=t;
+    els.msgs.appendChild(d);scroll();
+    // 面板里也记一笔：翻命令时能对上「这行是失败的那条」
+    try{ dockAddLine(t); }catch{}
     return;
   }
+  try{ dockAddLine(t); }catch{}
+}
+
+/* ===== 工具调用：渲染逻辑全部搬到 views/rundock.js =====
+   正文里不再有工具卡片与日志折叠组——过程只进右侧运行面板。
+   这里保留 addToolCall / addTool 两个出口，负责「失败回正文」这条唯一例外。 */
+
+export function addToolCall(tc){
+  // 工具调用（名字 / 参数 / 输出）是过程，只进右侧运行面板，不再铺进正文。
+  // 唯一的例外仍然是失败：失败要在正文里看得见，所以额外补一条红字。
+  if(!tc)return;
   // agent 说完话立刻去调工具 → 那句话是过程话术，不是结论，弱化一级
   const prev=els.msgs.lastElementChild;
   if(prev&&prev.classList&&prev.classList.contains('asst')&&!prev.classList.contains('interim')){
     prev.classList.add('interim');
   }
-  if(!_toolGroup||!_toolGroup.isConnected)_toolGroup=openToolGroup();
-  _toolGroup.classList.add('open');
-  _toolGroup.querySelector('.tg-body').appendChild(buildToolCard(tc));
-  refreshToolGroup(_toolGroup);
-  scroll();
+  const wasRunning = (tc.status==='running');
+  try{ dockToolCall(tc); }catch{}
+  if(tc.status==='error'||tc.isError){
+    const d=document.createElement('div');
+    d.className='msg tool bad';
+    d.innerHTML='<span class="tick">›</span><span></span>';
+    d.querySelector('span:last-child').textContent='✗ '+(tc.tool||'工具')+' 失败：'
+      +String(tc.output||'').replace(/\s+/g,' ').slice(0,200);
+    els.msgs.appendChild(d);scroll();
+  } else if(wasRunning){
+    // 跑起来的时候把正文贴到底：用户眼睛在正文上，别让他以为卡住了
+    scroll();
+  }
 }
 
 /* ===== 语音朗读（TTS）：后端 /api/tts 生成 mp3 + audio 播放 ===== */
@@ -430,35 +339,80 @@ export function addPlan(t){
   els.msgs.appendChild(d);scroll();
 }
 
-/* ===== update_plan：可勾选计划清单卡片（每会话一张，原地更新） ===== */
-let _planCard=null;
-let _planConv=null;
-const _planIcon={pending:'○',in_progress:'◐',completed:'●'};
-const _planCls={pending:'ps-pend',in_progress:'ps-run',completed:'ps-done'};
+/* ===== update_plan：计划只进右侧运行面板 =====
+   以前是一张卡片插在正文里，跑几步就被后面的输出顶上去，想看一眼「做到哪了」
+   得往上翻好几屏。现在固定在右侧面板顶部：哪步在跑、完成几项，一直看得见。 */
 export function showPlan(steps,convId){
-  if(!els.msgs)return;
-  // 换会话或旧卡片已被滚动出视口时重置
-  if(_planConv!==convId){_planCard=null;_planConv=convId;}
-  if(!_planCard||!_planCard.isConnected){
-    _planCard=document.createElement('div');_planCard.className='msg plancard';
-    _planCard.innerHTML='<div class="pc-head">📋 任务计划</div><div class="pc-steps"></div>';
-    els.msgs.appendChild(_planCard);
-  }
-  const box=_planCard.querySelector('.pc-steps');
-  box.innerHTML='';
-  (steps||[]).forEach(s=>{
-    const row=document.createElement('div');row.className='pc-step '+(_planCls[s.status]||'ps-pend');
-    row.innerHTML='<span class="pc-ico">'+(_planIcon[s.status]||'○')+'</span><span class="pc-t"></span>';
-    row.querySelector('.pc-t').textContent=s.title||'';
-    box.appendChild(row);
-  });
-  const doneN=(steps||[]).filter(s=>s.status==='completed').length;
-  _planCard.querySelector('.pc-head').textContent='📋 任务计划 '+doneN+'/'+(steps||[]).length;
-  scroll();
+  try{ dockShowPlan(steps,convId); }catch{}
 }
-export function resetPlanCard(){_planCard=null;_planConv=null;}
+export function resetPlanCard(){ try{ dockResetPlan(null); }catch{} }
 
-/* ===== Markdown 渲染（流结束后一次性渲染） ===== */
+/* ===== 流式增量渲染 =====
+   问题根源：流式阶段 ws.js 只做 `at.textContent = 累积原文`，而 .msg 是
+   white-space:pre-wrap —— 于是屏幕上铺的是 **markdown 源码**：`**粗体**`、
+   `| a | b |` 表格竖线、``` 围栏、`### 标题` 全按字面显示；直到 assistant_flush
+   才 renderMarkdown 解析一次，视觉上就是"边输出边乱，输出完才变好看"。
+
+   现在按 ~110ms 节流做增量渲染，且只在「安全边界」之前 parse：
+   未闭合的代码围栏之后一律作为纯文本尾巴显示，避免半截表格/代码块反复重排抖动。
+   真源码单独存 WeakMap —— 渲染后 el.textContent 已是纯文本，再拿去 parse 会丢语法。 */
+const SRC = new WeakMap();      // el -> markdown 源码
+const TIMERS = new WeakMap();   // el -> 节流定时器
+
+// 排查探针：控制台敲 window.__novaStreamMD 就知道当前页面跑的是不是增量渲染版本。
+// 之前"改完还是老样子"最常见的原因是页面没真正重载（模块图被浏览器内存缓存住）。
+if (typeof window !== 'undefined') {
+  window.__novaStreamMD = 'v1-110ms';
+  try { console.info('[nova] 流式 markdown 增量渲染已启用:', window.__novaStreamMD); } catch {}
+}
+
+export function appendStreamSource(el, extra){
+  if (!el || !extra) return;
+  const cur = SRC.get(el);
+  if (typeof cur === 'string') SRC.set(el, cur + extra);
+}
+
+// 可安全交给 marked 的前缀长度：最后一个「围栏外空行」；围栏未闭合则不再往后切
+function stableCut(src){
+  let off = 0, fence = null, cut = 0;
+  for (const line of String(src).split('\n')) {
+    const t = line.trim();
+    const m = t.match(/^(```+|~~~+)/);
+    if (m) { if (!fence) fence = m[1][0]; else if (m[1][0] === fence) fence = null; }
+    else if (!fence && t === '') cut = off + line.length + 1;
+    off += line.length + 1;
+  }
+  return fence ? cut : String(src).length;
+}
+
+function paintStream(el){
+  const buf = SRC.get(el) || '';
+  if (!el.isConnected) return;
+  ensureMarkdownRenderer();
+  if (!window.marked) { el.textContent = buf; el.style.whiteSpace = 'pre-wrap'; return; }
+  const cut = stableCut(buf);
+  let html = '';
+  try { html = window.marked.parse(buf.slice(0, cut), { breaks: true, gfm: true }); }
+  catch { el.textContent = buf; el.style.whiteSpace = 'pre-wrap'; return; }
+  el.innerHTML = html;
+  el.style.whiteSpace = 'normal';
+  const tail = buf.slice(cut);
+  if (tail) {
+    const s = document.createElement('span');
+    s.className = 'md-tail';
+    s.textContent = tail;
+    el.appendChild(s);
+  }
+}
+
+export function streamRender(el, buf){
+  if (!el) return;
+  SRC.set(el, buf == null ? '' : String(buf));
+  if (TIMERS.has(el)) return; // 节流：同一气泡 110ms 内只重绘一次
+  TIMERS.set(el, setTimeout(() => { TIMERS.delete(el); try { paintStream(el); } catch (e) {} }, 110));
+}
+
+/* ===== Markdown 渲染（整段解析：流结束 / 历史回放） ===== */
 let _mdRendererReady = false;
 function ensureMarkdownRenderer(){
   if(_mdRendererReady) return;
@@ -474,11 +428,15 @@ function ensureMarkdownRenderer(){
   }catch(e){ console.error("marked init failed", e); }
 }
 
-export function renderMarkdown(el){
+export function renderMarkdown(el, srcOpt){
   if(!el) return;
   ensureMarkdownRenderer();
   if(!window.marked) return;
-  const raw = el.textContent || "";
+  // 已经做过增量渲染时，textContent 是「渲染后的纯文本」，再 parse 会丢掉全部语法，
+  // 所以优先用 WeakMap 里的源码
+  const raw = (typeof srcOpt === 'string') ? srcOpt : (SRC.get(el) || el.textContent || "");
+  const pending = TIMERS.get(el);
+  if(pending){ clearTimeout(pending); TIMERS.delete(el); } // 收尾渲染后别再被节流定时器覆盖
   // 分离末尾的 "─ 完成 (...) ─" 标记（endRun 之后追加的）
   const m = raw.match(/(\n─ 完成 \([^)]*\) ─\s*)$/);
   const body = m ? raw.slice(0, m.index) : raw;
@@ -511,7 +469,9 @@ export function renderMarkdown(el){
   }
   el.innerHTML = "";
   el.appendChild(wrap);
-  el.style.whiteSpace = ""; // 渲染后清除流式用的 pre-wrap，交给 CSS 排版
+  // 必须是 normal：.msg 的 white-space:pre-wrap 是给流式纯文本用的，
+  // 渲染成 HTML 后它会把标签之间的换行当成真空行（卡片被撑高的老问题同源）
+  el.style.whiteSpace = "normal";
   if(tail){
     const t = document.createElement("div");
     t.className = "md-done";
@@ -553,8 +513,31 @@ function flashCopied(btn){
   }, 800);
 }
 
+/* 失败条渲染：实时结束与历史回放共用同一副外观，避免「刷新前后长得不一样」。
+   - retry=true（实时）：state.lastAgentPrompt 还在内存，重试按钮可用；
+   - retry=false（历史回放）：刷新后 lastAgentPrompt 已丢，绝不渲染一个点了没反应的假按钮，
+     只保留失败标记 + 原因。用户要重跑，直接把当时那条 user 消息再发一次即可。 */
+export function renderRunFail({reason='',elapsed=null,retry=false}={}){
+  const line=document.createElement('div');line.className='runfail';
+  const r=reason?String(reason).slice(0,160):'';
+  line.innerHTML='✗ 本次任务失败'+(elapsed?'（'+esc(elapsed)+'s）':'')
+    +(r?'<span class="rf-reason">'+esc(r)+'</span>':'')
+    +(retry?' <button type="button" class="rf-retry">↻ 重试/续跑</button>':'');
+  if(retry){
+    const btn=line.querySelector('.rf-retry');
+    if(btn)btn.onclick=()=>{
+      line.remove();
+      if(state.lastAgentPrompt){els.input.value=state.lastAgentPrompt;submit();}
+    };
+  }
+  const hist=els.msgs;
+  if(hist){hist.appendChild(line);scroll();}
+  return line;
+}
+
 export function endRun(ok,m){
   hideThinking();
+  // 一轮结束：过程已经只在右侧面板里，正文不需要收尾折叠动作
   if(state.cur){const c=state.cur.querySelectorAll('.cursor');c.forEach(x=>x.remove())}
   const rcNum=Number(m&&m.rc);
   const failBar=ok&&rcNum>0&&m.mode!=='discuss'&&m.mode!=='relay'&&m.mode!=='chat';
@@ -564,29 +547,19 @@ export function endRun(ok,m){
     const txt=(m&&m.reason)?('✗ '+m.reason):(ok?'（没有文本输出）':'（连接中断，未收到输出）');
     state.cur=addAsst(txt,{model:(m&&m.model)||state.currentModel,mode:(m&&m.mode)||'agent',rc:m&&m.rc});
   }
-  if(ok&&m.elapsed){const at=state.cur&&state.cur.querySelector('.at');if(at&&at.textContent)at.textContent+=`\n─ 完成 (${m.elapsed}s${m.mode==='agent'?(m.rc===0?'':'，失败'):''}) ─`;}
+  if(ok&&m.elapsed){
+    const at=state.cur&&state.cur.querySelector('.at');
+    if(at&&at.textContent){
+      const tail=`\n─ 完成 (${m.elapsed}s${m.mode==='agent'?(m.rc===0?'':'，失败'):''}) ─`;
+      at.textContent+=tail;
+      appendStreamSource(at,tail); // 收尾渲染走 WeakMap 源码，尾巴也得进源码，否则会被丢掉
+    }
+  }
   if(state.cur){const at=state.cur.querySelector('.at');if(at)renderMarkdown(at);}
   // 失败收尾条：成败一眼可见，失败原因直接给出，一键重试
   if(failBar){
-    // 原因如果和刚打出的 ✗ 工具行是同一段话就不重复展示（启动失败类场景两者必然相同）
-    let reason=m.reason?String(m.reason).slice(0,160):'';
-    if(reason){
-      try{
-        const tools=els.msgs.querySelectorAll('.msg.tool');
-        const last=tools.length?tools[tools.length-1].textContent:'';
-        if(last&&last.includes(reason.slice(0,40)))reason='';
-      }catch(e){}
-    }
-    const line=document.createElement('div');line.className='runfail';
-    line.innerHTML='✗ 本次任务失败'+(m.elapsed?'（'+esc(m.elapsed)+'s）':'')
-      +(reason?'<span class="rf-reason">'+esc(reason)+'</span>':'')
-      +' <button type="button" class="rf-retry">↻ 重试/续跑</button>';
-    line.querySelector('.rf-retry').onclick=()=>{
-      line.remove();
-      if(state.lastAgentPrompt){els.input.value=state.lastAgentPrompt;submit();}
-    };
-    const hist=els.msgs;
-    if(hist){hist.appendChild(line);scroll();}
+    // 实时结束：state.lastAgentPrompt 还在内存里，重试按钮可用。
+    renderRunFail({ reason, elapsed:m.elapsed, retry:true });
   }
   state.cur=null;
   state.running=false;els.send.innerHTML='➤';setStat('已连接','live');
@@ -686,21 +659,19 @@ export async function submit(){
   const dm = groupAct ? q.match(/^(?:大家讨论|讨论|@所有人)[:：]\s*(.*)$/) : null;
   const discussQ = dm ? (dm[1]||'').trim() : null;
 
-  // 图片：支持视觉的模型走多模态分析；不支持的模型作为附件上传（agent 也能从链接取文件）
+  // 图片：多模态直传。内核模型（DeepSeek V4.1 Flash）实测支持视觉，
+  // 把 base64 随 payload.images 直接送进去，让模型真正「看见」像素。
+  // 不再降级成 /uploads 链接文字——那只是把附件名塞进 prompt，模型看不到图。
   let imgAttachText='';
+  const imgDataB64=[];
   if(hasImg){
     if(groupAct){addErr('群聊暂不支持图片，请用普通对话');clearPendingImages();return;}
-    // 单模式：目标全是带工具的执行器，图片一律上传为附件、由执行器按路径读取。
-    // 不再有「纯视觉对话模型直接走多模态 messages」这条旁路，auto 也不再特殊。
     for(const img of state.pendingImages){
-      try{
-        const dataB64=(img.dataUrl||'').split(',')[1];
-        if(!dataB64){continue;}
-        const r=await api.upload(img.name||'image.png',dataB64,'image/png');
-        if(r&&r.url)imgAttachText+='\n[附件图片: '+r.url+' · '+(img.name||'image')+']';
-        else addErr('图片上传失败');
-      }catch(err){addErr('图片上传出错：'+(err&&err.message||err));}
+      const dataB64=(img.dataUrl||'').split(',')[1];
+      if(!dataB64){continue;}
+      imgDataB64.push(dataB64);
     }
+    if(!imgDataB64.length)addErr('图片读取失败，请重试');
   }
 
   // 任意文件：文本类小文件直接读内容注入 prompt；其余上传后带绝对路径（内核 shell/view_image 可读）
@@ -749,6 +720,12 @@ export async function submit(){
     payload={type:'run',prompt:q+imgAttachText,model:'nova-kernel',convId:state.currentConv};
     state.lastAgentPrompt=q; // 失败重试条直接复用这条 prompt
     if(state.pendingSkill){payload.skill=state.pendingSkill;state.pendingSkill=null;}
+  }
+  // 图片 base64 直传：内核把它组装成 image_url 多模态消息，模型真能看见。
+  // 编排/讨论路径目前只收 prompt，图片仍走不通——在那两条路径上退回链接文字。
+  if(imgDataB64.length){
+    if(payload.type==='run')payload.images=imgDataB64;
+    else payload.prompt=(payload.prompt||'')+'\n[图片无法在此模式直传，共 '+imgDataB64.length+' 张]';
   }
   if(hasVideo){
     const vtxt=state.pendingVideos.map(v=>'\n[附件视频: '+v.url+' · '+v.name+']').join('\n');

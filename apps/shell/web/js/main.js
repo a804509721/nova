@@ -1,6 +1,8 @@
 /* ===== 入口：装配所有模块并启动 ===== */
 import { state, els, bindEls } from './state.js';
 import { switchView, initChat } from './views/chat.js';
+// 右侧运行面板：计划 + 命令。过程不进正文，只在这里滚。
+import { bindDock } from './views/rundock.js';
 import { initModels, loadConvs } from './views/conv.js';
 import { initNotif, loadNotifs } from './views/notif.js';
 import { initSettings } from './views/settings.js';
@@ -76,6 +78,7 @@ function init(){
   document.getElementById('tabMcp').onclick=()=>{switchView('Mcp');loadMcpView();};
   document.getElementById('btnRunning').onclick=()=>showRunning();
   bindTerm();
+  bindDock(); // 运行面板：宽屏默认打开，窄屏默认收起（见 rundock.js）
   initApps();
   // 设置视图关闭 → 回聊天
   window.closeFuncDrawer=()=>switchView('Chat');

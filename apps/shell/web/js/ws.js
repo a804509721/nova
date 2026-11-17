@@ -2,6 +2,7 @@
 import { state, els } from './state.js';
 import { openModal, closeModal } from './modal.js';
 import { addPlan, addAsst, addTool, addToolCall, addErr, showThinking, hideThinking, endRun, renderMarkdown, setStat, scroll, showPlan, resetPlanCard, streamRender } from './views/chat.js';
+import { dockClear } from './views/rundock.js';
 import { renderNotifs } from './views/notif.js';
 import { loadTasks, renderTasks } from './views/tasks.js';
 import { esc, modelName } from './utils.js';
@@ -267,6 +268,9 @@ export function connect(){
         state.asstBuf='';state.cur=null;
       }
       if(m.convId)state.currentConv=m.convId;
+      // 新的一轮开始：运行面板清空。上一轮的命令留在面板里只会误导——
+      // 用户看面板是为了知道「现在在跑什么」，不是翻历史。
+      try{ dockClear(m.convId); }catch{}
       if(m.convId&&!state.runningTasks.find(t=>t.convId===m.convId)){
         state.runningTasks.push({convId:m.convId,model:m.model||m.agents||'codex',type:m.mode,prompt:'',startedAt:Date.now()});
         updateRunBadge();
