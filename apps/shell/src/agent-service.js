@@ -1008,7 +1008,10 @@ function startRun(ws, modelCfg, prompt, convId, images) {
           console.log('[agent] 完成度校验未通过: ' + gate.code + ' — ' + gate.reason);
           try {
             store.appendMessage(convId, {
-              role: 'assistant', model: 'system', mode: 'system', rc: 3, at: Date.now(),
+              role: 'assistant', model: 'system', mode: 'system', rc: 3, at: Date.now(), elapsed,
+              // failReason 存短原因（= 实时 done 的 reason），供历史回放画成同款失败条；
+              // content 保留完整说明。二者分开：刷新前后看到的原因一致，不会「内容变了」。
+              failReason: gate.reason,
               content: gate.message,
             });
             safeSend(ws, { type: 'assistant_flush', convId });

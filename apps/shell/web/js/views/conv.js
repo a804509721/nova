@@ -2,7 +2,7 @@
 import { state, els } from '../state.js';
 import { esc, statusBadge, fmtTime, modelName, agentAvatar, agentAvatarClass } from '../utils.js';
 import { api } from '../api.js';
-import { switchView, addAsst, addUser, addToolCall, addErr, setStat, contentToParts, updateImgBtnState, renderMarkdown, showEmptyState } from './chat.js';
+import { switchView, addAsst, addUser, addToolCall, addErr, setStat, contentToParts, updateImgBtnState, renderMarkdown, showEmptyState, renderRunFail } from './chat.js';
 import { icon } from '../icons.js';
 import { sendGroupMembers } from '../ws.js';
 
@@ -92,6 +92,13 @@ export async function openConv(id){
     else if(m.role==='tool'){
       if(!(m.tool||m.args||m.output))return;
       addToolCall({ id: m.tcId || m.id, tool: m.tool, args: m.args, output: m.output, status: m.status || 'done' });
+    }
+    else if(m.role==='assistant'&&Number(m.rc)===3){
+      // 完成度校验失败的消息：历史回放也要画成失败条，和实时结束时长一个样，
+      // 别让它伪装成 Nova 又发了一段正文（刷新前后「内容不一样」的根因）。
+      // 原因优先取落库时短的 failReason（= done.reason），没有再退回 content。
+      // retry:false —— 刷新后 lastAgentPrompt 已丢，不放点了没反应的假重试按钮。
+      renderRunFail({reason:m.failReason||m.content||'',elapsed:m.elapsed,retry:false});
     }
     else if(m.role==='assistant'&&m.mode!=='skip'&&m.content!=='（无文本输出）'){
       const p=contentToParts(m.content);

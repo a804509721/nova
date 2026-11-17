@@ -553,6 +553,28 @@ function flashCopied(btn){
   }, 800);
 }
 
+/* 失败条渲染：实时结束与历史回放共用同一副外观，避免「刷新前后长得不一样」。
+   - retry=true（实时）：state.lastAgentPrompt 还在内存，重试按钮可用；
+   - retry=false（历史回放）：刷新后 lastAgentPrompt 已丢，绝不渲染一个点了没反应的假按钮，
+     只保留失败标记 + 原因。用户要重跑，直接把当时那条 user 消息再发一次即可。 */
+export function renderRunFail({reason='',elapsed=null,retry=false}={}){
+  const line=document.createElement('div');line.className='runfail';
+  const r=reason?String(reason).slice(0,160):'';
+  line.innerHTML='✗ 本次任务失败'+(elapsed?'（'+esc(elapsed)+'s）':'')
+    +(r?'<span class="rf-reason">'+esc(r)+'</span>':'')
+    +(retry?' <button type="button" class="rf-retry">↻ 重试/续跑</button>':'');
+  if(retry){
+    const btn=line.querySelector('.rf-retry');
+    if(btn)btn.onclick=()=>{
+      line.remove();
+      if(state.lastAgentPrompt){els.input.value=state.lastAgentPrompt;submit();}
+    };
+  }
+  const hist=els.msgs;
+  if(hist){hist.appendChild(line);scroll();}
+  return line;
+}
+
 export function endRun(ok,m){
   hideThinking();
   if(state.cur){const c=state.cur.querySelectorAll('.cursor');c.forEach(x=>x.remove())}
@@ -577,16 +599,8 @@ export function endRun(ok,m){
         if(last&&last.includes(reason.slice(0,40)))reason='';
       }catch(e){}
     }
-    const line=document.createElement('div');line.className='runfail';
-    line.innerHTML='✗ 本次任务失败'+(m.elapsed?'（'+esc(m.elapsed)+'s）':'')
-      +(reason?'<span class="rf-reason">'+esc(reason)+'</span>':'')
-      +' <button type="button" class="rf-retry">↻ 重试/续跑</button>';
-    line.querySelector('.rf-retry').onclick=()=>{
-      line.remove();
-      if(state.lastAgentPrompt){els.input.value=state.lastAgentPrompt;submit();}
-    };
-    const hist=els.msgs;
-    if(hist){hist.appendChild(line);scroll();}
+    // 实时结束：state.lastAgentPrompt 还在内存里，重试按钮可用。
+    renderRunFail({ reason, elapsed:m.elapsed, retry:true });
   }
   state.cur=null;
   state.running=false;els.send.innerHTML='➤';setStat('已连接','live');
