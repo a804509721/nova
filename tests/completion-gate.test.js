@@ -5,7 +5,7 @@
 // 把它变成「不通过」。
 const test = require('node:test');
 const assert = require('node:assert');
-const { verifyCompletion, classifyTool } = require('../apps/shell/src/completion-gate');
+const { verifyCompletion, classifyTool, pickCheckDir, isInternalPath } = require('../apps/shell/src/completion-gate');
 
 const base = {
   rc: 0,
@@ -110,6 +110,29 @@ test('缺字段不炸', () => {
   assert.strictEqual(verifyCompletion({}).ok, true);
   assert.strictEqual(verifyCompletion(null).ok, true);
   assert.strictEqual(verifyCompletion(undefined).ok, true);
+});
+
+test('取证目录：默认锁工作区，跨工作区放开时跟到仓库根', () => {
+  const ws = '/nova/workspace';
+  const root = '/nova';
+  assert.strictEqual(pickCheckDir({ workspaceDir: ws, rootDir: root }), ws);
+  assert.strictEqual(pickCheckDir({ allowOutside: false, workspaceDir: ws, rootDir: root }), ws);
+  assert.strictEqual(pickCheckDir({ allowOutside: true, workspaceDir: ws, rootDir: root }), root);
+  // 开了跨工作区但没给 rootDir，退回工作区，取证不能落空
+  assert.strictEqual(pickCheckDir({ allowOutside: true, workspaceDir: ws }), ws);
+  // 缺字段不炸
+  assert.strictEqual(pickCheckDir(), undefined);
+});
+
+test('内部文件：任意层级的 .nova/ 都过滤，正常源码路径不误伤', () => {
+  assert.strictEqual(isInternalPath('.nova/checkpoints/blobs/x'), true);
+  assert.strictEqual(isInternalPath('../.nova/state.json'), true);
+  assert.strictEqual(isInternalPath('apps/shell/.nova/checkpoints/blobs/x'), true);
+  assert.strictEqual(isInternalPath('apps/shell/src/agent-service.js'), false);
+  assert.strictEqual(isInternalPath('kernel/nova_kernel/core/prompt_builder.py'), false);
+  assert.strictEqual(isInternalPath('.novafile/x'), false); // .nova 必须是完整目录段
+  assert.strictEqual(isInternalPath(''), false);
+  assert.strictEqual(isInternalPath(null), false);
 });
 
 test('工具分类：写文件 / 跑命令 / 其它', () => {

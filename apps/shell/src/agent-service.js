@@ -11,7 +11,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { execSync, execFileSync } = require('child_process');
 const createNovaKernelAdapter = require('./agents/nova-kernel.adapter');
-const { verifyCompletion, classifyTool } = require('./completion-gate');
+const { verifyCompletion, classifyTool, pickCheckDir, isInternalPath } = require('./completion-gate');
 const {
   resolveBin, spawnTool, buildHermesArgv, writeQueryFile, parseHermesEvent, splitLines, buildCodexArgv,
   parseDshEvent, probeBin, explainSpawnError,
@@ -740,7 +740,6 @@ ${prompt}`;
   // ===== 项目改动摘要（git diff），任务结束后把改了什么发给用户 =====
   // 过滤内核内部状态文件（.nova/：longrun 报告、会话记忆等）——agent 每跑
   // 一轮都会写这些，不该当成"项目改动"反复报给用户。
-  const INTERNAL_FILE_RE = /^["']?\.{1,2}[\\/]+\.nova[\\/]/;
   function stripQuotes(p) { return String(p || '').trim().replace(/^"|"$/g, ''); }
   function fileSig(abs) {
     try {
@@ -759,7 +758,7 @@ ${prompt}`;
         if (!line.trim()) continue;
         const code = line.slice(0, 2).trim();
         const rel = stripQuotes(line.slice(3));
-        if (!rel || INTERNAL_FILE_RE.test(rel)) continue;
+        if (!rel || isInternalPath(rel)) continue;
         map.set(rel, { code, sig: fileSig(path.join(dir, rel)) });
       }
       return map;
@@ -923,9 +922,16 @@ function startRun(ws, modelCfg, prompt, convId) {
     runningConvs.add(convId);
     const runId = newRunId();
     // 改动卡片基线：开跑前记一次工作区指纹，收尾时只有真的变了才报。
-    // 目录必须是 agent 真正干活的目录：现在所有执行器统一拿 agentWorkDir()
-    // （项目根，无项目时 defaultProject），diff 基线与工作目录天然一致。
-    const diffDir = agentWorkDir();
+    // 取证目录必须跟内核实际能写到的范围一致：
+    //  - 默认锁在工作区，取 agentWorkDir()（项目根，无项目时 defaultProject）；
+    //  - 开了 NOVA_ALLOW_OUTSIDE_WORKSPACE 后内核能写整个仓库，取证也得放宽到
+    //    仓库根，否则 apps/ 下的真实落盘会被看成「零改动」，触发 no-file-change
+    //    误判，逼模型反复自证、陷入死循环。
+    const diffDir = pickCheckDir({
+      allowOutside: process.env.NOVA_ALLOW_OUTSIDE_WORKSPACE === '1',
+      workspaceDir: agentWorkDir(),
+      rootDir: config.rootDir,
+    });
     const diffBase = gitSnapshot(diffDir);
     // 完成度校验的输入侧计数：只统计「成功发生」的调用（工具卡 status=done 才算），
     // 失败调用不参与判定，避免把「试着调了但被拒」也算成证据。
