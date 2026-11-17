@@ -360,7 +360,8 @@ grep -c "def build_parts" kernel/nova_kernel/core/prompt_builder.py        <span
 grep -c "user_authored\|provenance" kernel/nova_kernel/core/identity.py    <span class="cmt"># 0 ← P1 还没做</span>
 grep -n "function loadIdentity" apps/shell/src/memory-files.js              <span class="cmt"># 空 —— Node 侧解析已删除 ✔</span>
 kernel/.venv/bin/python scripts/identity-block.py --workspace .              <span class="cmt"># 对话路径拿块（Node 调的就是这支）</span>
-ls ~/.nova/                                                                <span class="cmt"># sessions.db + USER.md ✔ + .prompt-stable.json ✔</span>
+ls workspace/.nova/                                                       <span class="cmt"># SOUL.md ✔ + USER.md ✔（项目内优先，18:25 落地）</span>
+ls ~/.nova/                                                                <span class="cmt"># sessions.db + .prompt-stable.json ✔</span>
 cd kernel &amp;&amp; PYTHONPATH=. .venv/bin/python -m unittest tests.test_prompt_tiers tests.test_identity_consistency -q
                                            <span class="cmt"># 21 项：三档稳定 + 三路径逐字节一致 ✔</span>
 
