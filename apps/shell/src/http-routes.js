@@ -812,43 +812,70 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
         } catch {}
       }
       const { spawn, execSync } = require('child_process');
-      // 交接：运行时生成 respawn.bat，由【Windows 计划任务】拉起新壳。
-      // 为什么不用 detached cmd/node：WorkBuddy 等宿主的 Job Object 会收割
-      // 整棵子进程树（cmd 也逃不掉），旧壳一退交接进程跟着死。
-      // 计划任务注册进 Task Scheduler 服务后完全脱离本进程树，由服务拉起，
-      // 任何宿主环境都能闭环。注册失败才降级 detached cmd（真实终端场景能活）。
       const repoRoot = path.join(config.dataDir, '..');
-      const batPath = path.join(config.dataDir, 'respawn.bat');
-      const bat = [
-        '@echo off',
-        'cd /d ' + repoRoot,
-        'set NO_PROXY=api.deepseek.com,ark.cn-beijing.volces.com,.volces.com,127.0.0.1,localhost',
-        'set no_proxy=api.deepseek.com,ark.cn-beijing.volces.com,.volces.com,127.0.0.1,localhost',
-        '"' + process.execPath + '" start.js --no-open >> "' + path.join(config.dataDir, 'respawn.log') + '" 2>&1',
-      ].join('\r\n');
-      try { fs.writeFileSync(batPath, bat, 'ascii'); } catch {}
-      let viaTask = false;
-      try {
-        // schtasks 默认关闭：受限环境（如沙箱）会把 schtasks.exe 列入黑名单，
-        // 一旦调用会直接终止整个 Node 进程，连降级路径都来不及执行。
-        // 需要它脱离宿主进程树时，显式设 NOVA_USE_SCHTASKS=1 启用；否则走 detached cmd。
-        if (process.platform === 'win32' && process.env.NOVA_USE_SCHTASKS === '1') {
-          // 同步注册：必须在本进程还活着时完成注册，服务才接管（schtasks 无秒级精度，最多等约 1 分钟）
-          const t = new Date(Date.now() + 60 * 1000);
-          const st = String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
-          execSync('schtasks /Create /F /TN NovaRespawn /SC ONCE /ST ' + st + ' /TR "cmd /c ' + batPath + '"',
-            { stdio: 'ignore', timeout: 5000 });
-          viaTask = true;
+
+      // 平台分流（2026-11-17 线上事故）：旧实现无条件 spawn('cmd', ['/c', respawn.bat])，
+      // 在 Linux 服务器上 cmd 根本不存在 → spawn ENOENT → 未捕获的 'error' 事件
+      // 直接把整个 Node 壳干崩（exit 1 / FAILURE），systemd 3 秒后拉起 →
+      // 用户看到的就是「跑着跑着没动突然断开连接，马上又好了」。
+      // Windows 保留交接式 bat（宿主 Job Object 会收割子进程树，必须脱离）；
+      // Linux systemd 下根本不需要交接进程——进程一退，Restart=on-failure 自动拉起。
+      if (process.platform === 'win32') {
+        // 交接：运行时生成 respawn.bat，由【Windows 计划任务】拉起新壳。
+        // 为什么不用 detached cmd/node：WorkBuddy 等宿主的 Job Object 会收割
+        // 整棵子进程树（cmd 也逃不掉），旧壳一退交接进程跟着死。
+        // 计划任务注册进 Task Scheduler 服务后完全脱离本进程树，由服务拉起，
+        // 任何宿主环境都能闭环。注册失败才降级 detached cmd（真实终端场景能活）。
+        const batPath = path.join(config.dataDir, 'respawn.bat');
+        const bat = [
+          '@echo off',
+          'cd /d ' + repoRoot,
+          'set NO_PROXY=api.deepseek.com,ark.cn-beijing.volces.com,.volces.com,127.0.0.1,localhost',
+          'set no_proxy=api.deepseek.com,ark.cn-beijing.volces.com,.volces.com,127.0.0.1,localhost',
+          '"' + process.execPath + '" start.js --no-open >> "' + path.join(config.dataDir, 'respawn.log') + '" 2>&1',
+        ].join('\r\n');
+        try { fs.writeFileSync(batPath, bat, 'ascii'); } catch {}
+        let viaTask = false;
+        try {
+          // schtasks 默认关闭：受限环境（如沙箱）会把 schtasks.exe 列入黑名单，
+          // 一旦调用会直接终止整个 Node 进程，连降级路径都来不及执行。
+          // 需要它脱离宿主进程树时，显式设 NOVA_USE_SCHTASKS=1 启用；否则走 detached cmd。
+          if (process.env.NOVA_USE_SCHTASKS === '1') {
+            // 同步注册：必须在本进程还活着时完成注册，服务才接管（schtasks 无秒级精度，最多等约 1 分钟）
+            const t = new Date(Date.now() + 60 * 1000);
+            const st = String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
+            execSync('schtasks /Create /F /TN NovaRespawn /SC ONCE /ST ' + st + ' /TR "cmd /c ' + batPath + '"',
+              { stdio: 'ignore', timeout: 5000 });
+            viaTask = true;
+          }
+        } catch (e) {
+          console.log('[nova] schtasks 注册失败，降级 detached cmd：' + (e.message || e));
         }
-      } catch (e) {
-        console.log('[nova] schtasks 注册失败，降级 detached cmd：' + (e.message || e));
+        if (!viaTask) {
+          const child = spawn('cmd', ['/c', batPath], { detached: true, stdio: 'ignore', windowsHide: true });
+          // 关键兜底：spawn 失败必须吞掉，绝不能让 error 事件崩掉主进程。
+          child.on('error', e => console.log('[nova] 交接进程启动失败：' + (e.message || e)));
+          child.unref();
+        }
+        json(res, 200, { ok: true, restarting: true, convId, via: 'windows-handoff' });
+        console.log('[nova] 收到重启请求（会话 ' + (convId || '-') + '），Windows 交接进程拉起新壳');
+      } else if (process.env.INVOCATION_ID) {
+        // Linux + systemd：本服务配了 Restart=on-failure，进程非 0 退出即被自动拉起。
+        // 直接退出即可，不生成 bat、不 spawn 任何子进程，杜绝 ENOENT 崩壳。
+        json(res, 200, { ok: true, restarting: true, convId, via: 'systemd' });
+        console.log('[nova] 收到重启请求（会话 ' + (convId || '-') + '），交由 systemd 自动拉起');
+        setTimeout(() => { try { process.exit(1); } catch {} }, 400);
+      } else {
+        // Linux 裸机/容器（非 systemd）：detached spawn node 拉起。
+        const child = spawn(process.execPath, ['start.js', '--no-open'], {
+          cwd: repoRoot, detached: true, stdio: 'ignore',
+          env: Object.assign({}, process.env, { NO_PROXY: '*', no_proxy: '*' }),
+        });
+        child.on('error', e => console.log('[nova] 后台拉起新壳失败：' + (e.message || e)));
+        child.unref();
+        json(res, 200, { ok: true, restarting: true, convId, via: 'detached-node' });
+        console.log('[nova] 收到重启请求（会话 ' + (convId || '-') + '），detached node 拉起新壳');
       }
-      if (!viaTask) {
-        spawn('cmd', ['/c', batPath], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-      }
-      json(res, 200, { ok: true, restarting: true, convId });
-      console.log('[nova] 收到重启请求（会话 ' + (convId || '-') + '），交接进程 2 秒后拉起新壳');
-      setTimeout(() => { try { process.exit(0); } catch {} }, 400);
       return;
     }
 
