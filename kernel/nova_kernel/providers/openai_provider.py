@@ -43,6 +43,8 @@ _KNOWN_MODELS: dict[str, dict[str, Any]] = {
     "o3":                {"ctx": 200_000, "vision": True,  "reasoning": True,  "cost_in": 10.00, "cost_out": 40.00},
     "o3-mini":           {"ctx": 200_000, "vision": False, "reasoning": True,  "cost_in": 1.10,  "cost_out": 4.40},
     "o4-mini":           {"ctx": 200_000, "vision": True,  "reasoning": True,  "cost_in": 1.10,  "cost_out": 4.40},
+    # 线上内核实际用的模型：实测支持图片理解（image_url 多模态），1M 上下文、带推理。
+    "deepseek-v4.1-flash": {"ctx": 1_000_000, "vision": True, "reasoning": True, "cost_in": 0.0, "cost_out": 0.0},
     "deepseek-chat":     {"ctx": 64_000,  "vision": False, "reasoning": False, "cost_in": 0.14,  "cost_out": 0.28},
     "deepseek-coder":    {"ctx": 128_000, "vision": False, "reasoning": False, "cost_in": 0.14,  "cost_out": 0.28},
     "deepseek-reasoner": {"ctx": 64_000,  "vision": False, "reasoning": True,  "cost_in": 0.55,  "cost_out": 2.19},

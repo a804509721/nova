@@ -88,16 +88,27 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
 
       // 协议兼容：老客户端 / 外部脚本仍可能发 type:'chat'。
       // 单模式下没有第二条执行路径，这里把消息形状归一化成 run：
-      // 多模态 messages 取最后一条的纯文本部分，图片仍按附件走（见前端）。
+      // 多模态 messages 取最后一条的纯文本 + 图片块（转成 base64 放进 images）。
       // msg.model 若指向纯对话模型，run 分支的兜底会忽略它改挑执行器。
       if (msg.type === 'chat') {
         const last = Array.isArray(msg.messages) ? msg.messages[msg.messages.length - 1] : null;
         let text = msg.prompt || '';
+        const images = [];
         if (last) {
           if (typeof last.content === 'string') text = last.content;
-          else if (Array.isArray(last.content)) text = (last.content.find(c => c && c.type === 'text') || {}).text || text;
+          else if (Array.isArray(last.content)) {
+            text = (last.content.find(c => c && c.type === 'text') || {}).text || text;
+            for (const c of last.content) {
+              if (!c || c.type !== 'image_url') continue;
+              const u = c.image_url && (c.image_url.url || c.image_url);
+              if (typeof u !== 'string') continue;
+              // provider 认 http URL 和纯 base64；data:...;base64, 前缀要先剥掉
+              const m = u.match(/^data:[^,]+;base64,(.*)$/s);
+              images.push(m ? m[1] : u);
+            }
+          }
         }
-        msg = { ...msg, type: 'run', prompt: String(text || '').trim() };
+        msg = { ...msg, type: 'run', prompt: String(text || '').trim(), images: [...(msg.images || []), ...images] };
       }
       if (msg.type === 'run') {
 
@@ -162,7 +173,9 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
             return;
           }
         }
-        proc = agents.startRun(ws, modelCfg, prompt, convId);
+        // 图片 base64 数组：内核组装成多模态消息，模型真能看见（不是附件链接文字）
+        const images = Array.isArray(msg.images) ? msg.images.filter(x => typeof x === 'string' && x) : [];
+        proc = agents.startRun(ws, modelCfg, prompt, convId, images);
         return;
       } else if (msg.type === 'relay') {
         // 接力协作：多个 agent 依次接力执行同一任务

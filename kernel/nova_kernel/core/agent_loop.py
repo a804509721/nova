@@ -571,11 +571,13 @@ class AgentRunLoop:
     # Main Loop
     # ------------------------------------------------------------------
 
-    async def run(self, user_input: str) -> AsyncIterator[str]:
+    async def run(self, user_input: str, images: list[str] | None = None) -> AsyncIterator[str]:
         """Run the agent loop, yielding output chunks.
 
         Args:
             user_input: The user's message.
+            images: Optional base64 data or http URLs attached to this user turn;
+                    provider assembles them into image_url content blocks.
 
         Yields:
             Text chunks as they stream from the model.
@@ -637,8 +639,8 @@ class AgentRunLoop:
         if self._current_task_context:
             self.prompt_builder.set_soul_context(self._current_task_context)
 
-        # Add user message
-        self.messages.append(Message(role=Role.USER, content=user_input))
+        # Add user message（图片随本轮消息附上，provider 组装成 image_url）
+        self.messages.append(Message(role=Role.USER, content=user_input, images=list(images or [])))
 
         # Context compression if needed
         await self._maybe_compress()

@@ -686,21 +686,19 @@ export async function submit(){
   const dm = groupAct ? q.match(/^(?:大家讨论|讨论|@所有人)[:：]\s*(.*)$/) : null;
   const discussQ = dm ? (dm[1]||'').trim() : null;
 
-  // 图片：支持视觉的模型走多模态分析；不支持的模型作为附件上传（agent 也能从链接取文件）
+  // 图片：多模态直传。内核模型（DeepSeek V4.1 Flash）实测支持视觉，
+  // 把 base64 随 payload.images 直接送进去，让模型真正「看见」像素。
+  // 不再降级成 /uploads 链接文字——那只是把附件名塞进 prompt，模型看不到图。
   let imgAttachText='';
+  const imgDataB64=[];
   if(hasImg){
     if(groupAct){addErr('群聊暂不支持图片，请用普通对话');clearPendingImages();return;}
-    // 单模式：目标全是带工具的执行器，图片一律上传为附件、由执行器按路径读取。
-    // 不再有「纯视觉对话模型直接走多模态 messages」这条旁路，auto 也不再特殊。
     for(const img of state.pendingImages){
-      try{
-        const dataB64=(img.dataUrl||'').split(',')[1];
-        if(!dataB64){continue;}
-        const r=await api.upload(img.name||'image.png',dataB64,'image/png');
-        if(r&&r.url)imgAttachText+='\n[附件图片: '+r.url+' · '+(img.name||'image')+']';
-        else addErr('图片上传失败');
-      }catch(err){addErr('图片上传出错：'+(err&&err.message||err));}
+      const dataB64=(img.dataUrl||'').split(',')[1];
+      if(!dataB64){continue;}
+      imgDataB64.push(dataB64);
     }
+    if(!imgDataB64.length)addErr('图片读取失败，请重试');
   }
 
   // 任意文件：文本类小文件直接读内容注入 prompt；其余上传后带绝对路径（内核 shell/view_image 可读）
@@ -749,6 +747,12 @@ export async function submit(){
     payload={type:'run',prompt:q+imgAttachText,model:'nova-kernel',convId:state.currentConv};
     state.lastAgentPrompt=q; // 失败重试条直接复用这条 prompt
     if(state.pendingSkill){payload.skill=state.pendingSkill;state.pendingSkill=null;}
+  }
+  // 图片 base64 直传：内核把它组装成 image_url 多模态消息，模型真能看见。
+  // 编排/讨论路径目前只收 prompt，图片仍走不通——在那两条路径上退回链接文字。
+  if(imgDataB64.length){
+    if(payload.type==='run')payload.images=imgDataB64;
+    else payload.prompt=(payload.prompt||'')+'\n[图片无法在此模式直传，共 '+imgDataB64.length+' 张]';
   }
   if(hasVideo){
     const vtxt=state.pendingVideos.map(v=>'\n[附件视频: '+v.url+' · '+v.name+']').join('\n');

@@ -504,15 +504,15 @@ ${prompt}`;
   // ===== nova-kernel 执行器（独立 Python 内核，走 ACP JSON-RPC over stdio）=====
   // 不把内核代码搬进 Nova 的进程：nova-kernel 崩了只死一个执行器，还能部署到远程节点。
   const novaKernel = createNovaKernelAdapter({ config, utils, getApprovals: () => skills.getApprovals(), storeV2, emitEvent: store.emitEvent });
-  registerAgent('nova-kernel', (mc, p, d, t, tc, o, conv, dh, ws, au, thinking) =>
-    novaKernel.run(mc, p, d, t, tc, o, conv, dh, ws, au, thinking));
+  registerAgent('nova-kernel', (mc, p, d, t, tc, o, conv, dh, ws, au, thinking, images) =>
+    novaKernel.run(mc, p, d, t, tc, o, conv, dh, ws, au, thinking, images));
 
   // 统一执行：查注册表，未知 type 回退默认 agent
-  function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, askUserHandler, onThinking, workspace) {
+  function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, askUserHandler, onThinking, workspace, images) {
     let type = (modelCfg && modelCfg.type) || '';
     if (type === 'devagent') type = 'nova-kernel'; // 兼容旧 models.json 里的历史类型名
     const run = AGENTS.get(type) || AGENTS.get(DEFAULT_AGENT);
-    return run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler, onThinking);
+    return run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler, onThinking, images);
   }
 
   // agent 的工作目录：统一用当前项目根（无项目时 = config.defaultProject）。
@@ -912,7 +912,7 @@ ${prompt}`;
   }
 
   // ===== 单个 agent 任务执行（发出 start、跑 agent、落库+通知）=====
-function startRun(ws, modelCfg, prompt, convId) {
+function startRun(ws, modelCfg, prompt, convId, images) {
     // 并发锁：同会话已完成上一条任务前，忽略新消息(避免抢同一 codex 会话)
     if (convId && runningConvs.has(convId)) {
       console.log('[agent] convId=' + convId + ' 正在运行，忽略并发消息');
@@ -1105,7 +1105,7 @@ function startRun(ws, modelCfg, prompt, convId) {
     // 实测踩到过：沙箱里点一下 codex，spawn 同步抛 EPERM，服务直接退出。
     let proc;
     try {
-      proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler, askHandler, thinkingCb, diffDir);
+      proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler, askHandler, thinkingCb, diffDir, images);
     } catch (e) {
       console.log('[agent] dispatchRun 同步抛错: ' + ((e && e.message) || e));
       try { doneCb(-1, '0'); } catch {}

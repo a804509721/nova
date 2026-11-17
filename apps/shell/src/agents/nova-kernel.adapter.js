@@ -327,7 +327,8 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
 
   // Nova dispatchRun 的统一签名：
   // run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler)
-  function run(mc, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler, onThinking) {
+  // images: base64 字符串数组或 http URL，透传给内核组装成多模态 user 消息
+  function run(mc, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler, onThinking, images) {
     const started = Date.now();
     const elapsed = () => ((Date.now() - started) / 1000).toFixed(1);
     const cwd = workspace || process.cwd();
@@ -536,6 +537,8 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
       try {
         const res = await client.request('chat/stream', {
           message: prompt,
+          // 多模态图片：base64 数组或 http URL，内核 append 到本轮 user 消息
+          ...(Array.isArray(images) && images.length ? { images: images.filter(x => typeof x === 'string' && x) } : {}),
           model: (mc && mc.model) || 'auto',
           autoApprove: mode === 'none',
           approvalMode: mode,
