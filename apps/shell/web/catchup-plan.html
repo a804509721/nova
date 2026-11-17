@@ -95,10 +95,10 @@
     </p>
     <div class="meta">
       <span>立文 2026-11-17 15:49</span>
-      <span>实测 2026-11-17 17:30</span>
+      <span>实测 2026-11-17 18:05</span>
       <span>判定日 2027-02-28</span>
       <span>总计划：persona-plan.html</span>
-      <span style="color:#f85149;border-color:rgba(248,81,73,.35)">P0–P4 落地 0 / 17</span>
+      <span style="color:#3fb950;border-color:rgba(63,185,80,.35)">P0–P4 落地 5 / 17</span>
     </div>
   </header>
 
@@ -117,7 +117,7 @@
 
   <!-- ===== 状态条 ===== -->
   <div class="kpis">
-    <div class="kpi bad"><div class="k">P0 人格地基</div><div class="v">0 / 5</div><div class="d">0.4 代码已通、数据为空</div></div>
+    <div class="kpi ok"><div class="k">P0 人格地基</div><div class="v">5 / 5</div><div class="d">18:05 全部落地，测试固定</div></div>
     <div class="kpi bad"><div class="k">P1 人格防护</div><div class="v">0 / 3</div><div class="d">provenance 与扫描均无</div></div>
     <div class="kpi bad"><div class="k">P2 人格可测</div><div class="v">0 / 4</div><div class="d">无 evals/persona</div></div>
     <div class="kpi bad"><div class="k">P3 人格可生长</div><div class="v">0 / 3</div><div class="d">无 SOUL.pending.md</div></div>
@@ -125,7 +125,7 @@
   </div>
 
   <div class="callout">
-    <b>一句话现状：</b>这份计划 15:49 立文，到 17:30 人格层没有任何一条落地。
+    <b>一句话现状：</b>15:49 立文，18:05 P0 五条全部落地（单一事实源 + 三档 prompt + 指纹 + USER.md 接线 + 一致性测试）。
     今晚真正的产出在别的线上（图片修复、断线重放、完成度取证范围、红测试 4→2），人格专项仍是 0。
   </div>
 
@@ -229,35 +229,35 @@
             <td><b>删除 Node 侧身份读取</b>，只保留写入（UI 编辑用）；读统一走内核 <code>identity.py</code></td>
             <td><code>apps/shell/src/memory-files.js</code> 保留 <code>saveIdentity/readIdentityRaw</code>，删 <code>loadIdentity</code> 的解析逻辑</td>
             <td><code>memory_files.test.js</code> 断言“Node 不再自行解析”，纯对话路径与 agent 路径输出<b>逐字节相同</b></td>
-            <td><span class="pill p-wait">未动</span><br><code>loadIdentity</code> 仍在 46 行，解析逻辑一行没删</td>
+            <td><span class="pill p-done">已完成 18:00</span><br>解析函数整段删除；<code>scripts/identity-block.py</code>（importlib 直加载，20ms）+ <code>identity-bridge.js</code>（按 mtime 缓存）；测试反向断言 <code>loadIdentity/formatIdentity/readLimited/candidates/DEFAULT_BUDGET</code> 必须为 undefined</td>
           </tr>
           <tr>
             <td>0.2</td>
             <td><code>PromptBuilder.build()</code> → <code>build_parts() -&gt; {stable, context, volatile}</code></td>
             <td><code>core/prompt_builder.py:45</code></td>
             <td>同一 workspace 连调两次 <code>stable</code> 字节相同；改 workspace 只有 <code>context</code> 变</td>
-            <td><span class="pill p-wait">未动</span><br><code>grep -c "def build_parts"</code> = <b>0</b></td>
+            <td><span class="pill p-done">已完成 18:02</span><br><code>build_parts()</code> 返回三档；SOUL/USER 块从「工作区上下文」移进 stable，工具清单也进 stable（缓存前缀必须连续）；<code>build()</code> 与 <code>build_with_context()</code> 统一走它</td>
           </tr>
           <tr>
             <td>0.3</td>
             <td>stable 段算 sha256 落盘（<code>~/.nova/.prompt-stable.json</code>）</td>
             <td><code>prompt_builder.py</code></td>
             <td>stable 变了要在日志/通知里出现一行“stable prefix 变更：SOUL.md”</td>
-            <td><span class="pill p-wait">未动</span><br>文件不存在</td>
+            <td><span class="pill p-done">已完成 18:03</span><br><code>core/prompt_fingerprint.py</code>：sha256 + 分段（identity/tools）落 <code>~/.nova/.prompt-stable.json</code>，变了才写，日志点名「stable prefix 变更：identity（人设文案 / SOUL.md）」</td>
           </tr>
           <tr>
             <td>0.4</td>
             <td><code>USER.md</code> 接线：<code>remember()</code> 工具真的写盘 + 下一轮注入</td>
             <td><code>tools/memory_tool.py</code> → <code>identity.py</code></td>
             <td>跨会话验证：新会话问“我是谁”，答出上一轮记的偏好</td>
-            <td><span class="pill p-now">代码通、数据空</span><br><code>append_fact</code>+工具+注入都在，<code>~/.nova/USER.md</code> 从未被写过一条</td>
+            <td><span class="pill p-done">已完成 18:04</span><br>真跑一遍：<code>remember()</code> → <code>~/.nova/USER.md</code>（60 字节）→ 下一轮块里可见（sha256 <code>fc61705f…</code>）；kernel 测试固定「工具→落盘→注入」整条链</td>
           </tr>
           <tr>
             <td>0.5</td>
             <td>三条路径的身份一致性测试</td>
             <td><code>kernel/tests/test_identity_consistency.py</code></td>
             <td>chat 路径 / agent 路径 / 子 agent 路径，<code>SOUL.md</code> 内容必须一致</td>
-            <td><span class="pill p-wait">未动</span><br>只有 <code>test_identity.py</code>（11 项，测读写不测三路径一致）</td>
+            <td><span class="pill p-done">已完成 18:04</span><br><code>test_identity_consistency.py</code>：对话路径（真起 CLI）/ agent 路径 / 子 agent，三段身份块 <b>逐字节</b>相同；另加坏 UTF-8 不拦流程</td>
           </tr>
         </tbody>
       </table>
@@ -355,12 +355,14 @@ SOUL.pending.md  ← 模型只能追加提案（带依据：哪次任务、哪�
 
   <!-- ===== 附录 ===== -->
   <h2 id="proof">附录 · 证据：上面每个数字都能自己复跑</h2>
-  <pre><code><span class="cmt"># P0 现状（人格地基仍是空的）</span>
-grep -c "def build_parts" kernel/nova_kernel/core/prompt_builder.py        <span class="cmt"># 0</span>
-grep -c "user_authored\|provenance" kernel/nova_kernel/core/identity.py    <span class="cmt"># 0</span>
-grep -n "function loadIdentity" apps/shell/src/memory-files.js              <span class="cmt"># 46 —— Node 侧解析仍在</span>
-ls ~/.nova/                                                                <span class="cmt"># 只有 sessions.db</span>
-ls ~/.nova/.prompt-stable.json                                             <span class="cmt"># 不存在</span>
+  <pre><code><span class="cmt"># P0 现状（18:05 五条全部落地）</span>
+grep -c "def build_parts" kernel/nova_kernel/core/prompt_builder.py        <span class="cmt"># 1 ✔</span>
+grep -c "user_authored\|provenance" kernel/nova_kernel/core/identity.py    <span class="cmt"># 0 ← P1 还没做</span>
+grep -n "function loadIdentity" apps/shell/src/memory-files.js              <span class="cmt"># 空 —— Node 侧解析已删除 ✔</span>
+kernel/.venv/bin/python scripts/identity-block.py --workspace .              <span class="cmt"># 对话路径拿块（Node 调的就是这支）</span>
+ls ~/.nova/                                                                <span class="cmt"># sessions.db + USER.md ✔ + .prompt-stable.json ✔</span>
+cd kernel &amp;&amp; PYTHONPATH=. .venv/bin/python -m unittest tests.test_prompt_tiers tests.test_identity_consistency -q
+                                           <span class="cmt"># 21 项：三档稳定 + 三路径逐字节一致 ✔</span>
 
 <span class="cmt"># 人格之外</span>
 sed -n '783p;1032,1033p' kernel/nova_kernel/core/agent_loop.py             <span class="cmt"># 串行 for tc / len(content)//4</span>
@@ -368,14 +370,14 @@ grep -rn "asyncio.gather" kernel/nova_kernel/ | grep -v sub_agent           <spa
 grep -rn "SOUL.pending" --include=*.py --include=*.js .                    <span class="cmt"># 只有本计划文档</span>
 
 <span class="cmt"># 测试基线（本页数字来源）</span>
-node --test tests/              <span class="cmt"># 198 项 · 通过 191 · 失败 1 · 跳过 6</span>
+node --test tests/              <span class="cmt"># 213 项 · 通过 206 · 失败 1（path-guard）· 跳过 6</span>
 cd kernel &amp;&amp; PYTHONPATH=. .venv/bin/python -m unittest discover -s tests -q
-                               <span class="cmt"># 138 项 · 失败 1 · 跳过 10</span>
+                               <span class="cmt"># 159 项 · 失败 1（workspace-guard）· 跳过 10</span>
 
-<span class="cmt"># 未提交改动的真实体量（A11 拆提交前必须先清换行噪音）</span>
-git status --short | wc -l                              <span class="cmt"># 27（19 改 + 8 新增）</span>
-git diff --stat | tail -1                               <span class="cmt"># 5442 增 / 5114 删</span>
-git diff --ignore-cr-at-eol --stat | tail -1            <span class="cmt"># 467 增 / 139 删 ← 真实逻辑改动</span></code></pre>
+<span class="cmt"># 人格已单独提交；剩下的是前端/内核其它线（A11 拆提交仍待办）</span>
+git log --oneline -1                                    <span class="cmt"># fix(persona): 身份逻辑收敛为单一事实源，prompt 分三档</span>
+git show --stat --oneline HEAD | tail -1                <span class="cmt"># 16 files · +2041 / −557</span>
+git diff --stat | tail -1                               <span class="cmt"># 工作区剩余改动（尚未提交）</span></code></pre>
 
   <div class="callout note">
     <b>读这张表要注意的一点：</b>表面 <code>diff</code> 是 5442/5114，忽略 CRLF 后只有 467/139——<b>九成是换行翻动</b>。
@@ -384,7 +386,7 @@ git diff --ignore-cr-at-eol --stat | tail -1            <span class="cmt"># 467 
 
   <hr>
   <footer>
-    立文 2026-11-17 15:49 · 实测 2026-11-17 17:30 · 判定日 2027-02-28<br>
+    立文 2026-11-17 15:49 · P0 落地 2026-11-17 18:05 · 判定日 2027-02-28<br>
     关联：<a href="/persona-plan.html">persona-plan.html</a>（总计划 · 八条线）·
     <code>docs/ROADMAP-codex-parity.md</code>（harness 逐 crate 对表）·
     <code>docs/PLAN-persona-and-parity.md</code>（本页 markdown 原文）<br>
