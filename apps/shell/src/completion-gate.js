@@ -108,8 +108,13 @@ function verifyCompletion(input) {
   const claimsEdit = CLAIM_EDIT_RE.test(text);
   const claimsTest = CLAIM_TEST_RE.test(text);
 
-  // 3. 声称改了文件，工作区零改动 —— 这就是 t04 那个洞
-  if (claimsEdit && changedFiles === 0) {
+  // 3. 声称改了文件，工作区零改动 —— 这就是 t04 那个洞。
+  // 关键前提：本次必须真的调用过写文件工具（fileWriteCalls > 0）。
+  // 否则「已上线 / 已生效 / 已修改」很可能是在续接上下文中汇报上一轮的成果
+  // （典型：用户问「好了吗」，模型复述之前已完成的改动），本次本就无需落盘。
+  // 没有写动作就判 no-file-change，会把正常的确认类问答冤枉成失败——
+  // 2026-11-17 线上「嗯 好了吗」→ 复述 catchup-plan.html 已上线 → 被误判，即此例。
+  if (claimsEdit && changedFiles === 0 && fileWriteCalls > 0) {
     return fail('contradiction', 'no-file-change',
       '声称已修改/已应用，但工作区零改动（changed=0）',
       '✗ 未通过完成度校验：回答里声称「已修改 / 已应用」，但本次运行工作区**没有任何文件变化**。'
