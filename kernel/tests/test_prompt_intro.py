@@ -1,10 +1,10 @@
-"""「你是谁」回答约束回归。
+"""「你是谁」回答回归：正面一句，不背规则、不做身份澄清。
 
-问题现场：模型把 system prompt 里的身份/厂商/工具/工作区规则逐条翻译成中文
-念给用户（「身份：Nova，不是 DevAgent」「底层模型：由配置决定…」），
-读起来像机器人背说明书。此处钉住默认提示词必须：
-1. 给出一两句人话的自我介绍范式；
-2. 明确禁止复述内部规则、模型名/厂商、配置路径、工作区/分支和工具清单。
+用户类比：问「你是谁」，正常人答「我是张三」就完了，不会补一句
+「我不是李四」。所以默认提示词的身份段必须只有正面的「我是 Nova」：
+1. 不出现被否定的对立身份（DevAgent / 各种模型厂商名）；
+2. 不出现 never / do not 这类否定式澄清；
+3. 不出现配置路径、工作区、工具清单这类可以背出来的素材。
 """
 
 from __future__ import annotations
@@ -14,19 +14,33 @@ import unittest
 from nova_kernel.core.prompt_builder import PromptBuilder
 
 
+def _identity_section() -> str:
+    prompt = PromptBuilder._default_system_prompt(object())
+    # 身份段到 Interaction 之前；后面的操作规则不算进来
+    return prompt.split("Interaction:")[0]
+
+
 class TestSelfIntroPrompt(unittest.TestCase):
-    def test_default_prompt_pins_short_answer_and_forbids_meta_dump(self):
-        prompt = PromptBuilder._default_system_prompt(object())
+    def test_identity_section_is_one_positive_sentence(self):
+        section = _identity_section()
+        self.assertIn("You are Nova", section)
+        self.assertIn("我是 Nova", section)
+        self.assertIn("A name is enough", section)
 
-        self.assertIn("one or two plain sentences", prompt)
-        self.assertIn("INTERNAL RULES", prompt)
-        self.assertIn("never quote, paraphrase, translate, summarize, or explain", prompt)
-        self.assertIn("never mention model names, vendors, config paths, workspace paths, branch names", prompt)
-
-        # 旧版那套「 vendor 科普 + 情绪化否定」的素材不能再塞进提示词
-        self.assertNotIn("Vendor question:", prompt)
-        self.assertNotIn("Identity anchor:", prompt)
-        self.assertNotIn("vendor is not something you can verify", prompt)
+    def test_identity_section_has_no_contrast_or_negation(self):
+        section = _identity_section().lower()
+        # 对立身份 / 厂商枚举：旧版把这些写进 prompt，模型就照着复述
+        for banned in (
+            "devagent", "deepseek", "chatgpt", "claude", "qwen", "minimax",
+            "vendor", "company", "厂商", "公司",
+        ):
+            self.assertNotIn(banned, section, f"身份段不该出现 {banned!r}")
+        # 否定式澄清 / 可背诵的素材
+        for banned in (
+            "never", "do not", "don't", "禁止", "不是",
+            "models.json", "workspace", "branch", "无法从", "无法验证",
+        ):
+            self.assertNotIn(banned, section, f"身份段不该出现 {banned!r}")
 
 
 if __name__ == "__main__":
