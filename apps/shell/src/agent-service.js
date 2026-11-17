@@ -17,10 +17,23 @@ const {
   parseDshEvent, probeBin, explainSpawnError,
 } = require('./agents/exec');
 const { loadIdentity, formatIdentity } = require('./memory-files');
+const wsReplay = require('./ws-replay');
 
 module.exports = function createAgentService({ config, store, models, skills, utils, nodeService, broadcast, storeV2 }) {
-  const { safeSend, findDanger } = utils;
+  const { safeSend: _rawSafeSend, findDanger } = utils;
   const findModel = models.findModel;
+
+  // 断线重放：凡带 convId 的实时消息，先盖单调 seq 存进有界缓冲再发。
+  // 客户端重连后带 lastSeq 请求补发，断线期间的 delta / tool / done 就不丢，
+  // 不必刷新页面重拉历史。无 convId 的连接级消息（pong/running_list）不缓冲。
+  // 这里在本服务作用域内重定向 safeSend，所有现有调用点自动带上缓冲，零遗漏；
+  // 不改动 utils 里的原函数，避免影响 ws-handler 等其它使用者。
+  const safeSend = (ws, obj) => {
+    try {
+      if (obj && obj.convId) return _rawSafeSend(ws, wsReplay.record(obj.convId, obj));
+    } catch {}
+    return _rawSafeSend(ws, obj);
+  };
 
   // ===== 工作区初始化（项目目录 + git 仓库）=====
   // 目录 = 当前项目根（随项目切换），无项目时退回默认工作区
@@ -728,7 +741,9 @@ ${prompt}`;
       // 否则同一 run 会出现两条「已终止」。cancel 没走通才用兜底强解。
       const note = '✗ 超过 ' + MIN + ' 分钟没有任何输出（网络或内核可能卡死），已自动终止，可直接重发任务重试。';
       let ok = false;
-      try { t.cancel(note); ok = true; } catch {}
+      // 看门狗是系统超时，不是用户点停止。显式 stopped:false，
+      // 否则 completion-gate 会把超时也写成「用户主动停止」，排查时又被带沟里。
+      try { t.cancel(note, { stopped: false }); ok = true; } catch {}
       if (!ok || runningConvs.has(convId)) releaseStuckConv(convId);
     }
   }, 60 * 1000).unref();
@@ -1111,7 +1126,9 @@ function startRun(ws, modelCfg, prompt, convId, images) {
       try { doneCb(-1, '0'); } catch {}
       return { rejected: false, cancel() {} };
     }
-    trackTask(convId, { model: modelCfg.id, type: 'agent', prompt: String(prompt).slice(0, 40) }, (reason) => { try { proc && proc.cancel ? proc.cancel(reason) : proc.kill('SIGTERM'); } catch {} });
+    // opts 必须透传：watchdog 超时会传 {stopped:false}，把它当「用户主动停止」
+    // 会让 run.end 的原因写错，排查时以为用户手贱点了停止。
+    trackTask(convId, { model: modelCfg.id, type: 'agent', prompt: String(prompt).slice(0, 40) }, (reason, opts) => { try { proc && proc.cancel ? proc.cancel(reason, opts) : proc.kill('SIGTERM'); } catch {} });
     return proc;
   }
 

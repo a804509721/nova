@@ -183,14 +183,52 @@ export function showRunning(){
 export function connect(){
   if(state.ws){try{state.ws.onclose=null;state.ws.onerror=null;state.ws.close()}catch{}}
   state.ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?token='+window.NOVA_TOKEN);
-  state.ws.onopen=()=>{setStat('已连接','live');els.connbar.classList.remove('show');flushQueue();
+  state.ws.onopen=()=>{
+    setStat('已连接','live');els.connbar.classList.remove('show');flushQueue();
     try{state.ws.send(JSON.stringify({type:'running'}));}catch{};
+    // 断线重连：带水位请求补发。只有当前会话在跑（或本页有 seq 水位）才需要，
+    // 拿到 resume_done 后由它决定「续上」还是「补不齐 → 提示刷新」。
+    if(state.currentConv && state.seqByConv[state.currentConv]!=null){
+      state.reconnecting=true;
+      try{state.ws.send(JSON.stringify({type:'resume',convId:state.currentConv,lastSeq:state.seqByConv[state.currentConv],epoch:state.replayEpoch}));}catch{}
+      // 补发超时兜底：服务端老版本不认 resume（不会回 resume_done），
+      // 5s 后降级成旧的「连接中断」提示，不能让界面永远停在假运行中。
+      clearTimeout(state.resumeTimer);
+      state.resumeTimer=setTimeout(()=>{
+        if(state.reconnecting){state.reconnecting=false;if(state.running)endRun(false);}
+      },5000);
+    }else{
+      state.reconnecting=false;
+    }
   };
-  state.ws.onclose=()=>{setStat('重连中','err');els.connbar.classList.add('show');if(state.running)endRun(false);scheduleReconnect()};
+  state.ws.onclose=()=>{
+    setStat('重连中','err');els.connbar.classList.add('show');
+    // 断线 ≠ 任务失败：标 reconnecting，等重连补发后再决定。任务在服务端继续跑落库。
+    // 只有补发超时/补不齐才降级成「连接中断」提示（见 onopen 的 resumeTimer）。
+    if(state.running)state.reconnecting=true;
+    else{ state.cur=null; state.asstBuf=''; } // 空闲断线：只标重连，不造「连接中断」空气泡
+    scheduleReconnect();
+  };
   state.ws.onerror=()=>{try{state.ws.close()}catch{}};
   state.ws.onmessage=e=>{
     const m=JSON.parse(e.data);
     if(m.type==='pong'){state.lastPongAt=Date.now();return;}
+    // 断线重放水位：所有带 seq 的消息（含补发的）都推进本会话水位与 epoch。
+    if(m.seq!=null&&m.convId){
+      if(!(m.convId in state.seqByConv)||m.seq>state.seqByConv[m.convId])state.seqByConv[m.convId]=m.seq;
+      if(m.epoch)state.replayEpoch=m.epoch;
+    }
+    // 补发结束：正常续上；补不齐（缓冲被淘汰或服务重启且无历史）则提示刷新。
+    if(m.type==='resume_done'){
+      clearTimeout(state.resumeTimer);
+      if(state.reconnecting){
+        state.reconnecting=false;
+        if(m.epoch&&state.replayEpoch!==m.epoch)state.replayEpoch=m.epoch;
+        // truncated=缓冲有洞：增量不可信，老实提示用户刷新重拉历史，别拼出半截答案。
+        if(m.truncated&&state.running){addErr('连接中断较久，部分过程已丢失，请刷新页面查看完整结果。');endRun(false);}
+      }
+      return;
+    }
     if(m.type==='orchestrate'){handleOrchestrate(m);return;}
     if(m.type==='plan'){addPlan(m.text);return;}
     if(m.type==='approval'){showApproval(m);return;}

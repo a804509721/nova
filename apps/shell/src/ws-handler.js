@@ -9,6 +9,7 @@
 // 对话界面单独接单，也不会再把"路由自述胶囊"当一条消息发给用户。
 // ============================================================
 const { WebSocketServer } = require('ws');
+const wsReplay = require('./ws-replay');
 
 // 当前只由 Nova 内核接单。老协议 / 旧会话 / 外部脚本里残留的其它 agent id
 // 一律在这里被忽略，保证 relay / discuss / 编排 / 群成员都绕不过去。
@@ -85,6 +86,24 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
       try { msg = JSON.parse(raw.toString()); } catch { return; }
 
       if (msg.type === 'ping') { safeSend(ws, { type: 'pong' }); return; }
+
+      // 断线补发：客户端重连后带 convId + lastSeq 请求断线期间漏掉的实时消息。
+      // 缓冲里的消息已盖过 seq，这里直接原样发，不能再用 agent-service 的
+      // 包装版（否则二次 record 把 seq 改掉，前端水位就乱了）。
+      if (msg.type === 'resume') {
+        const convId = msg.convId;
+        const rep = wsReplay.since(convId, msg.lastSeq);
+        if (rep.epoch !== msg.epoch) {
+          // 服务端进程重启过，seq 从 1 重来；前端旧水位作废，整批重发。
+          const all = wsReplay.since(convId, 0);
+          for (const m of all.items) safeSend(ws, m);
+          safeSend(ws, { type: 'resume_done', convId, epoch: rep.epoch, latest: all.latest, truncated: all.truncated });
+          return;
+        }
+        for (const m of rep.items) safeSend(ws, m);
+        safeSend(ws, { type: 'resume_done', convId, epoch: rep.epoch, latest: rep.latest, truncated: rep.truncated });
+        return;
+      }
 
       // 协议兼容：老客户端 / 外部脚本仍可能发 type:'chat'。
       // 单模式下没有第二条执行路径，这里把消息形状归一化成 run：
@@ -268,7 +287,13 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         if (terminal) terminal.close(msg.id);
       }
     });
-    ws.on('close', () => { killProc(); if (terminal) terminal.closeByWs(ws); });
+    // 连接断开 ≠ 用户停止。刷新页面、锁屏、心跳超时、网络抖动都只是「观众离开」，
+    // 后台任务必须照常跑完并落库，结果在会话历史里，重连后补发。
+    // 旧实现这里无条件 killProc()，配 adapter 里 cancel() 无参时 stopped 默认 true，
+    // 把所有断连都写成「用户主动停止」——既冤枉用户，又真把跑到一半的任务杀了，
+    // 于是「先报错、刷新页面又正常」：刷新只是重开连接，任务早被上一连接掐死。
+    // 真正要停任务只有一条路：客户端显式发 type:'stop'（见消息分支）。
+    ws.on('close', () => { if (terminal) terminal.closeByWs(ws); });
   });
 
   // 服务端心跳：15s 探测一次，未回 pong 判定死连接并断开，促使客户端快速重连
