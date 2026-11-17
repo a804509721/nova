@@ -42,6 +42,14 @@ class TestSelfIntroPrompt(unittest.TestCase):
         ):
             self.assertNotIn(banned, section, f"身份段不该出现 {banned!r}")
 
+    def test_prompt_grants_self_maintenance(self):
+        # Nova 可以读改自身安装（含模型配置），这条要在正文里明确给它
+        prompt = PromptBuilder._default_system_prompt(object())
+        self.assertIn("Self-maintenance", prompt)
+        self.assertIn("apps/shell/models.json", prompt)
+        self.assertIn("full file and shell access", prompt)
+        self.assertIn("edit it to change the model", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()
