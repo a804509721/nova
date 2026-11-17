@@ -78,8 +78,9 @@ const config = {
   // 节点鉴权令牌：默认用主令牌；可用 NOVA_NODE_TOKEN 单独指定
   nodeToken: process.env.NOVA_NODE_TOKEN || process.env.NOVA_TOKEN || '',
 
-  // 鉴权令牌：每次启动随机生成，注入前端 __NOVA_TOKEN__ 模板标记
-  authToken: process.env.NOVA_TOKEN || cryptoRandom(32),
+  // 鉴权令牌：环境变量优先，否则持久化到 data/.auth-token（见 authTokenFrom）。
+  // 注入前端 __NOVA_TOKEN__ 模板标记；只在 loopback 请求时注入。
+  authToken: authTokenFrom(DATA_DIR, process.env.NOVA_TOKEN),
 
   // 对外 LLM 网关：默认关闭。启用必须显式给 GATEWAY_ENABLED=1 + GATEWAY_TOKEN，
   // 且不与网页 token 共用，避免打开页面的人顺手拿到网关凭证。
@@ -152,5 +153,31 @@ const config = {
 // 强 token 不对称。未显式配置时回落到本次启动的随机主令牌——远程节点
 // 要接入，必须显式设置 NOVA_TOKEN 或 NOVA_NODE_TOKEN。
 if (!config.nodeToken) config.nodeToken = config.authToken;
+
+// 网页端鉴权令牌：环境变量优先，否则**持久化**到 data/.auth-token。
+//
+// 为什么不再每次启动随机：令牌随页面注入（index.html 的 __NOVA_TOKEN__），
+// 而页面可能已经开了很久。工作台一重启令牌就换，旧页面还拿着旧令牌去连 WS，
+// 服务端一律拒绝——表现是「回复不实时出消息，要刷新页面才能看到」，控制台里
+// 只有一串 401，界面上什么都不说。自动重启 / 崩溃自愈每次都会踩到。
+// 持久化之后：重启后旧页面用同一个令牌重连成功，ws-replay 再把断线期间的
+// 增量补上，用户连"刷新"都不用按。
+// 仍然是本机私有的东西：文件权限 0600，且只在 loopback 请求时注入页面。
+// （本函数在 module.exports 之前调用，见 authToken 字段。）
+function authTokenFrom(dataDir, explicit) {
+  if (explicit) return explicit;
+  const file = path.join(dataDir, '.auth-token');
+  try {
+    const saved = fs.readFileSync(file, 'utf8').trim();
+    if (saved.length >= 32) return saved;
+  } catch { /* 没有就生成 */ }
+  const token = cryptoRandom(32);
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(file, token + '\n', { encoding: 'utf8', mode: 0o600 });
+    try { fs.chmodSync(file, 0o600); } catch {}
+  } catch { /* 落不了盘就退化成本次启动有效，不影响可用性 */ }
+  return token;
+}
 
 module.exports = config;

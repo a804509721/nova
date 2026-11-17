@@ -1055,7 +1055,7 @@ function startRun(ws, modelCfg, prompt, convId, images) {
         return;
       }
       if (s.startsWith('✗') || s.startsWith('⚠')) lastErr = s.slice(0, 300); // 记录失败原因，run.end / done 消息随行
-      store.appendRunLog(convId, { at: Date.now(), kind: 'tool', text: s.slice(0, 300) }); console.log('[tool]', s.slice(0, 200)); safeSend(ws, { type: 'tool', text: tool });
+      store.appendRunLog(convId, { at: Date.now(), kind: 'tool', text: s.slice(0, 300) }); console.log('[tool]', s.slice(0, 200)); safeSend(ws, { type: 'tool', text: tool, convId });
     };
     const toolCallCb = tc => {
       touchTask(convId);
@@ -1081,7 +1081,9 @@ function startRun(ws, modelCfg, prompt, convId, images) {
     };
     // 危险命令审批：命中时弹窗，用户确认返回 Promise<boolean>
     const dangerHandler = makeApprovalHandler(ws, modelCfg, convId);
-    const deltaCb = delta => { lastActivity = Date.now(); touchTask(convId); full += delta; liveText += delta; safeSend(ws, { type: 'delta', text: delta }); };
+    // convId 必须带上：ws-replay 只缓冲带 convId 的消息，否则断线期间流式正文全丢，
+    // 重连补发也就补不回来（表现是「刷新才看到回复」的另一半原因）。
+    const deltaCb = delta => { lastActivity = Date.now(); touchTask(convId); full += delta; liveText += delta; safeSend(ws, { type: 'delta', text: delta, convId }); };
     // 推理模型思考中：刷新心跳（防止看门狗误杀）+ 前端显示已思考秒数
     const thinkingCb = info => {
       lastActivity = Date.now();

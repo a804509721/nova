@@ -1,7 +1,7 @@
 /* ===== WebSocket 连接 + 消息分发 + 弱网队列 + 审批 ===== */
 import { state, els } from './state.js';
 import { openModal, closeModal } from './modal.js';
-import { addPlan, addAsst, addTool, addToolCall, addErr, showThinking, hideThinking, endRun, renderMarkdown, setStat, scroll, showPlan, resetPlanCard } from './views/chat.js';
+import { addPlan, addAsst, addTool, addToolCall, addErr, showThinking, hideThinking, endRun, renderMarkdown, setStat, scroll, showPlan, resetPlanCard, streamRender } from './views/chat.js';
 import { renderNotifs } from './views/notif.js';
 import { loadTasks, renderTasks } from './views/tasks.js';
 import { esc, modelName } from './utils.js';
@@ -10,7 +10,33 @@ import { renderGroupAvatars } from './views/conv.js';
 /* ===== 重连 ===== */
 function scheduleReconnect(delay){
   clearTimeout(state.rcTimer);
-  state.rcTimer=setTimeout(connect,delay||800);
+  state.rcTimer=setTimeout(()=>{ maybeRefreshToken(); connect(); },delay||800);
+}
+
+/* ===== 令牌失配自愈 =====
+   症状：工作台重启后页面安静了，回复不出、日志不动，要手动刷新才看得见。
+   原因：页面里的 window.NOVA_TOKEN 是**加载那一刻**注入的。服务端若换了令牌
+   （换了 NOVA_TOKEN，或旧版本每次启动随机生成），旧页面拿着旧令牌连 WS 一律 401，
+   重连循环永远失败，而界面上一个字都不提示。
+   做法：重连前顺手取一次首页（无缓存），比对注入的令牌；不一致就 reload 一次。
+   - 只在拿到非空令牌且确实不一致时刷新，远端访问（首页注入空串，令牌来自 URL）不会误触发；
+   - sessionStorage 记一次，避免服务端异常时刷成死循环。 */
+function maybeRefreshToken(){
+  if(sessionStorage.getItem('nova_token_reload')==='1')return;
+  let cur=null;
+  try{cur=fetchTokenFromIndex();}catch{}
+  Promise.resolve(cur).then(tok=>{
+    if(!tok||!window.NOVA_TOKEN)return;
+    if(tok===window.NOVA_TOKEN)return;
+    sessionStorage.setItem('nova_token_reload','1');
+    location.reload();
+  }).catch(()=>{});
+}
+function fetchTokenFromIndex(){
+  return fetch('/',{cache:'no-store'}).then(r=>r.text()).then(html=>{
+    const m=html.match(/NOVA_TOKEN='([^']*)'/);
+    return m?m[1]:'';
+  });
 }
 
 /* ===== 弱网待发队列 ===== */
@@ -124,7 +150,7 @@ function handleOrchestrate(m){
   if(m.phase==='delta'){
     hideThinking();ensureAssistant(state.currentModel);
     state.asstBuf+=m.text||'';
-    state.cur.querySelector('.at').textContent=state.asstBuf;scroll();return;
+    streamRender(state.cur.querySelector('.at'),state.asstBuf);scroll();return;
   }
   if(m.phase==='error'){
     hideThinking();addErr(m.text||'编排失败');
@@ -183,14 +209,50 @@ export function showRunning(){
 export function connect(){
   if(state.ws){try{state.ws.onclose=null;state.ws.onerror=null;state.ws.close()}catch{}}
   state.ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?token='+window.NOVA_TOKEN);
-  state.ws.onopen=()=>{setStat('已连接','live');els.connbar.classList.remove('show');flushQueue();
+  state.ws.onopen=()=>{
+    setStat('已连接','live');els.connbar.classList.remove('show');flushQueue();
     try{state.ws.send(JSON.stringify({type:'running'}));}catch{};
+    // 断线重连：带水位请求补发。拿到 resume_done 后决定「续上」还是「补不齐 → 提示刷新」。
+    if(state.currentConv && state.seqByConv[state.currentConv]!=null){
+      state.reconnecting=true;
+      try{state.ws.send(JSON.stringify({type:'resume',convId:state.currentConv,lastSeq:state.seqByConv[state.currentConv],epoch:state.replayEpoch}));}catch{}
+      clearTimeout(state.resumeTimer);
+      state.resumeTimer=setTimeout(()=>{
+        if(state.reconnecting){state.reconnecting=false;if(state.running)endRun(false);}
+      },5000);
+    }else{
+      state.reconnecting=false;
+    }
   };
-  state.ws.onclose=()=>{setStat('重连中','err');els.connbar.classList.add('show');if(state.running)endRun(false);scheduleReconnect()};
+  state.ws.onclose=(e)=>{
+    // 把关闭原因留在控制台：1006=握手失败/网络断，1008=鉴权被拒，1012=服务重启。
+    // 之前这里静默重连，出问题只能靠刷新——原因一个字都看不到。
+    try{console.warn('[nova] ws 关闭', e&&e.code, e&&e.reason||'(无 reason)', 'wasClean='+(e&&e.wasClean));}catch{}
+    setStat('重连中','err');els.connbar.classList.add('show');
+    // 断线 ≠ 任务失败：等重连补发后再决定。任务在服务端继续跑落库。
+    if(state.running)state.reconnecting=true;
+    else{ state.cur=null; state.asstBuf=''; }
+    scheduleReconnect();
+  };
   state.ws.onerror=()=>{try{state.ws.close()}catch{}};
   state.ws.onmessage=e=>{
     const m=JSON.parse(e.data);
     if(m.type==='pong'){state.lastPongAt=Date.now();return;}
+    // 断线重放水位：所有带 seq 的消息（含补发）都推进本会话水位与 epoch。
+    if(m.seq!=null&&m.convId){
+      if(!(m.convId in state.seqByConv)||m.seq>state.seqByConv[m.convId])state.seqByConv[m.convId]=m.seq;
+      if(m.epoch)state.replayEpoch=m.epoch;
+    }
+    // 补发结束：正常续上；补不齐（缓冲被淘汰）则提示刷新。
+    if(m.type==='resume_done'){
+      clearTimeout(state.resumeTimer);
+      if(state.reconnecting){
+        state.reconnecting=false;
+        if(m.epoch&&state.replayEpoch!==m.epoch)state.replayEpoch=m.epoch;
+        if(m.truncated&&state.running){addErr('连接中断较久，部分过程已丢失，请刷新页面查看完整结果。');endRun(false);}
+      }
+      return;
+    }
     if(m.type==='orchestrate'){handleOrchestrate(m);return;}
     if(m.type==='plan'){addPlan(m.text);return;}
     if(m.type==='approval'){showApproval(m);return;}
@@ -229,11 +291,12 @@ export function connect(){
           const el=addAsst('',{model:m.model,mode:m.mode});
           b={el,at:el.querySelector('.at'),buf:''};state.openBubbles[m.model]=b;
         }
-        b.buf+=bt;b.at.textContent=b.buf;scroll();
+        b.buf+=bt;streamRender(b.at,b.buf);scroll();
       }else{
         ensureAssistant(m.model);
         state.asstBuf+=m.text;
-        const at=state.cur.querySelector('.at');at.textContent=state.asstBuf;scroll();
+        // 增量渲染：节流 110ms 内只重绘一次，屏幕上看到的是排版后的 markdown 而不是源码
+        const at=state.cur.querySelector('.at');streamRender(at,state.asstBuf);scroll();
       }
     }else if(m.type==='assistant_flush'){
       if(state.cur){
