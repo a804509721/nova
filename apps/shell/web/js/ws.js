@@ -7,6 +7,21 @@ import { loadTasks, renderTasks } from './views/tasks.js';
 import { esc, modelName } from './utils.js';
 import { renderGroupAvatars } from './views/conv.js';
 
+/* ===== 连接横幅：延迟显示，避免短暂抖动闪红条 ===== */
+let connbarTimer = null;
+function showConnbarSoon(delay){
+  if (connbarTimer) return;
+  connbarTimer = setTimeout(() => {
+    connbarTimer = null;
+    setStat('重连中','err');
+    els.connbar.classList.add('show');
+  }, delay || 1500);
+}
+function hideConnbar(){
+  if (connbarTimer) { clearTimeout(connbarTimer); connbarTimer = null; }
+  els.connbar.classList.remove('show');
+}
+
 /* ===== 重连 ===== */
 function scheduleReconnect(delay){
   clearTimeout(state.rcTimer);
@@ -19,6 +34,7 @@ export function saveQueue(){try{localStorage.setItem('nova_pq',JSON.stringify(st
 export function enqueue(payload){
   state.pendingQueue.push(payload);saveQueue();
   setStat('离线，已加入待发队列','err');els.connbar.classList.add('show');
+  clearTimeout(connbarTimer);connbarTimer=null; // 真离线要立刻显示，取消延迟计时器
   scheduleReconnect(300);
 }
 
@@ -184,6 +200,8 @@ export function connect(){
   if(state.ws){try{state.ws.onclose=null;state.ws.onerror=null;state.ws.close()}catch{}}
   state.ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?token='+window.NOVA_TOKEN);
   state.ws.onopen=()=>{
+    clearTimeout(connbarTimer);connbarTimer=null; // 连上了：撤掉待显示的横幅
+    state.lastPongAt=Date.now(); // 新连接重置心跳时基，避免旧时基触发误判
     setStat('已连接','live');els.connbar.classList.remove('show');flushQueue();
     try{state.ws.send(JSON.stringify({type:'running'}));}catch{};
     // 断线重连：带水位请求补发。只有当前会话在跑（或本页有 seq 水位）才需要，
@@ -202,7 +220,9 @@ export function connect(){
     }
   };
   state.ws.onclose=()=>{
-    setStat('重连中','err');els.connbar.classList.add('show');
+    // 短暂断连（心跳抖动/切标签页/反代空闲回收）通常 800ms 内就重连上。
+    // 横幅延迟 1.5s 再显示，连上了就在 onopen 撤销 —— 不再满屏闪红条。
+    showConnbarSoon(1500);
     // 断线 ≠ 任务失败：标 reconnecting，等重连补发后再决定。任务在服务端继续跑落库。
     // 只有补发超时/补不齐才降级成「连接中断」提示（见 onopen 的 resumeTimer）。
     if(state.running)state.reconnecting=true;
@@ -347,17 +367,27 @@ export function connect(){
 }
 
 /* ===== 心跳 + 前台恢复 ===== */
+// 20s 阈值太敏感：Nova 跑任务时后端 execSync(git diff/status) 会短暂卡住事件循环，
+// 浏览器切后台还会把 setInterval 节流拖慢 —— pong 一迟到就误判死链、主动断开，
+// 于是频繁弹「已断开，重连中」。放宽到 45s，正常 8s 一跳足够，只在真死链时才介入。
+const PONG_TIMEOUT = 45000;
+const PING_INTERVAL = 8000;
 export function initHeartbeat(){
   setInterval(()=>{
     if(!state.ws||state.ws.readyState!==1)return;
-    if(Date.now()-state.lastPongAt>20000){try{state.ws.close()}catch{};return;}
+    if(Date.now()-state.lastPongAt>PONG_TIMEOUT){try{state.ws.close()}catch{};return;}
     try{state.ws.send(JSON.stringify({type:'ping'}))}catch{}
-  },8000);
+  },PING_INTERVAL);
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden)return;
-    if(!state.ws||state.ws.readyState!==1){scheduleReconnect(300);return;}
+    if(!state.ws||state.ws.readyState!==1){state.lastPongAt=Date.now();scheduleReconnect(300);return;}
+    // 回前台先把时基拉到当前：后台节流期间定时器不跑，恢复后第一帧拿旧时间戳
+    // 会立刻触发 45s 误判。用 t0 同时作时基和探测基准，pong 回来(lastPongAt>t0)即放行。
     const t0=Date.now();
+    state.lastPongAt=t0;
     try{state.ws.send(JSON.stringify({type:'ping'}))}catch{try{state.ws.close()}catch{};return;}
-    setTimeout(()=>{if(state.lastPongAt>=t0)return;try{state.ws.close()}catch{}},1500);
+    // 探测窗口 1.5s → 5s：后端忙时 pong 会迟到，1.5s 太激进。
+    // 用 < 而非 <=：pong 恰在 t0 同一毫秒回来(lastPongAt===t0)也算收到，不误杀。
+    setTimeout(()=>{try{if(state.lastPongAt<t0)state.ws.close()}catch{}},5000);
   });
 }
