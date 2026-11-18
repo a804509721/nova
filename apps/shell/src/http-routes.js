@@ -178,7 +178,7 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
     // ===== 画布产物（artifact）：看板 / HTML 小工具 / 长文 =====
     if (urlPath === '/api/artifacts' && method === 'GET') {
       const convId = qp(req.url).convId || '';
-      json(res, artifacts ? artifacts.list(convId) : []); return;
+      json(res, 200, artifacts ? artifacts.list(convId) : []); return;
     }
     if (urlPath === '/api/artifacts/get' && method === 'GET') {
       const q = qp(req.url);

@@ -99,6 +99,10 @@ const orchestrator = createOrchestrator({ models, llm, agents, store, utils, saf
 // 注意：本文件在 src/ 内，配对模块同目录，写 './src/pairing' 会解析成 src/src/pairing 而启动即崩
 const { createPairing } = require('./pairing');
 const pairing = createPairing({ dataDir: config.dataDir });
+// 这三个模块 00:41 那批只加了调用没加 require，导致启动即 ReferenceError → systemd 崩溃循环
+const { createArtifacts } = require('./artifacts');
+const { createMedia } = require('./media');
+const { createMeetings } = require('./meetings');
 const artifacts = createArtifacts({ dataDir: config.dataDir });
 const media = createMedia({ dataDir: config.dataDir });
 const meetings = createMeetings({ dataDir: config.dataDir });
