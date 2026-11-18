@@ -45,6 +45,7 @@ _VERDICT_EXEC_TOOLS = {"terminal", "run_command", "shell", "bash", "exec"}
 from nova_kernel.core.event_bus import EventBus
 from nova_kernel.core.memory import MemoryManager
 from nova_kernel.core.prompt_builder import PromptBuilder
+from nova_kernel.core.tool_output import offload_if_large
 from nova_kernel.core.context_compressor import (
     ContextCompressor, CompressionStrategy, CompressionStats, prune_old_tool_results,
 )
@@ -1101,6 +1102,11 @@ class AgentRunLoop:
                 # 不认模型自己说"已修改"。内核是唯一承重墙之后，这里就是唯一可信账本。
                 self._record_evidence(tc.name, tc.arguments, result)
 
+                # 大输出落盘（写入时截断，不是事后改写历史 —— 后者会打掉前缀缓存）
+                content = offload_if_large(
+                    content, tool=tc.name, call_id=tc.id,
+                    root=getattr(self.config, "workspace", None) or os.getcwd(),
+                )
                 self.messages.append(Message(
                     role=Role.TOOL,
                     content=content,
