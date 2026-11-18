@@ -15,6 +15,7 @@ const { verifyCompletion, classifyTool, pickCheckDir, isInternalPath } = require
 const { probeBin } = require('./agents/spawn-error');
 const { identityText } = require('./identity-bridge');
 const wsReplay = require('./ws-replay');
+const traceStore = require('./trace-store');
 
 module.exports = function createAgentService({ config, store, models, skills, utils, nodeService, broadcast, storeV2, getLiveWs }) {
   const { safeSend: _rawSafeSend, findDanger } = utils;
@@ -646,6 +647,8 @@ function startRun(ws, modelCfg, prompt, convId, images) {
     let fileWriteCalls = 0;
     let shellCalls = 0;
     emitRun('run.start', convId, { runId, model: modelCfg.id, mode: 'agent', prompt: String(prompt || '').slice(0, 120) });
+    // 决策轨迹：这一轮做了什么、按什么顺序、哪步失败了，落成可回放的文件
+    const trace = traceStore.createTrace({ convId, runId, model: modelCfg.id, prompt });
     // 所有执行器统一走静态历史注入（nova-kernel 自己不跨进程保留对话记忆）
     const sendPrompt = buildContext(convId, prompt);
     store.setConversationStatus(convId, 'running');
@@ -753,6 +756,20 @@ function startRun(ws, modelCfg, prompt, convId, images) {
           reason: okRun ? undefined : (gate.ok ? (stopNote || lastErr || undefined) : gate.reason),
         });
         console.log('[agent] doneCb sent done');
+        // 轨迹收尾：用量、校验结论、结束时间一起落盘（单文件上限 200KB）
+        try {
+          // 用量事件里带 runId，直接从事件流取本轮那条（不用额外穿参）
+          let usageForRun = null;
+          try {
+            const evs = require('./event-bus').query({ types: ['usage'], since: trace.startedAt - 1000 }) || [];
+            usageForRun = (evs.filter(e => (e.data || {}).runId === runId).pop() || {}).data || null;
+          } catch {}
+          traceStore.finishTrace(trace, {
+            usage: usageForRun,
+            verdict: gate ? { ok: gate.ok, verdict: gate.verdict, code: gate.code, reason: gate.reason } : undefined,
+          });
+          traceStore.writeTrace(config.dataDir, trace);
+        } catch (e) { console.log('[trace] 写入失败：' + e.message); }
         safeSend(ws, { type: 'notify', notif });
       } catch (e) {
         console.log('[agent] doneCb ERROR: ' + e.message);
@@ -774,6 +791,7 @@ function startRun(ws, modelCfg, prompt, convId, images) {
         try { steps = JSON.parse(s.slice(8)); } catch {}
         if (Array.isArray(steps)) {
           try { store.setConversationMeta(convId, { plan: steps }); } catch {}
+          trace.plan = steps;
           try { safeSend(ws, { type: 'planUpdate', convId, steps }); } catch {}
         }
         return;
@@ -787,6 +805,11 @@ function startRun(ws, modelCfg, prompt, convId, images) {
       if (!tc || !tc.id) tc = Object.assign({}, tc, { id: 'tc_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
       const isEnd = tc.status && tc.status !== 'running';
       // 完成度校验计数：只认「工具真的成功跑完」的那次回填。
+      traceStore.recordTool(trace, {
+        id: tc.id, tool: tc.tool, args: tc.args || tc.input,
+        status: tc.status || 'running', durationMs: tc.durationMs,
+        result: tc.output || tc.result, isError: !!(tc.isError || tc.status === 'error'),
+      });
       if (isEnd && tc.status !== 'error' && !tc.isError) {
         const kind = classifyTool(tc.tool);
         if (kind === 'write') fileWriteCalls++;

@@ -147,6 +147,16 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       if (q.until) opts.until = Number(q.until);
       json(res, 200, { events: storeV2.getTimeline(q.convId || null, opts) }); return;
     }
+    // 决策轨迹（#11）：按轮列出 / 读取
+    if (urlPath === '/api/traces' && method === 'GET') {
+      const q = qp(req.url);
+      const traces = require('./trace-store');
+      if (q.runId) {
+        const t = traces.readTrace(config.dataDir, q.convId || null, q.runId);
+        json(res, t ? 200 : 404, t || { error: '轨迹不存在' }); return;
+      }
+      json(res, 200, { traces: traces.listTraces(config.dataDir, q.convId || null) }); return;
+    }
     if (urlPath === '/api/usage/summary' && method === 'GET') {
       json(res, 200, storeV2.eventBus.getUsageSummary()); return;
     }
