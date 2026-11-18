@@ -409,6 +409,12 @@ export function connect(){
     }else if(m.type==='summary'){
       // 服务端生成的本轮机械小结：过程搬进右栏后，正文靠它收尾
       if(m.convId&&m.convId!==state.currentConv)return;
+      // 成功小结（「本轮完成（x s）：改动 N 个文件…」）陛下明确不要了——结论由我用一句话说。
+      // 失败小结照旧显示：事故必须看得见。
+      if(/^本轮完成/.test(String(m.text||''))){
+        hideThinking();
+        return;
+      }
       hideThinking();
       const el=addAsst(m.text||'',{model:m.model||'nova-kernel',mode:'summary'});
       const at=el&&el.querySelector('.at');if(at)renderMarkdown(at);

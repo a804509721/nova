@@ -13,7 +13,7 @@ export async function loadNotifs(){
 export function renderNotifs(){
   const unread=state.notifs.filter(n=>!n.read).length;
   els.notifBadge.style.display=unread?'flex':'none';
-  els.notifBadge.textContent=unread;
+  els.notifBadge.textContent=unread>99?'99+':unread;
   if(!state.notifs.length){els.notifBody.innerHTML='<div class="empty" style="padding:30px"><span class="eico">🔔</span>暂无通知</div>';return}
   els.notifBody.innerHTML=state.notifs.map(n=>{
     const time=fmtTime(n.at);

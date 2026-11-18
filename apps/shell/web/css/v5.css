@@ -1926,3 +1926,11 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 
 .cp-nav .tabitem { font-size:12.5px; }
 .cp-nav { padding: 10px 8px 12px; }
+
+/* 页脚那串前端构建版本戳是排查「你看的是旧页面」用的开发者信息，常显显得脏：
+   平时收起，鼠标指到页脚才露出来（诊断能力不丢）。 */
+#convPanel .cp-build{display:none}
+#convPanel .cp-foot:hover .cp-build{display:inline}
+
+/* 通知徽章：三位数会把按钮挤歪，统一成小圆角胶囊 */
+#convPanel .badge{min-width:14px;height:14px;padding:0 4px;border-radius:99px;font-size:10px;line-height:14px}

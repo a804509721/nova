@@ -121,6 +121,9 @@ export async function openConv(id){
       try{ dockDiff(m.diffFiles, m.diffFiles.length); }catch{}
     }
     else if(m.role==='assistant'&&m.mode!=='skip'&&m.content!=='（无文本输出）'){
+      // 「本轮完成（37.6s）：执行 2 条命令」这类成功小结是纯噪音，历史里不再回放；
+      // 但「本轮未通过……」属于事故，必须留着——事故不能被折叠掉。
+      if(m.mode==='summary'&&/^本轮完成/.test(String(m.content||''))) return;
       const p=contentToParts(m.content);
       const el=addAsst(p.text,{model:m.model,mode:m.mode,rc:m.rc,elapsed:m.elapsed});
       // 历史回放同样做 markdown 渲染（与实时消息一致）

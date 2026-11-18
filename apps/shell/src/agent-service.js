@@ -1165,11 +1165,16 @@ function startRun(ws, modelCfg, prompt, convId, images) {
             changed: dNow ? dNow.files : 0, changedList: dNow ? dNow.list : [],
             shellCalls, fileWriteCalls, liveText,
           });
-          store.appendMessage(convId, {
-            role: 'assistant', content: summaryText, at: Date.now(), model: modelCfg.id,
-            mode: 'summary', rc: 0,
-          });
-          safeSend(ws, { type: 'summary', convId, text: summaryText });
+          // 成功小结（「本轮完成（x s）：改动 N 个文件…」）不再落库也不再推送：
+          // 结论应该由我自己用一句话说，而不是机器拼一行计数糊在正文末尾。
+          // 失败/未通过仍然记一条，事故必须留痕。
+          if (!okRun) {
+            store.appendMessage(convId, {
+              role: 'assistant', content: summaryText, at: Date.now(), model: modelCfg.id,
+              mode: 'summary', rc: 0,
+            });
+            safeSend(ws, { type: 'summary', convId, text: summaryText });
+          }
         } catch {}
         const notif = store.addNotification('task',
           okRun ? '任务完成' : (stopNote ? '任务已停止' : (gate.ok ? '任务失败' : '任务未通过验收')),
