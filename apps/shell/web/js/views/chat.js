@@ -949,6 +949,56 @@ export function initChat(){
     o.classList.add('on');
   });
 
+  // 单张图片入列：文件选择与粘贴板共用同一套压缩/校验逻辑
+  async function addImageFile(file){
+    if(!file) return false;
+    if(file.size>12*1024*1024){addErr('图片过大（>12MB）：'+(file.name||'粘贴的图片'));return false;}
+    try{
+      let item;
+      if(file.size>4*1024*1024){
+        item=await compressImage(file,1024,0.82);
+        if(approxBytes(item.dataUrl)>2*1024*1024){addErr('图片过大：'+(file.name||'粘贴的图片'));return false;}
+      }else{
+        item=await readAsDataURL(file);
+      }
+      state.pendingImages.push(item);
+      return true;
+    }catch(err){addErr('图片处理失败：'+(err&&err.message||err));return false;}
+  }
+
+  // 粘贴板里的图片：Ctrl+V 直接进待发送列表。
+  // 用户原话「浏览器对话框不能粘贴截图」——之前只认文件选择器，剪贴板里
+  // 的 image/png 压根没人接，所以截图后只能先存盘再点附件。
+  if(els.input){
+    els.input.addEventListener('paste',async e=>{
+      const cd=e.clipboardData;
+      if(!cd||!cd.items)return;
+      const imgs=[];
+      for(const it of cd.items){
+        if(it.kind==='file'&&/^image\//i.test(it.type||'')){
+          const f=it.getAsFile();
+          if(f)imgs.push(f);
+        }
+      }
+      if(!imgs.length)return;          // 纯文本粘贴走默认行为，别拦
+      e.preventDefault();
+      let ok=0;
+      for(const f of imgs){ if(await addImageFile(f)) ok++; }
+      if(ok){renderImgPreview();updateImgBtnState();}
+    });
+    // 拖拽图片进输入框，同样收下（和粘贴同一套逻辑）
+    els.input.addEventListener('drop',async e=>{
+      const files=Array.from((e.dataTransfer&&e.dataTransfer.files)||[]);
+      if(!files.length)return;
+      const imgs=files.filter(f=>/^image\//i.test(f.type||''));
+      if(!imgs.length)return;
+      e.preventDefault();
+      let ok=0;
+      for(const f of imgs){ if(await addImageFile(f)) ok++; }
+      if(ok){renderImgPreview();updateImgBtnState();}
+    });
+  }
+
   // 附件按钮：合并图片+视频上传（点击打开系统选择器,按类型自动分流）
   if(els.attachBtn&&els.attachInput){
     els.attachBtn.onclick=()=>{
@@ -970,17 +1020,7 @@ export function initChat(){
             else addErr('视频上传失败');
           }catch(err){addErr('视频上传出错：'+(err&&err.message||err));}
         }else if(file.type&&file.type.startsWith('image/')){
-          try{
-            let item;
-            if(file.size>4*1024*1024){
-              // 超过 4MB 先尝试压缩到 1024px 以内 JPEG
-              item=await compressImage(file,1024,0.82);
-              if(approxBytes(item.dataUrl)>2*1024*1024){addErr('图片过大：'+file.name);continue;}
-            }else{
-              item=await readAsDataURL(file);
-            }
-            state.pendingImages.push(item);
-          }catch(err){addErr('图片处理失败：'+(err&&err.message||err));}
+          await addImageFile(file);
         }else{
           // 任意文件：文本类小文件直接注入内容，其余上传后带路径（内核可 shell/view_image 读取）
           if(file.size>15*1024*1024){addErr('文件过大（>15MB）：'+file.name);continue;}

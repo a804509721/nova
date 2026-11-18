@@ -1828,3 +1828,101 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 .us-note{font-size:12px;opacity:.6}
 .ev-row .tc-top{gap:10px}
 .ev-row .tk-el{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;opacity:.8}
+
+/* =====================================================================
+   视觉打磨（2026-11-18，第二轮）
+   起因：用户「界面整体没啥变化，还是很粗糙」。这里只动观感，不动结构：
+   1) 底部导航 12 个图标挤成 4×3、字太小 → 统一 46px 方块 + 11px 标签 + 选中态更明确
+   2) 会话行标题折两行、元信息里混着红叉、fork/删除按钮常显 → 单行省略号 + 按钮悬停才出
+   3) 1600px 下正文行宽过长、代码块溢出 → 内容列 900px 居中，代码块自己横向滚
+   4) 右栏卡片间距/圆角不齐 → 统一
+   ===================================================================== */
+
+/* ---- 左侧会话列表 ---- */
+.convitem { min-height: 52px; padding: 6px 8px; border-radius: 10px; gap: 8px; }
+.convitem .ctitle { display: flex; align-items: center; min-width: 0; }
+.convitem .ct-t {
+  display: block; max-width: 100%;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 13px; font-weight: 600; letter-spacing: -.01em;
+}
+.convitem .cmeta {
+  margin-top: 3px; font-size: 11px; line-height: 1.2; opacity: .72;
+  display: flex; align-items: center; gap: 4px; white-space: nowrap; overflow: hidden;
+}
+.convitem .cmeta .cm-time { margin-left: auto; font-variant-numeric: tabular-nums; opacity: .8; }
+/* fork / 删除：平时收起，指上来才露（列表更干净，也不容易误点） */
+.convitem .fork, .convitem .del { opacity: 0; transition: opacity .12s ease; }
+.convitem:hover .fork, .convitem:hover .del,
+.convitem.active .fork, .convitem.active .del { opacity: 1; }
+.convitem.active { background: rgba(var(--accentRGB), .12); }
+
+/* ---- 底部导航 ---- */
+.cp-nav {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px 2px;
+  padding: 8px 8px 10px;
+}
+.cp-nav .tabitem {
+  height: 46px; padding: 4px 0 3px; border-radius: 10px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  font-size: 11px; font-weight: 500; letter-spacing: .01em;
+}
+.cp-nav .tabitem svg { width: 19px; height: 19px; }
+.cp-nav .tabitem span { line-height: 1; }
+.cp-nav .tabitem.on {
+  color: var(--accent);
+  background: rgba(var(--accentRGB), .14);
+  box-shadow: inset 0 0 0 1px rgba(var(--accentRGB), .25);
+}
+
+/* ---- 聊天正文：行宽与代码块 ---- */
+#msgs > * { max-width: 900px; }
+#msgs { padding-left: clamp(12px, 6vw, 96px); padding-right: clamp(12px, 6vw, 96px); }
+#msgs pre, #msgs .mdpre, #msgs table { max-width: 100%; overflow-x: auto; }
+#msgs pre { padding: 10px 12px; border-radius: 10px; }
+
+/* ---- 右栏三块：统一卡片观感 ---- */
+.side-dock > *, .dockcard, .plancard, .cmdpanel, .diffpanel {
+  border-radius: 12px;
+  border: 1px solid var(--border-soft, rgba(255,255,255,.08));
+}
+.side-dock > * + * { margin-top: 10px; }
+
+/* 会话列表：行高统一（两行标题的行不比一行的高得多），失败态从红叉改成小圆点 */
+#convPanel .convitem { min-height: 46px; }
+#convPanel .convitem .ct .ctitle .ct-t { min-height: 18px; }
+#convPanel .sbadge.fail {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: #e05a5a; color: transparent; font-size: 0;
+  display: inline-block; box-shadow: 0 0 0 2px rgba(224,90,90,.15);
+}
+#convPanel .sbadge.run { font-size: 8px; line-height: 1; }
+#convPanel .convitem .cmeta { color: var(--muted2, #8a93a6); }
+
+/* 聊天气泡：头像与正文对齐，块间留白统一，去掉"完成(19.3s,成功)"那行的浮空感 */
+#msgs .msgrow { margin: 14px 0; }
+#msgs .msghead { margin-bottom: 4px; }
+#msgs .msgbody { line-height: 1.72; }
+#msgs .msgbody > * + * { margin-top: 8px; }
+
+/* 顶部栏：标题 / 模型 / 连接状态 三者等高对齐，不再一高一低 */
+.navbar, .topbar, .chathead { align-items: center; min-height: 48px; }
+
+/* ---- 字号/留白整体上浮一档（只作用在三大主区，不动全局 493 处硬编码）----
+   v5 之前的正文字号长期停在 11–12.5px，1600px 屏上是真的糊。
+   这里把会话列表 / 正文 / 右栏三块抬到 13–14.5px，并同步放大行高与间距。 */
+#convPanel { font-size: 13px; }
+#convPanel .convitem .ct .ctitle .ct-t { font-size: 13px; }
+#convPanel .convitem .ct .cmeta { font-size: 11.5px; }
+#convPanel .convitem { padding: 7px 9px; }
+
+#msgs .msgbody { font-size: 14.5px; line-height: 1.78; }
+#msgs .msghead { font-size: 12.5px; }
+#msgs .mdc, #msgs .msgbody code { font-size: 13px; }
+#msgs .msgrow { margin: 18px 0; }
+
+.side-dock { font-size: 12.5px; }
+.side-dock .dc-title, .side-dock h3 { font-size: 13px; }
+
+.cp-nav .tabitem { font-size: 11.5px; }
+.cp-nav { padding: 10px 8px 12px; }
