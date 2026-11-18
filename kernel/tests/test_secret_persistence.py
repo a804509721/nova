@@ -92,3 +92,27 @@ class PlaceholderSecretPersistenceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CacheTokenAccountingTest(unittest.TestCase):
+    """缓存命中必须记下来，否则既看不到效果、也算不准钱。
+
+    实测：同一前缀第 3 次调用，网关返回 prompt_cache_hit_tokens=10752 / prompt=10849。
+    各家字段名不同（DeepSeek vs OpenAI），这里把三种写法都钉住。
+    """
+
+    def test_maps_all_three_vendor_shapes(self):
+        from nova_kernel.core.agent_loop import TokenUsage
+
+        a = TokenUsage(); a.update({"prompt_tokens": 100, "completion_tokens": 5, "cached_tokens": 60})
+        self.assertEqual(a.cached_tokens, 60)
+
+        b = TokenUsage(); b.update({"prompt_tokens": 10849, "completion_tokens": 8, "prompt_cache_hit_tokens": 10752})
+        self.assertEqual(b.cached_tokens, 10752, "DeepSeek 字段名")
+
+        c = TokenUsage(); c.update({"prompt_tokens": 900, "completion_tokens": 3,
+                                    "prompt_tokens_details": {"cached_tokens": 512}})
+        self.assertEqual(c.cached_tokens, 512, "OpenAI 字段名")
+
+        d = TokenUsage(); d.update({"prompt_tokens": 10, "completion_tokens": 1})
+        self.assertEqual(d.cached_tokens, 0)

@@ -104,8 +104,8 @@ class BudgetPruneTest(unittest.TestCase):
         self.assertEqual(folded, 12, "默认保留最近 8 条（20-8）")
 
     def test_large_context_folds_harder(self):
-        # 20 条 × 40KB ≈ 20 万 token，越过 150k 档：只留最近 1 条
-        loop = self._loop(self._msgs(20, 40000))
+        # 20 条 × 90KB ≈ 45 万 token，越过 40 万档：只留最近 1 条
+        loop = self._loop(self._msgs(20, 90000))
         folded = loop._prune_tool_results()
         self.assertEqual(folded, 19, "超过 15 万 token 只留最近 1 条原文")
 

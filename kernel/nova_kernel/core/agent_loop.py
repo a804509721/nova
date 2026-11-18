@@ -158,7 +158,17 @@ class TokenUsage:
     def update(self, usage: dict[str, int]) -> None:
         self.input_tokens += usage.get("prompt_tokens", 0) or usage.get("input_tokens", 0) or 0
         self.output_tokens += usage.get("completion_tokens", 0) or usage.get("output_tokens", 0) or 0
-        self.cached_tokens += usage.get("cached_tokens", 0) or 0
+        # 各家叫法不一样：DeepSeek 用 prompt_cache_hit_tokens，OpenAI 用
+        # prompt_tokens_details.cached_tokens。之前只读 cached_tokens，导致命中
+        # 永远是 0 —— 也就等于对"缓存到底有没有生效"全瞎（实测网关是支持的，
+        # 同一前缀第 3 次调用命中 10752/10849）。
+        cached = (
+            usage.get("cached_tokens")
+            or usage.get("prompt_cache_hit_tokens")
+            or (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+            or 0
+        )
+        self.cached_tokens += cached
 
     def summary(self) -> dict[str, int]:
         return {
@@ -514,7 +524,7 @@ class AgentRunLoop:
         try:
             keep_recent = int(os.environ.get("NOVA_TOOL_KEEP_RECENT", "8"))
             keep_chars = int(os.environ.get("NOVA_TOOL_PRUNE_CHARS", "400"))
-            budget = int(os.environ.get("NOVA_TOOL_PRUNE_BUDGET", "60000"))
+            budget = int(os.environ.get("NOVA_TOOL_PRUNE_BUDGET", "200000"))
         except ValueError:
             keep_recent, keep_chars, budget = 8, 400, 60000
 
@@ -527,7 +537,7 @@ class AgentRunLoop:
             est = self._estimate_context_tokens()
         except Exception:
             est = 0
-        if est > 150000:
+        if est > 400000:
             keep_recent, keep_chars = min(keep_recent, 1), min(keep_chars, 120)
         elif est > budget:
             keep_recent, keep_chars = min(keep_recent, 3), min(keep_chars, 200)
