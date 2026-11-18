@@ -14,6 +14,7 @@
 //   - 每个 peer 一条串行队列，避免用户在微信里连发两条把上下文跑乱。
 // ============================================================
 const { toWeixinText } = require('./md-plain');
+const { parseApprovalAnswer, formatApprovalPrompt, formatAskPrompt, createVirtualWs } = require('./prompt-bridge');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -96,6 +97,9 @@ module.exports = function createWeixinChannel({ config, store, storeV2, models, 
   let sessions = {};          // weixin user_id -> nova convId
   const seen = new Map();     // 去重：msg key -> ts
   const queues = new Map();   // peer -> Promise chain
+  // 等用户回复的交互提示：审批 / ask_user。键是 peer，值是 {id,...}
+  const pendingApproval = new Map();
+  const pendingAsk = new Map();
 
   function loadJson(p, dflt) {
     try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return dflt; }
@@ -182,6 +186,48 @@ module.exports = function createWeixinChannel({ config, store, storeV2, models, 
     return c.id;
   }
 
+  // 用户在微信里回了「1/2/3/0」或一段内容 → 交给对应的 pending resolve
+  async function handlePendingAnswer(peer, text, ctxToken) {
+    const ap = pendingApproval.get(peer);
+    if (ap) {
+      const ans = parseApprovalAnswer(text);
+      if (ans.handled) {
+        pendingApproval.delete(peer);
+        const entry = agents.pendingApprovals && agents.pendingApprovals.get(ap.id);
+        if (entry && entry.resolve) {
+          entry.resolve({ allow: ans.allow, scope: ans.scope });
+          send(peer, ans.allow ? '✅ 已允许（' + (ans.scope === 'always' ? '永久' : ans.scope === 'session' ? '本会话' : '本次') + '）' : '⛔ 已拒绝', ctxToken);
+        } else {
+          send(peer, '这条确认已过期，请重新发起。', ctxToken);
+        }
+        return true;
+      }
+      // 不是答案：提醒一次，别把它当成新任务悄悄丢掉
+      send(peer, '这条还在等你确认：回复 1 允许一次 · 2 本会话允许 · 3 永久允许 · 0 拒绝', ctxToken);
+      return true;
+    }
+
+    const ask = pendingAsk.get(peer);
+    if (ask) {
+      pendingAsk.delete(peer);
+      const entry = agents.pendingAskUsers && agents.pendingAskUsers.get(ask.id);
+      if (entry && entry.resolve) {
+        // 允许用序号回答
+        let answer = String(text || '').trim();
+        const n = Number(answer);
+        if (ask.options && ask.options.length && Number.isInteger(n) && n >= 1 && n <= ask.options.length) {
+          answer = ask.options[n - 1];
+        }
+        entry.resolve(answer);
+        send(peer, '已回复：' + answer, ctxToken);
+      } else {
+        send(peer, '这个问题已经超时了。', ctxToken);
+      }
+      return true;
+    }
+    return false;
+  }
+
   async function onMessage(msg) {
     const from = String((msg && msg.from_user_id) || '').trim();
     if (!from || !creds) return;
@@ -197,6 +243,9 @@ module.exports = function createWeixinChannel({ config, store, storeV2, models, 
     const ctxToken = String(msg.context_token || '');
 
     say('收到 ' + from.slice(0, 12) + '：' + text.slice(0, 40));
+
+    // 正在等审批 / ask_user：这条消息先当答案，不当新任务
+    if (await handlePendingAnswer(from, text, ctxToken)) return;
 
     // 微信里的本地指令：问用量/命中率，直接回，不起 run（不烧 token）
     if (/^\s*(\/usage|用量|命中率|缓存命中|成本)\s*$/i.test(text)) {
@@ -258,25 +307,29 @@ module.exports = function createWeixinChannel({ config, store, storeV2, models, 
       // 假 ws：agent 的 safeSend(ws, obj) 只要求 readyState 和 send()
       // __virtual 标记很关键：带 convId 的事件在 agent-service 里默认走 broadcast
       // （只发给浏览器连接），没有这个标记就永远收不到 delta/done，只能等 8 分钟超时。
-      const fakeWs = {
-        readyState: 1,
-        __virtual: true,
-        // 渠道名会随事件一起广播给浏览器（agent-service 的 safeSend），
-        // 前端据此判定"这不是网页里眼前这段对话在跑"，不去接管 currentConv。
-        __channel: 'weixin',
-        send(raw) {
-          let ev; try { ev = JSON.parse(raw); } catch { return; }
-          // 广播流里混着别的会话（同一时间用户在网页里聊天），按 convId 过滤
-          if (ev.convId && ev.convId !== convId) return;
-          if (ev.type === 'delta' && ev.text) text += ev.text;
-          else if (ev.type === 'summary' && ev.text) text = (text ? text + '\n\n' : '') + ev.text;
-          else if (ev.type === 'error' && ev.text) say('run error: ' + ev.text);
-          // 记住这一轮的用量，回复末尾带一行「缓存 85%（输入 … · 命中 …）」
-          else if (ev.type === 'usage' && ev.data) lastUsage = ev.data;
-          else if (ev.type === 'usage') lastUsage = ev;
-          else if (ev.type === 'done') finish(ev.rc === 0 || ev.rc == null ? 'ok' : String(ev.reason || ev.rc));
+      // 假 ws：agent 的 safeSend(ws, obj) 只要求 readyState 和 send()
+      // __virtual 标记很关键：带 convId 的事件在 agent-service 里默认走 broadcast
+      // （只发给浏览器连接），没有这个标记就永远收不到 delta/done，只能等 8 分钟超时。
+      //
+      // approval / askUser 以前被丢掉——用户在微信里根本看不到"要不要批准"，
+      // 两分钟超时后按拒绝处理，现象就是"我没拒绝但命令被拒了"。
+      // 现在把它们转成文字发出去，用户回数字即可（见 handlePendingAnswer）。
+      const fakeWs = createVirtualWs({
+        convId,
+        channel: 'weixin',
+        onText: (t) => { text += t; },
+        onUsage: (u) => { lastUsage = u; },
+        onError: (t) => say('run error: ' + t),
+        onDone: (ev) => finish(ev.rc === 0 || ev.rc == null ? 'ok' : String(ev.reason || ev.rc)),
+        onApproval: (ev) => {
+          pendingApproval.set(peer, { id: ev.id, at: Date.now() });
+          say(formatApprovalPrompt(ev));
         },
-      };
+        onAskUser: (ev) => {
+          pendingAsk.set(peer, { id: ev.id, options: ev.options || [], at: Date.now() });
+          say(formatAskPrompt(ev));
+        },
+      });
 
       store.appendMessage(convId, { role: 'user', content: prompt, at: Date.now(), model: modelCfg.id, mode: 'weixin' });
       try {
