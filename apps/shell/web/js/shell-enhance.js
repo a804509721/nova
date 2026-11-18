@@ -90,8 +90,13 @@
     if (ringBox) ringBox.classList.toggle('empty', pct === null);
     // 没有真实用量时不要画一个空圆环配一个破折号，写清楚状态
     setText('nxRingBigVal', pct === null ? '未统计' : pct + '%');
+    // 每轮都显示缓存命中率：这是输入单价的关键——命中 90% 意味着输入按一折计价
+    const _u = (has && d.usage) || {};
+    const _cached = Number(_u.cachedTokens ?? _u.cached) || 0;
+    const _hit = _u.inTokens ? Math.round((_cached / _u.inTokens) * 100) : null;
     setText('nxInsTokens', has
-      ? ('in ' + d.usage.inTokens.toLocaleString() + ' / out ' + d.usage.outTokens.toLocaleString() + ' tokens · 真实用量')
+      ? ('in ' + d.usage.inTokens.toLocaleString() + ' / out ' + d.usage.outTokens.toLocaleString() + ' tokens'
+         + (_hit === null ? ' · 真实用量' : ' · 缓存命中 ' + _hit + '%'))
       : '暂无真实用量记录');
     const bar = $('nxCtxBar'); if (bar) bar.style.width = (pct === null ? 0 : pct) + '%';
     const fg = $('nxRingFg'); if (fg) fg.style.strokeDashoffset = String(94.2478 * (1 - (pct || 0) / 100));

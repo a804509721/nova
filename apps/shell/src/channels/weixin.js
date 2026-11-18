@@ -25,6 +25,24 @@ const EP_TYPING = 'ilink/bot/sendtyping';
 const LONG_POLL_MS = 40000;
 const API_TIMEOUT_MS = 20000;
 
+// 本轮统计一行：每次回复末尾都带，让人随时看得见缓存有没有生效
+function formatRunStats(usage) {
+  const u = usage || {};
+  const inTok = Number(u.inTokens ?? u.in ?? u.prompt_tokens) || 0;
+  const cached = Number(u.cachedTokens ?? u.cached ?? 0) || 0;
+  if (!inTok) return '';
+  const kk = (x) => {
+    const v = Number(x) || 0;
+    if (v >= 1e6) return (v / 1e6).toFixed(2) + 'M';
+    if (v >= 1e3) return (v / 1e3).toFixed(1) + 'k';
+    return String(v);
+  };
+  const pct = Math.round((cached / inTok) * 100);
+  const cost = Number(u.cost) || 0;
+  return '缓存 ' + pct + '%（输入 ' + kk(inTok) + ' · 命中 ' + kk(cached) + '）'
+    + (cost ? ' · 成本 ' + cost.toFixed(3) : '');
+}
+
 // 用量/命中率概览：微信里问一句就能看，不用开网页
 function formatUsageOverview(insights, recent) {
   const u = (insights && insights.usage) || {};
@@ -222,11 +240,14 @@ module.exports = function createWeixinChannel({ config, store, storeV2, models, 
       if (!modelCfg) { say('没有可用执行器'); resolve(); return; }
 
       let text = '';
+      let lastUsage = null;
       let finished = false;
       const finish = (why) => {
         if (finished) return;
         finished = true;
-        const body = (text || '').trim() || (why === 'ok' ? '（这一轮没有文字输出）' : ('（执行失败：' + why + '）'));
+        const stats = formatRunStats(lastUsage);
+        const body = ((text || '').trim() || (why === 'ok' ? '（这一轮没有文字输出）' : ('（执行失败：' + why + '）')))
+          + (stats ? '\n\n— ' + stats : '');
         // 先把回复发出去，再销台账：send 失败也销——重发提示比一直挂着重复提醒更好
         send(peer, body, ctxToken).finally(() => { clearInflight(peer); resolve(); });
       };
@@ -250,6 +271,9 @@ module.exports = function createWeixinChannel({ config, store, storeV2, models, 
           if (ev.type === 'delta' && ev.text) text += ev.text;
           else if (ev.type === 'summary' && ev.text) text = (text ? text + '\n\n' : '') + ev.text;
           else if (ev.type === 'error' && ev.text) say('run error: ' + ev.text);
+          // 记住这一轮的用量，回复末尾带一行「缓存 85%（输入 … · 命中 …）」
+          else if (ev.type === 'usage' && ev.data) lastUsage = ev.data;
+          else if (ev.type === 'usage') lastUsage = ev;
           else if (ev.type === 'done') finish(ev.rc === 0 || ev.rc == null ? 'ok' : String(ev.reason || ev.rc));
         },
       };
@@ -415,3 +439,4 @@ module.exports = function createWeixinChannel({ config, store, storeV2, models, 
 
 // 单测/其它模块直接用（不必起通道）
 module.exports.formatUsageOverview = formatUsageOverview;
+module.exports.formatRunStats = formatRunStats;

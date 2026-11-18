@@ -167,3 +167,26 @@ test('微信发「用量」：直接回概览，不起 run、不烧 token', asyn
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+/* ---------------- 每轮回复末尾的缓存命中一行 ---------------- */
+
+test('formatRunStats：给出命中率与输入规模', () => {
+  const { formatRunStats } = require('../apps/shell/src/channels/weixin');
+  const line = formatRunStats({ inTokens: 1_200_000, cachedTokens: 1_020_000, cost: 0.0123 });
+  assert.match(line, /缓存 85%/);
+  assert.match(line, /输入 1\.20M/);
+  assert.match(line, /命中 1\.02M/);
+  assert.match(line, /成本 0\.012/);
+});
+
+test('formatRunStats：没有用量就返回空串（不塞垃圾）', () => {
+  const { formatRunStats } = require('../apps/shell/src/channels/weixin');
+  assert.equal(formatRunStats(null), '');
+  assert.equal(formatRunStats({}), '');
+  assert.equal(formatRunStats({ inTokens: 0 }), '');
+});
+
+test('formatRunStats：兼容 in/cached 别名', () => {
+  const { formatRunStats } = require('../apps/shell/src/channels/weixin');
+  assert.match(formatRunStats({ in: 1000, cached: 900 }), /缓存 90%/);
+});
