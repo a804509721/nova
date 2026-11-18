@@ -35,6 +35,14 @@ from nova_kernel.core.fail_fast import failure_key, note_failure
 # 审批可以关，但"关了之后必须能退回去"——快照是审批的替代品，不是它的补充。
 _WRITE_TOOLS = {"write_file", "patch_file", "terminal", "git"}
 
+# 可以并发预执行的**纯读**工具：不写盘、不审批、不依赖前一个工具的输出。
+# 只读白名单保守起见不含 terminal / git / MCP 工具 —— 它们可能写、可能 block。
+_READ_PARALLEL_TOOLS = {
+    "read_file", "read_text_file", "read_multiple_files",
+    "search_files", "list_directory", "list_files", "directory_tree",
+    "view_image", "web_fetch", "fetch_url",
+}
+
 # 结论取证用：真正会落盘的工具 / 真正会执行外部命令的工具。
 # 这两份名单只服务 get_verdict()，不参与审批与快照判断。
 _VERDICT_WRITE_TOOLS = {
@@ -513,6 +521,71 @@ class AgentRunLoop:
                 if isinstance(args, str):
                     total += len(args)
         return total // 4
+
+
+    # ------------------------------------------------------------------
+    # 只读工具并发预取
+    # ------------------------------------------------------------------
+    async def _prefetch_read_tools(self, tool_calls) -> dict:
+        """把连续的只读工具并发执行，结果按 tool_call_id 缓存。
+
+        为什么这么切：真实耗时在"执行"这一段，而审批 / 前置钩子 / 取证 / 落库
+        必须按顺序来（谁先谁后有语义）。所以只把执行提前并行，记账仍在主循环里。
+        上限 NOVA_TOOL_WORKERS（默认 4），写操作与审批类工具绝不进这里。
+        """
+        try:
+            limit = int(os.environ.get("NOVA_TOOL_WORKERS", "4"))
+        except ValueError:
+            limit = 4
+        if limit <= 1:
+            return {}
+
+        # 找出长度 >= 2 的连续只读段
+        runs, cur = [], []
+        for tc in tool_calls:
+            tool = None
+            try:
+                tool = self.tools.get(tc.name)
+            except Exception:
+                tool = None
+            usable = (
+                tc.name in _READ_PARALLEL_TOOLS
+                and tool is not None
+                and not getattr(tool, "needs_approval", lambda: False)()
+            )
+            if usable:
+                cur.append(tc)
+            else:
+                if len(cur) >= 2:
+                    runs.append(cur)
+                cur = []
+        if len(cur) >= 2:
+            runs.append(cur)
+        if not runs:
+            return {}
+
+        sem = asyncio.Semaphore(limit)
+        out: dict = {}
+
+        async def _one(tc):
+            tool_ctx = dict(self._tool_context_extra)
+            tool_ctx.setdefault("workspace", getattr(self.config, "workspace", None))
+            async with sem:
+                try:
+                    res, _recovered = await self._healer.execute_with_healing(
+                        name=tc.name, args=tc.arguments, execute_fn=self.tools.execute,
+                        schema=None,   # 预取阶段不做参数修复，失败照原样交给主循环
+                        context=tool_ctx,
+                    )
+                    out[tc.id] = res
+                except Exception as e:  # 失败留空：主循环会自己再跑一遍并记录错误
+                    logger.debug("prefetch failed for %s: %s", tc.name, e)
+
+        for run in runs:
+            await asyncio.gather(*[_one(tc) for tc in run])
+        if out:
+            logger.info("并发预取 %d 个只读工具（上限 %d）", len(out), limit)
+        return out
 
     # ------------------------------------------------------------------
     # 老工具输出折叠（不调模型，每回合跑）
@@ -995,6 +1068,9 @@ class AgentRunLoop:
 
             # Execute tools
             self._state = AgentState.EXECUTING
+            # 只读工具并发预取：真正并行的是"执行"这一段，记账（事件/钩子/取证/落库）
+            # 仍然按原顺序在下面的循环里逐条做，所以顺序与可观测性都不变。
+            prefetched = await self._prefetch_read_tools(tool_calls)
             for tc in tool_calls:
                 tool = self.tools.get(tc.name)
 
@@ -1069,13 +1145,17 @@ class AgentRunLoop:
                     if self._plan_callback is not None:
                         tool_ctx["on_plan"] = self._plan_callback
 
-                    result, was_recovered = await self._healer.execute_with_healing(
-                        name=tc.name,
-                        args=tc.arguments,
-                        execute_fn=self.tools.execute,
-                        schema=tool_schema,
-                        context=tool_ctx,
-                    )
+                    # 只读工具若已在预取阶段并发跑完，直接取结果（省下的正是串行等待）
+                    if tc.id in prefetched:
+                        result, was_recovered = prefetched.pop(tc.id), False
+                    else:
+                        result, was_recovered = await self._healer.execute_with_healing(
+                            name=tc.name,
+                            args=tc.arguments,
+                            execute_fn=self.tools.execute,
+                            schema=tool_schema,
+                            context=tool_ctx,
+                        )
 
                     # If execute_with_healing returned a string (error message), wrap it
                     if isinstance(result, str):

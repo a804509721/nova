@@ -124,7 +124,15 @@ async function main() {
     }
     let parsed = {};
     try { parsed = txt ? JSON.parse(txt) : {}; } catch { /* 非 JSON 也当成功 */ }
-    console.log('已发送 ' + body.length + ' 字 → ' + to + ' ret=' + (parsed.ret !== undefined ? parsed.ret : '?'));
+    if (process.env.NOVA_WEIXIN_DEBUG === '1') {
+      console.error('HTTP ' + r.status + ' raw=' + txt.slice(0, 300));
+    }
+    const ret = parsed.ret !== undefined ? parsed.ret : (parsed.errcode !== undefined ? parsed.errcode : null);
+    const mid = parsed.message_id !== undefined ? parsed.message_id : '?';
+    console.log(
+      '已发送 ' + body.length + ' 字 → ' + to + ' message_id=' + mid +
+      (ret === null ? '' : ' ret=' + ret)
+    );
   } finally {
     clearTimeout(timer);
   }
