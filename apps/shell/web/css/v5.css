@@ -200,7 +200,7 @@ body::before{content:none}            /* 顶栏光晕与新体系无关，去掉
 h1,h2,h3,h4{font-family:var(--f-display);font-weight:700;letter-spacing:.01em}
 
 kbd{
-  font-family:var(--f-mono);font-size:10px;line-height:1.6;
+  font-family:var(--f-mono);font-size:11px;line-height:1.6;
   border:1px solid var(--border);border-bottom-width:2px;
   background:var(--bg3);color:var(--muted2);border-radius:6px;padding:0 5px;
 }
@@ -277,14 +277,14 @@ kbd{
 #convPanel .cp-mark{
   position:relative;width:26px;height:26px;border-radius:6px;flex:0 0 26px;
   background:linear-gradient(140deg,#7CC0FF,#2B7BF0);color:#001028;
-  font-family:var(--f-display);font-size:15px;font-weight:800;letter-spacing:0;
+  font-family:var(--f-display);font-size:16px;font-weight:800;letter-spacing:0;
   display:grid;place-items:center;
   box-shadow:0 2px 10px -2px rgba(43,123,240,.65);
 }
 #convPanel .cp-mark::after{content:'';position:absolute;right:-3px;bottom:-3px;width:6px;height:6px;
   background:#F2F7FF;border-radius:1px}
 #convPanel .cp-name{
-  font-family:var(--f-display);font-size:13px;font-weight:700;
+  font-family:var(--f-display);font-size:13.5px;font-weight:700;
   text-transform:uppercase;letter-spacing:.2em;color:var(--board-text);
 }
 #convPanel .cp-head .iconbtn{color:var(--muted);border:1px solid transparent;border-radius:6px}
@@ -298,8 +298,8 @@ kbd{
 }
 #convPanel .cp-model .sel:hover{background:var(--bg2);border-color:var(--border-lit)}
 #convPanel .cp-model .sel .sec{display:none}
-#convPanel .cp-model .sel .mname{font-size:12.5px;font-weight:650;color:var(--text)}
-#convPanel .cp-model .sel .grp{font-family:var(--f-mono);font-size:10px;color:var(--muted2);text-transform:uppercase;letter-spacing:.04em}
+#convPanel .cp-model .sel .mname{font-size:13px;font-weight:650;color:var(--text)}
+#convPanel .cp-model .sel .grp{font-family:var(--f-mono);font-size:11px;color:var(--muted2);text-transform:uppercase;letter-spacing:.04em}
 #convPanel .cp-model .sel .caret{color:var(--muted2)}
 #convPanel .cp-model .iconbtn{
   width:34px;height:34px;border-radius:6px;flex:0 0 34px;
@@ -314,7 +314,7 @@ kbd{
 }
 #convPanel .nx-side-search:focus-within{background:transparent;border-color:var(--accent);box-shadow:none}
 #convPanel .nx-side-search svg{width:13px;height:13px;color:var(--muted2)}
-#convPanel .nx-side-search input{font-size:12px!important;color:var(--text)}
+#convPanel .nx-side-search input{font-size:12.5px!important;color:var(--text)}
 #convPanel .nx-side-search kbd{display:none}
 
 /* 会话列表 */
@@ -341,37 +341,37 @@ kbd{
 }
 #convPanel .convitem.group.active{border-left-color:var(--accent);border-color:var(--border)}
 #convPanel .convitem .ct .ctitle{
-  font-size:12.5px;font-weight:650;line-height:1.4;letter-spacing:.01em;
+  font-size:13px;font-weight:650;line-height:1.4;letter-spacing:.01em;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text);
 }
 /* 标题文字其实在 .ct-t 这个 span 里，theme.css 给 `.convitem .ctitle span`
    写了 9px/内边距/圆角（当成标签处理）—— 实测会话标题真实字号只有 9px，
    靠父级 12.5px 是继承不过来的，必须直接命中 span。 */
 #convPanel .convitem .ct .ctitle .ct-t{
-  display:block;font-size:12.5px;font-weight:650;line-height:1.45;
+  display:block;font-size:13px;font-weight:650;line-height:1.45;
   padding:0;border-radius:0;background:transparent;letter-spacing:.01em;line-height:1.4;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
 #convPanel .convitem .ct .cmeta{
   display:flex;align-items:center;gap:5px;min-width:0;margin-top:2px;
-  font-family:var(--f-mono);font-size:11px;color:var(--muted2);line-height:1.5;
+  font-family:var(--f-mono);font-size:12px;color:var(--muted2);line-height:1.5;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 #convPanel .convitem .ct .cmeta .cm-dot{color:var(--border-lit);flex:0 0 auto}
 /* 模型标签：去掉圆角色块，只留 mono 小字（原来一块红底圆角片，一列 9 个像按钮） */
 #convPanel .convitem .ct .cmodel,#convPanel .convitem .ct .cgroup{
-  font-family:var(--f-mono);font-size:10px;font-weight:600;letter-spacing:.06em;
+  font-family:var(--f-mono);font-size:11px;font-weight:600;letter-spacing:.06em;
   padding:0;border:0;border-radius:0;background:transparent;margin:0;
   white-space:nowrap;flex:0 0 auto;line-height:1.5;text-transform:uppercase;
 }
 #convPanel .convitem .ct .cmodel{color:var(--muted)}
 #convPanel .convitem .ct .cgroup{color:var(--violet)}
-#convPanel .convitem .sbadge{flex:0 0 auto;font-size:10px;width:10px;text-align:center}
+#convPanel .convitem .sbadge{flex:0 0 auto;font-size:11px;width:10px;text-align:center}
 #convPanel .convitem .sbadge.run{color:var(--accent2)}
 #convPanel .convitem .sbadge.fail{color:var(--danger)}
 #convPanel .convitem .sbadge.wait{color:var(--warn)}
 #convPanel .convitem .del,#convPanel .convitem .fork{
-  width:20px;height:20px;padding:0;border-radius:6px;font-size:12px;line-height:20px;
+  width:20px;height:20px;padding:0;border-radius:6px;font-size:12.5px;line-height:20px;
   display:inline-grid;place-items:center;
   color:var(--muted2);border:1px solid transparent;background:transparent;opacity:0;
   transition:opacity .12s,color .12s,border-color .12s;
@@ -393,7 +393,7 @@ kbd{
   color:var(--muted);background:transparent;box-shadow:none;
 }
 #convPanel .cp-nav .tabitem svg{width:17px;height:17px;stroke-width:1.6}
-#convPanel .cp-nav .tabitem span{font-family:var(--f-ui);font-size:11px;font-weight:600;letter-spacing:.02em;line-height:1}
+#convPanel .cp-nav .tabitem span{font-family:var(--f-ui);font-size:12px;font-weight:600;letter-spacing:.02em;line-height:1}
 #convPanel .cp-nav .tabitem:hover{background:var(--bg2);border-color:var(--border);color:var(--text)}
 #convPanel .cp-nav .tabitem.on{
   background:linear-gradient(150deg,#6FB6FF,#2B7BF0);border-color:#5AA9FF;color:#001028;
@@ -414,7 +414,7 @@ kbd{
 /* 角标：app.css 用 box-shadow 0 0 0 2px var(--bg) 做挖空环，在深蓝底上会套一圈浅色；
    这里改成 board 色 */
 #convPanel .badge,#convPanel .runbadge{
-  font-family:var(--f-mono);font-size:9px;font-weight:700;min-width:14px;height:14px;
+  font-family:var(--f-mono);font-size:10px;font-weight:700;min-width:14px;height:14px;
   line-height:14px;padding:0 3px;top:-3px;right:-3px;
   border-radius:4px!important;background:var(--accent)!important;color:#FFFFFF;
   box-shadow:0 0 0 2px var(--board)!important;
@@ -440,19 +440,19 @@ kbd{
 .chathead .iconbtn:hover{background:var(--bg3);border-color:var(--border);color:var(--text)}
 .chathead .iconbtn svg{width:15px;height:15px}
 .nx-ch-title{
-  font-family:var(--f-display);font-size:15px;font-weight:650;letter-spacing:.01em;
+  font-family:var(--f-display);font-size:16px;font-weight:650;letter-spacing:.01em;
   flex:1 1 auto;min-width:0;max-width:none;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
 .ch-model{
   height:26px;border-radius:6px;border:1px solid var(--border);background:var(--bg2);
-  color:var(--muted);font-family:var(--f-mono);font-size:11px;padding:0 6px;max-width:180px;
+  color:var(--muted);font-family:var(--f-mono);font-size:12px;padding:0 6px;max-width:180px;
 }
 .ch-model:hover{border-color:var(--border-lit);color:var(--text)}
 .status{
   display:inline-flex;align-items:center;gap:6px;
   border:1px solid var(--border);background:transparent;border-radius:6px;
-  font-family:var(--f-mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;
   color:var(--muted);padding:3px 7px;line-height:1.4;
 }
 .dot{width:6px;height:6px;border-radius:4px;background:var(--muted2);flex:0 0 6px}
@@ -480,7 +480,7 @@ kbd{
 }
 #msgs .msg.user .hd{
   display:flex;align-items:center;gap:var(--s2);
-  font-family:var(--f-mono);font-size:10px;font-weight:600;letter-spacing:.08em;
+  font-family:var(--f-mono);font-size:11px;font-weight:600;letter-spacing:.08em;
   text-transform:uppercase;color:var(--muted);margin-bottom:4px;
 }
 #msgs .msg.user .hd .m{color:var(--muted);font-weight:600}
@@ -495,7 +495,7 @@ kbd{
 }
 #msgs .msg.asst .hd{
   display:flex;align-items:center;gap:7px;
-  font-family:var(--f-mono);font-size:10px;font-weight:600;letter-spacing:.04em;
+  font-family:var(--f-mono);font-size:11px;font-weight:600;letter-spacing:.04em;
   color:var(--muted2);margin:0 0 8px;padding-bottom:0;
   border-bottom:0;opacity:1;
 }
@@ -504,7 +504,7 @@ kbd{
 #msgs .msg.asst .hd .delbtn,
 #msgs .msg.asst .hd .cpbtn,
 #msgs .msg.asst .hd .ttsbtn{
-  width:20px;height:20px;border-radius:6px;font-size:11px;line-height:1;
+  width:20px;height:20px;border-radius:6px;font-size:12px;line-height:1;
   color:var(--muted2);border:1px solid transparent;background:transparent;
   opacity:.16;transition:opacity .12s,border-color .12s,color .12s;
 }
@@ -524,7 +524,7 @@ kbd{
 #msgs .msg.asst .av{
   display:inline-grid;place-items:center;width:16px;height:16px;flex:0 0 16px;
   border-radius:6px;background:var(--bg3);color:var(--muted);
-  font-family:var(--f-mono);font-size:10px;line-height:1;border:1px solid var(--border-soft);
+  font-family:var(--f-mono);font-size:11px;line-height:1;border:1px solid var(--border-soft);
   opacity:.7;
 }
 #msgs .msg.asst .av.av-codex{background:var(--text);color:var(--bg2);border-color:var(--text)}
@@ -547,12 +547,12 @@ kbd{
 }
 .msg.toolgroup.open{background:var(--bg3);border:1px solid var(--border-soft);border-left:2px solid var(--border-lit);border-radius:6px}
 .msg.toolgroup .tg-head{
-  padding:4px var(--s3);color:var(--muted2);font-size:11px;gap:7px;
+  padding:4px var(--s3);color:var(--muted2);font-size:12px;gap:7px;
   font-family:var(--f-ui);
 }
 .msg.toolgroup .tg-head:hover{color:var(--text)}
 .msg.toolgroup .tg-count{font-family:var(--f-mono);font-weight:700;color:var(--text)}
-.msg.toolgroup .tg-kinds{font-family:var(--f-mono);font-size:10px;color:var(--muted2);letter-spacing:.02em}
+.msg.toolgroup .tg-kinds{font-family:var(--f-mono);font-size:11px;color:var(--muted2);letter-spacing:.02em}
 .msg.toolgroup .tg-body{padding:0 var(--s2) var(--s2)}
 .msg.toolgroup .tg-body .msg.toolcard{border-top:1px solid var(--border-soft);background:transparent;border-radius:0}
 
@@ -571,7 +571,7 @@ kbd{
 .msg.logfold .lf-head{
   width:100%;display:flex;align-items:center;gap:7px;background:transparent;border:0;
   padding:4px 11px;cursor:pointer;text-align:left;
-  font-family:var(--f-mono);font-size:11px;line-height:1.65;color:var(--muted2);
+  font-family:var(--f-mono);font-size:12px;line-height:1.65;color:var(--muted2);
 }
 .msg.logfold .lf-head:hover{color:var(--text)}
 .msg.logfold .lf-icon{display:inline-flex;align-items:center;color:var(--accent2);flex:0 0 auto}
@@ -586,7 +586,7 @@ kbd{
 .msg.logfold.open .lf-peek{display:none}
 .msg.logfold .lf-line{
   display:flex;gap:6px;padding:1px 11px;cursor:pointer;max-width:100%;min-width:0;box-sizing:border-box;
-  font-family:var(--f-mono);font-size:11px;line-height:1.7;color:var(--muted2);
+  font-family:var(--f-mono);font-size:12px;line-height:1.7;color:var(--muted2);
 }
 .msg.logfold .lf-line:hover .lf-text{color:var(--text)}
 .msg.logfold .lf-line .tick{flex:0 0 auto;color:var(--accent2)}
@@ -600,7 +600,7 @@ kbd{
 #msgs .msg.tool{
   align-self:stretch;background:transparent;border:0;
   border-left:2px solid var(--border-soft);border-radius:0;
-  padding:3px 11px;font-family:var(--f-mono);font-size:11px;line-height:1.65;color:var(--muted2);
+  padding:3px 11px;font-family:var(--f-mono);font-size:12px;line-height:1.65;color:var(--muted2);
 }
 #msgs .msg.tool.bad{border-left-color:var(--danger);background:rgba(217,58,74,.06)}
 #msgs .msg.tool .tick{color:var(--accent2)}
@@ -612,30 +612,30 @@ kbd{
 }
 .msg.toolcard::before{width:2px;background:var(--accent2)}
 .msg.toolcard.running::before{background:var(--warn)}
-.msg.toolcard .tc-head{padding:7px var(--s3);font-size:11px;gap:7px}
+.msg.toolcard .tc-head{padding:7px var(--s3);font-size:12px;gap:7px}
 .msg.toolcard .tc-head:hover{background:var(--bg3)}
 .msg.toolcard .tc-icon{color:var(--accent2);width:14px}
-.msg.toolcard .tc-name{font-family:var(--f-mono);font-size:11px;font-weight:700;color:var(--text)}
-.msg.toolcard .tc-sum{font-family:var(--f-mono);font-size:11px;color:var(--muted)}
+.msg.toolcard .tc-name{font-family:var(--f-mono);font-size:12px;font-weight:700;color:var(--text)}
+.msg.toolcard .tc-sum{font-family:var(--f-mono);font-size:12px;color:var(--muted)}
 .msg.toolcard .tc-ok{color:var(--accent2);font-family:var(--f-mono)}
 .msg.toolcard .tc-ok.tc-bad{color:var(--danger)}
 .msg.toolcard .tc-body{padding:var(--s3);border-top:1px solid var(--border-soft)}
 .msg.toolcard .tc-pre{
   background:var(--bg3);border:1px solid var(--border-soft);border-radius:6px;
-  font-size:11px;line-height:1.65;
+  font-size:12px;line-height:1.65;
 }
 
 /* 系统提示：不要药丸，一条居中细字 */
 #msgs .msg.sys{
   align-self:center;max-width:min(760px,96%);text-align:center;
   background:transparent;border:0;border-radius:0;box-shadow:none;
-  color:var(--muted2);font-size:12px;letter-spacing:.02em;padding:var(--s2) 0;
+  color:var(--muted2);font-size:12.5px;letter-spacing:.02em;padding:var(--s2) 0;
 }
 #msgs .msg.error{
   align-self:stretch;max-width:100%;text-align:left;
   background:rgba(217,58,74,.06);border:1px solid rgba(217,58,74,.28);
   border-left:3px solid var(--danger);border-radius:6px;
-  padding:var(--s3) var(--s4);font-size:12.5px;color:var(--text);
+  padding:var(--s3) var(--s4);font-size:13px;color:var(--text);
 }
 
 /* 思考中：三个方点 */
@@ -646,7 +646,7 @@ kbd{
 .msg.typing .tb{width:4px;height:4px;border-radius:0;background:var(--accent);animation:tb 1s infinite}
 .msg.typing .tb:nth-child(2){animation-delay:.15s}
 .msg.typing .tb:nth-child(3){animation-delay:.3s}
-.msg.typing .tl{font-family:var(--f-mono);font-size:11px;color:var(--muted2);margin-left:4px}
+.msg.typing .tl{font-family:var(--f-mono);font-size:12px;color:var(--muted2);margin-left:4px}
 @keyframes tb{0%,100%{opacity:.25}50%{opacity:1}}
 
 /* 失败收尾条 */
@@ -654,7 +654,7 @@ kbd{
   border:1px solid rgba(217,58,74,.28);border-left:3px solid var(--danger);
   background:rgba(217,58,74,.05);border-radius:6px;color:var(--text);
 }
-.runfail .rf-reason{font-family:var(--f-mono);font-size:11px;color:var(--muted)}
+.runfail .rf-reason{font-family:var(--f-mono);font-size:12px;color:var(--muted)}
 
 /* ============================================================
    7. Markdown 正文
@@ -675,9 +675,9 @@ kbd{
 #msgs .at h1:first-child,#msgs .at h2:first-child{margin-top:0}
 #msgs .msg.asst .at h1,#msgs .msg.asst .at h2{border-bottom:0!important;padding-bottom:0}
 #msgs .at h1{font-size:19px}
-#msgs .at h2{font-size:16px}
-#msgs .at h3{font-size:14px}
-#msgs .at h4{font-size:13px;color:var(--muted)}
+#msgs .at h2{font-size:17px}
+#msgs .at h3{font-size:14.5px}
+#msgs .at h4{font-size:13.5px;color:var(--muted)}
 #msgs .at ul,#msgs .at ol{padding-left:22px;margin:0 0 12px}
 #msgs .at li{margin:5px 0;line-height:1.8}
 #msgs .at li::marker{color:var(--accent)}
@@ -690,7 +690,7 @@ kbd{
 
 /* 行内代码：淡蓝底 + 细线 */
 #msgs .at :not(pre)>code{
-  font-family:var(--f-mono);font-size:12.5px;
+  font-family:var(--f-mono);font-size:13px;
   background:rgba(var(--accentRGB),.06);color:var(--code-inline);
   border:1px solid rgba(var(--accentRGB),.16);border-radius:6px;padding:1px 5px;
 }
@@ -703,7 +703,7 @@ kbd{
   padding:12px var(--s4)!important;overflow:auto!important;max-width:100%;
 }
 #msgs .at pre code{
-  display:block;font-family:var(--f-mono)!important;font-size:12px!important;
+  display:block;font-family:var(--f-mono)!important;font-size:12.5px!important;
   line-height:1.7!important;background:none!important;border:0!important;
   padding:0!important;color:var(--text)!important;white-space:pre;
 }
@@ -716,7 +716,7 @@ kbd{
 /* 表格：按内容收口，只留横线（app.css 用 1px 全框 + display:block，压成表单） */
 #msgs .at table{
   display:table;border-collapse:collapse;width:auto;max-width:100%;
-  margin:var(--s3) 0;font-size:13px;border:1px solid var(--border);
+  margin:var(--s3) 0;font-size:13.5px;border:1px solid var(--border);
   border-radius:0;overflow:visible;
 }
 #msgs .at th,#msgs .at td{
@@ -724,14 +724,14 @@ kbd{
   padding:7px 11px;text-align:left;vertical-align:top;background:transparent;
 }
 #msgs .at th{
-  background:var(--bg3);font-family:var(--f-ui);font-weight:700;font-size:12px;
+  background:var(--bg3);font-family:var(--f-ui);font-weight:700;font-size:12.5px;
   letter-spacing:.04em;color:var(--muted);white-space:nowrap;
 }
 #msgs .at tr:last-child td{border-bottom:0}
 #msgs .at tr:nth-child(even) td{background:transparent}
 #msgs .at td:first-child{color:var(--text)}
 
-#msgs .meta,.cmeta{font-family:var(--f-mono);font-size:10px;color:var(--muted2);margin-top:9px}
+#msgs .meta,.cmeta{font-family:var(--f-mono);font-size:11px;color:var(--muted2);margin-top:9px}
 
 /* ============================================================
    8. 输入区：一张命令单
@@ -773,7 +773,7 @@ kbd{
   width:36px;height:36px;flex:0 0 36px;border-radius:8px;
   background:linear-gradient(145deg,#4E93FF,#1F6FEB);color:#FFFFFF;border:0;
   box-shadow:inset 0 -2px 0 rgba(6,21,46,.24),0 3px 12px -3px rgba(31,111,235,.55);
-  font-family:var(--f-display);font-size:14px;
+  font-family:var(--f-display);font-size:14.5px;
   display:grid;place-items:center;
 }
 :root[data-theme="dark-blue"] #send{background:linear-gradient(145deg,#7CC0FF,#2B7BF0);color:#001028}
@@ -785,17 +785,17 @@ kbd{
 .nx-composer-foot{padding:var(--s2) 2px 0}
 .nx-pill{
   height:24px;border-radius:6px;border:1px solid var(--border);background:transparent;
-  font-family:var(--f-mono);font-size:11px;color:var(--muted);
+  font-family:var(--f-mono);font-size:12px;color:var(--muted);
 }
 
 .discussbar{
   border:1px solid var(--border);border-radius:6px;background:var(--bg2);
   margin-bottom:var(--s2);padding:6px 10px;gap:var(--s3);
 }
-.discussbar .db-label{font-family:var(--f-mono);font-size:10px;letter-spacing:.06em;color:var(--muted2);text-transform:uppercase}
+.discussbar .db-label{font-family:var(--f-mono);font-size:11px;letter-spacing:.06em;color:var(--muted2);text-transform:uppercase}
 .roundopts .ropt{
   width:22px;height:20px;line-height:20px;border-radius:6px;border:1px solid var(--border);
-  font-family:var(--f-mono);font-size:11px;color:var(--muted);
+  font-family:var(--f-mono);font-size:12px;color:var(--muted);
 }
 .roundopts .ropt.on{background:var(--accent);border-color:var(--accent);color:#FFFFFF}
 .imgpreview{background:transparent;border:0}
@@ -817,23 +817,23 @@ body.ins-open .nx-scrim{
 }
 .nx-ins-head{
   height:50px;padding:0 var(--s4);border-bottom:1px solid var(--border);
-  font-family:var(--f-mono);font-size:11px;font-weight:700;letter-spacing:.1em;
+  font-family:var(--f-mono);font-size:12px;font-weight:700;letter-spacing:.1em;
   text-transform:uppercase;color:var(--muted);gap:var(--s4);
 }
 .nx-ins-close{width:24px;height:24px;border-radius:6px;color:var(--muted2);border:1px solid transparent}
 .nx-ins-close:hover{color:var(--text);border-color:var(--border)}
 .nx-ins-sec{padding:var(--s4);border-bottom:1px dashed var(--border)}
 .nx-ins-label{
-  font-family:var(--f-mono);font-size:10px;font-weight:700;letter-spacing:.12em;
+  font-family:var(--f-mono);font-size:11px;font-weight:700;letter-spacing:.12em;
   text-transform:uppercase;color:var(--muted2);margin-bottom:9px;display:flex;align-items:center;gap:6px;
 }
 .nx-ins-label::before{content:'';width:8px;height:2px;border-radius:0;background:var(--accent)}
-.nx-ins-title{font-family:var(--f-display);font-size:14px;font-weight:650;margin-bottom:var(--s3);line-height:1.5}
-.nx-kv{font-size:12px;padding:6px 0;border-bottom:1px dotted var(--border-soft);display:flex;justify-content:space-between;gap:var(--s2)}
+.nx-ins-title{font-family:var(--f-display);font-size:14.5px;font-weight:650;margin-bottom:var(--s3);line-height:1.5}
+.nx-kv{font-size:12.5px;padding:6px 0;border-bottom:1px dotted var(--border-soft);display:flex;justify-content:space-between;gap:var(--s2)}
 .nx-kv:last-child{border-bottom:0}
-.nx-kv span{color:var(--muted2);font-family:var(--f-mono);font-size:10px;text-transform:uppercase;letter-spacing:.06em}
-.nx-kv b{font-family:var(--f-mono);font-size:12px;font-weight:700;color:var(--text);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.nx-ins-note{font-family:var(--f-mono);font-size:10px;line-height:1.7;color:var(--muted2)}
+.nx-kv span{color:var(--muted2);font-family:var(--f-mono);font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+.nx-kv b{font-family:var(--f-mono);font-size:12.5px;font-weight:700;color:var(--text);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nx-ins-note{font-family:var(--f-mono);font-size:11px;line-height:1.7;color:var(--muted2)}
 /* 环：原来数值文字靠主题层的绝对定位，空态下会飘到环的上沿（实测重叠）。
    这里把容器与中心文字都钉死，尺寸也定死，避免被父级影响了高度。 */
 .nx-ring-big{position:relative;width:96px;height:96px;margin:2px auto var(--s2);display:block}
@@ -846,15 +846,15 @@ body.ins-open .nx-scrim{
 .nx-ring-big .nx-ring-bg{stroke:var(--bg4)}
 .nx-ring-big .nx-ring-fg{stroke:var(--accent)}
 .nx-ring-big-val b{font-family:var(--f-display);font-size:19px;font-weight:700;color:var(--text)}
-.nx-ring-big-val span{font-family:var(--f-mono);font-size:10px;letter-spacing:.1em;color:var(--muted2);text-transform:uppercase}
+.nx-ring-big-val span{font-family:var(--f-mono);font-size:11px;letter-spacing:.1em;color:var(--muted2);text-transform:uppercase}
 .nx-act-item{padding:5px 8px;background:var(--bg3);border-radius:6px;border:1px solid var(--border-soft)}
-.nx-act-item span{font-family:var(--f-mono);font-size:10px;color:var(--muted)}
-.nx-count{font-family:var(--f-mono);font-size:10px;color:var(--muted2)}
-.nx-ins-empty{font-size:12px;color:var(--muted2)}
+.nx-act-item span{font-family:var(--f-mono);font-size:11px;color:var(--muted)}
+.nx-count{font-family:var(--f-mono);font-size:11px;color:var(--muted2)}
+.nx-ins-empty{font-size:12.5px;color:var(--muted2)}
 
 @media (min-width:901px){#nxInspectorBtn{display:grid}}
 .nx-ring-big.empty .nx-ring-fg{stroke-dasharray:207.35;stroke-dashoffset:207.35}
-.nx-ring-big.empty .nx-ring-big-val b{font-size:12px;color:var(--muted2);font-weight:600}
+.nx-ring-big.empty .nx-ring-big-val b{font-size:12.5px;color:var(--muted2);font-weight:600}
 .nx-ring-big.empty .nx-ring-big-val span{display:none}
 
 /* ============================================================
@@ -906,7 +906,7 @@ body.ins-open .nx-scrim{
 #viewTasks .taskcard:hover{box-shadow:1px 1px 0 rgba(16,24,40,.07)}
 #viewTasks .tc-top{display:flex;align-items:center;gap:8px;margin-bottom:7px}
 #viewTasks .tk-badge{
-  font-family:var(--f-mono);font-size:10px;font-weight:700;letter-spacing:.06em;
+  font-family:var(--f-mono);font-size:11px;font-weight:700;letter-spacing:.06em;
   padding:1px 6px;border-radius:6px;border:1px solid transparent;flex:0 0 auto;
 }
 #viewTasks .st-q{background:rgba(var(--accentRGB),.07);color:var(--accent);border-color:rgba(var(--accentRGB),.28)}
@@ -914,12 +914,12 @@ body.ins-open .nx-scrim{
 #viewTasks .st-d{background:rgba(14,159,110,.08);color:var(--accent2);border-color:rgba(14,159,110,.3)}
 #viewTasks .st-f{background:rgba(217,58,74,.07);color:var(--danger);border-color:rgba(217,58,74,.3)}
 #viewTasks .st-c{background:transparent;color:var(--muted2);border-color:var(--border)}
-#viewTasks .tk-model{font-family:var(--f-mono);font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.02em}
-#viewTasks .tk-el,#viewTasks .tk-time{font-family:var(--f-mono);font-size:10px;color:var(--muted2)}
+#viewTasks .tk-model{font-family:var(--f-mono);font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.02em}
+#viewTasks .tk-el,#viewTasks .tk-time{font-family:var(--f-mono);font-size:11px;color:var(--muted2)}
 #viewTasks .tk-el{margin-left:auto}
-#viewTasks .tk-prompt{font-size:13.5px;line-height:1.6;color:var(--text)}
+#viewTasks .tk-prompt{font-size:14px;line-height:1.6;color:var(--text)}
 #viewTasks .tk-res{
-  font-family:var(--f-mono);font-size:12px;line-height:1.6;color:var(--muted);
+  font-family:var(--f-mono);font-size:12.5px;line-height:1.6;color:var(--muted);
   margin-top:8px;background:var(--bg3);border:1px solid var(--border-soft);
   border-left:2px solid var(--border-lit);border-radius:6px;padding:7px 10px;
   max-height:96px;overflow-y:auto;white-space:pre-wrap;word-break:break-word;
@@ -927,14 +927,14 @@ body.ins-open .nx-scrim{
 #viewTasks .tk-actions{display:flex;gap:6px;margin-top:10px}
 #viewTasks .tk-btn{
   padding:4px 9px;border-radius:6px;border:1px solid var(--border);background:transparent;
-  font-size:12px;font-weight:600;color:var(--text);box-shadow:none;
+  font-size:12.5px;font-weight:600;color:var(--text);box-shadow:none;
 }
 #viewTasks .tk-btn:hover{border-color:var(--border-lit);background:var(--bg3)}
 #viewTasks .tk-btn.danger{color:var(--danger);border-color:rgba(217,58,74,.3)}
 #viewTasks .tk-btn.danger:hover{background:rgba(217,58,74,.06);border-color:var(--danger)}
-.taskcard .tc-title,.appcard .ac-name{font-family:var(--f-display);font-size:14px;font-weight:650}
-.subhead{font-family:var(--f-mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted2)}
-.subhint{font-family:var(--f-ui);font-size:11px;letter-spacing:0;text-transform:none;color:var(--muted2)}
+.taskcard .tc-title,.appcard .ac-name{font-family:var(--f-display);font-size:14.5px;font-weight:650}
+.subhead{font-family:var(--f-mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted2)}
+.subhint{font-family:var(--f-ui);font-size:12px;letter-spacing:0;text-transform:none;color:var(--muted2)}
 
 /* 设置菜单：合并成一张连续的表单，而不是一堆浮起的小卡 */
 .settingsmenu,#settingsPage{
@@ -953,7 +953,7 @@ body.ins-open .nx-scrim{
   background:var(--surface-hover);border-color:var(--border-lit);box-shadow:none;transform:none;
 }
 .menu-group{
-  font-family:var(--f-mono);font-size:10px;font-weight:700;letter-spacing:.16em;
+  font-family:var(--f-mono);font-size:11px;font-weight:700;letter-spacing:.16em;
   text-transform:uppercase;color:var(--muted2);margin:var(--s5) 2px var(--s2);padding-left:2px;
 }
 .menu-item .mi{
@@ -961,24 +961,24 @@ body.ins-open .nx-scrim{
   background:var(--bg3);color:var(--text);border:1px solid var(--border-soft);
 }
 .menu-item .mi svg{width:16px;height:16px}
-.menu-item .mt{font-size:13px;font-weight:650;letter-spacing:.01em}
-.menu-item .md{font-size:12px;color:var(--muted2);margin-top:2px}
-.menu-item .arr{color:var(--border-lit);font-size:16px}
+.menu-item .mt{font-size:13.5px;font-weight:650;letter-spacing:.01em}
+.menu-item .md{font-size:12.5px;color:var(--muted2);margin-top:2px}
+.menu-item .arr{color:var(--border-lit);font-size:17px}
 
 /* 表单控件：一条底线的小字输入，或完整边框的块 —— 统一无填充 */
 input[type=text],input[type=number],input[type=password],input[type=search],textarea,select{
   background:var(--bg2);border:1px solid var(--border);border-radius:6px;
-  color:var(--text);padding:7px 10px;font-size:12.5px;font-family:var(--f-ui);
+  color:var(--text);padding:7px 10px;font-size:13px;font-family:var(--f-ui);
 }
 input[type=text]:focus,input[type=number]:focus,input[type=password]:focus,
 input[type=search]:focus,textarea:focus,select:focus{
   outline:none;border-color:var(--accent);box-shadow:0 0 0 1px rgba(var(--accentRGB),.28);
 }
-select{font-family:var(--f-mono);font-size:12px}
+select{font-family:var(--f-mono);font-size:12.5px}
 
 /* 按钮：方角 + 2px 底边 */
 .newbtn,.btn-primary,.savebtn,.memadd button,.tpl-btn,.tk-btn,.btn,.btn-danger{
-  border-radius:6px;font-size:12px;font-weight:650;padding:6px 11px;
+  border-radius:6px;font-size:12.5px;font-weight:650;padding:6px 11px;
   box-shadow:inset 0 -2px 0 rgba(0,0,0,.06);transition:background .12s,border-color .12s,color .12s;
 }
 .newbtn{
@@ -1002,7 +1002,7 @@ select{font-family:var(--f-mono);font-size:12px}
 .iconbtn{border-radius:6px}
 
 /* 空状态 */
-.empty{color:var(--muted2);font-size:12.5px;line-height:1.8;padding:var(--s7) var(--s4)}
+.empty{color:var(--muted2);font-size:13px;line-height:1.8;padding:var(--s7) var(--s4)}
 .empty .eico{font-size:26px;opacity:.5;margin-bottom:var(--s2);filter:grayscale(1)}
 
 /* 标签/状态片：全部方角细线 */
@@ -1037,26 +1037,26 @@ select{font-family:var(--f-mono);font-size:12px}
 }
 .nx-pal-input{border-bottom:1px solid var(--border);padding:var(--s3) var(--s4);gap:var(--s2)}
 .nx-pal-input svg{width:14px;height:14px;color:var(--muted2)}
-.nx-pal-input input{font-size:13.5px;border:0;background:transparent;padding:0}
+.nx-pal-input input{font-size:14px;border:0;background:transparent;padding:0}
 .nx-pal-input input:focus{box-shadow:none;border:0}
-.nx-pal-input kbd,.nx-pal-foot kbd{font-family:var(--f-mono);font-size:10px;padding:1px 4px}
+.nx-pal-input kbd,.nx-pal-foot kbd{font-family:var(--f-mono);font-size:11px;padding:1px 4px}
 .nx-pal-item{border-radius:6px;border-left:2px solid transparent;padding:8px 12px;gap:var(--s2)}
 .nx-pal-item:hover,.nx-pal-item.on{
   background:var(--bg3);border-left-color:var(--accent);box-shadow:none;
 }
-.nx-pal-item .np-name{font-size:12.5px;font-weight:600}
-.nx-pal-item .np-meta,.nx-pal-foot{font-family:var(--f-mono);font-size:10px;color:var(--muted2)}
+.nx-pal-item .np-name{font-size:13px;font-weight:600}
+.nx-pal-item .np-meta,.nx-pal-foot{font-family:var(--f-mono);font-size:11px;color:var(--muted2)}
 .nx-pal-foot{border-top:1px solid var(--border-soft);padding:7px var(--s4);letter-spacing:.04em}
 
 /* 通知面板 */
 .notifpanel{border-radius:8px}
-.notifhead h3{font-size:14px}
+.notifhead h3{font-size:14.5px}
 
 /* 终端抽屉：保持深底（xterm 主题是深色），只统一边与角 */
 #viewTerm.active{border-radius:6px;box-shadow:var(--sh3);border:1px solid var(--border-lit);overflow:hidden}
 .termbar{background:#070D1A;border-bottom:1px solid #1E2E4B}
-.termtitle{font-family:var(--f-mono);font-size:11px;letter-spacing:.04em}
-.termstatus{font-family:var(--f-mono);font-size:10px;border-radius:6px}
+.termtitle{font-family:var(--f-mono);font-size:12px;letter-spacing:.04em}
+.termstatus{font-family:var(--f-mono);font-size:11px;border-radius:6px}
 .termbtn{border-radius:6px}
 
 /* 文件视图：项目条 + 面包屑 + 清单（做成一张「目录表」，不是卡片堆） */
@@ -1067,7 +1067,7 @@ select{font-family:var(--f-mono);font-size:12px}
 #viewFiles .pb-ico{color:var(--muted2);display:inline-flex}
 #viewFiles .pb-ico svg{width:15px;height:15px}
 #viewFiles .pb-name{
-  flex:0 0 auto;font-family:var(--f-display);font-size:13.5px;font-weight:700;letter-spacing:.02em;
+  flex:0 0 auto;font-family:var(--f-display);font-size:14px;font-weight:700;letter-spacing:.02em;
 }
 #viewFiles .pb-arrow{margin-left:0;color:var(--muted2);display:inline-flex}
 #viewFiles .pb-arrow svg{width:13px;height:13px}
@@ -1077,11 +1077,11 @@ select{font-family:var(--f-mono);font-size:12px}
   min-height:32px;padding-block:0;gap:1px;align-items:center;
 }
 #viewFiles .crumb{
-  font-family:var(--f-mono);font-size:12px;color:var(--text);
+  font-family:var(--f-mono);font-size:12.5px;color:var(--text);
   padding:1px 3px;border-radius:6px;letter-spacing:.02em;
 }
 #viewFiles .crumb:hover{background:var(--bg3);color:var(--accent)}
-#viewFiles .crumbsep{font-family:var(--f-mono);font-size:11px;color:var(--border-lit)}
+#viewFiles .crumbsep{font-family:var(--f-mono);font-size:12px;color:var(--border-lit)}
 #viewFiles .fileitem{
   display:flex;align-items:center;gap:10px;padding:7px 10px;
   border-bottom:1px solid var(--border-soft);border-left:2px solid transparent;
@@ -1089,12 +1089,12 @@ select{font-family:var(--f-mono);font-size:12px}
 }
 #viewFiles .fileitem:hover{background:var(--bg3);border-left-color:var(--accent)}
 #viewFiles .fileitem .fi{
-  width:16px;flex:0 0 16px;font-size:12px;text-align:center;
+  width:16px;flex:0 0 16px;font-size:12.5px;text-align:center;
   filter:grayscale(1);opacity:.65;   /* 彩色 emoji 与冷蓝体系冲突，压成单色字形 */
 }
-#viewFiles .fileitem .fn{flex:1;font-size:13px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#viewFiles .fileitem .fn{flex:1;font-size:13.5px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #viewFiles .fileitem .fs{
-  flex:0 0 auto;font-family:var(--f-mono);font-size:11px;color:var(--muted2);letter-spacing:.02em;
+  flex:0 0 auto;font-family:var(--f-mono);font-size:12px;color:var(--muted2);letter-spacing:.02em;
 }
 
 /* ============================================================
@@ -1138,17 +1138,17 @@ select{font-family:var(--f-mono);font-size:12px}
   :root{--gutter:14px;--paper-grid:22px}
   .chathead.glass-head{height:48px;flex:0 0 48px;padding:0 var(--gutter);gap:6px}
   .chathead .iconbtn{width:32px;height:32px;flex:0 0 32px}
-  .nx-ch-title{flex:1 1 auto;min-width:0;font-size:14px}
+  .nx-ch-title{flex:1 1 auto;min-width:0;font-size:14.5px}
   .ch-model{display:none}
-  .status{padding:3px 6px;font-size:10px;gap:5px}
+  .status{padding:3px 6px;font-size:11px;gap:5px}
   .status #stat{max-width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
   #msgs{padding:var(--s3) var(--gutter) var(--s3);gap:10px}
   #msgs .msg.asst{padding:10px 13px 12px;border-radius:6px}
   #msgs .msg.user{max-width:90%;padding:8px 12px}
   .msg .at{line-height:1.7}
-  .msg .at h1{font-size:18px}
-  .msg .at h2{font-size:16px}
+  .msg .at h1{font-size:19px}
+  .msg .at h2{font-size:17px}
 
   /* Markdown 表格在窄屏曾被压成单字换行（"ssh / .exe / c"）。
      改成可横向滚动的块，给一个最小宽度，宁可横滑也别碎字。 */
@@ -1159,7 +1159,7 @@ select{font-family:var(--f-mono);font-size:12px}
      这里恢复 normal —— 中文按字断行是正常的，拉丁串不再被拦腰切开；
      万一单串超宽，再用 overflow-wrap:break-word 兜底。 */
   #msgs .at{word-break:normal;overflow-wrap:break-word;overflow-x:auto;overflow-y:visible}
-  #msgs .at table{display:table;width:max-content;max-width:none;font-size:12px}
+  #msgs .at table{display:table;width:max-content;max-width:none;font-size:12.5px}
   #msgs .at th,#msgs .at td{min-width:0;white-space:nowrap;word-break:normal;padding:5px 8px}
   /* 表格横向溢出时，右缘用一道淡出提示「还能往右划」，
      而不是硬裁一刀看起来像布局坏了。:has 只对含表格的消息生效。 */
@@ -1168,7 +1168,7 @@ select{font-family:var(--f-mono);font-size:12px}
     mask-image:linear-gradient(to right,#000 calc(100% - 14px),transparent);
   }
   #msgs .at pre{padding:10px 12px!important}
-  #msgs .at pre code{font-size:12px!important}
+  #msgs .at pre code{font-size:12.5px!important}
 
   .composer{padding-bottom:calc(var(--s3) + env(safe-area-inset-bottom,0px))}
   .inputbar{padding:6px 6px 6px 8px}
@@ -1176,12 +1176,12 @@ select{font-family:var(--f-mono);font-size:12px}
      必须带 #q：modern.css 用 `.inputwrap #q`（id 权重）定过 flex/字号。 */
   .inputwrap{flex-wrap:wrap}
   .inputwrap .iconbtn{width:34px;height:34px;flex:0 0 34px;margin-bottom:0}
-  .inputwrap textarea,.inputwrap #q{min-height:32px;font-size:14px;flex:1 1 100%}
+  .inputwrap textarea,.inputwrap #q{min-height:32px;font-size:14.5px;flex:1 1 100%}
   #send{width:40px;height:40px;flex:0 0 40px}
   .nx-composer-foot{display:none}
 
   .sidehead{height:50px;flex:0 0 50px;padding:0 var(--gutter)}
-  .sidehead h2{font-size:17px}
+  .sidehead h2{font-size:18px}
   .tasklist,.memlist,.searchlist,.skillviewlist,.mcpviewlist,.filelist,.appsgrid{padding:var(--s3)}
   .memsec{padding:var(--s3) var(--gutter) 0}
   .settingsmenu,#settingsPage{padding-left:var(--s3);padding-right:var(--s3)}
@@ -1221,7 +1221,7 @@ select{font-family:var(--f-mono);font-size:12px}
 .mtag{
   display:inline-flex;align-items:center;gap:3px;margin-left:7px;
   padding:1px 6px 1px 4px;border-radius:6px;vertical-align:1.5px;
-  font-family:var(--f-mono);font-size:10px;font-weight:700;letter-spacing:.06em;
+  font-family:var(--f-mono);font-size:11px;font-weight:700;letter-spacing:.06em;
   border:1px solid rgba(var(--accentRGB),.26);
   background:rgba(var(--accentRGB),.07);color:var(--accent);
 }
@@ -1310,7 +1310,7 @@ select{font-family:var(--f-mono);font-size:12px}
 
 /* ── 助手徽标：16px 的方块里塞一个 10px 字母，太小认不出 ── */
 #msgs .msg.asst .av{
-  width:18px;height:18px;flex:0 0 18px;border-radius:6px;font-size:10px;
+  width:18px;height:18px;flex:0 0 18px;border-radius:6px;font-size:11px;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.16);
 }
 
@@ -1334,10 +1334,10 @@ select{font-family:var(--f-mono);font-size:12px}
   border:1px dashed rgba(var(--accentRGB),.3);
 }
 .nx-es-title{
-  margin:20px 0 0;font-family:var(--f-display);font-size:22px;font-weight:700;
+  margin:20px 0 0;font-family:var(--f-display);font-size:23px;font-weight:700;
   letter-spacing:.01em;color:var(--text);
 }
-.nx-es-sub{margin:8px 0 0;max-width:460px;font-size:13px;line-height:1.75;color:var(--muted)}
+.nx-es-sub{margin:8px 0 0;max-width:460px;font-size:13.5px;line-height:1.75;color:var(--muted)}
 .nx-es-grid{
   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;
   width:100%;max-width:600px;margin-top:26px;text-align:left;
@@ -1363,9 +1363,9 @@ select{font-family:var(--f-mono);font-size:12px}
 }
 .nx-es-ico .ix{width:18px;height:18px;vertical-align:0}
 .nx-es-card:hover .nx-es-ico{background:rgba(var(--accentRGB),.16)}
-.nx-es-t{font-size:13px;font-weight:650;line-height:1.45;color:var(--text)}
+.nx-es-t{font-size:13.5px;font-weight:650;line-height:1.45;color:var(--text)}
 .nx-es-d{
-  font-size:12px;line-height:1.5;color:var(--muted2);
+  font-size:12.5px;line-height:1.5;color:var(--muted2);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 .nx-es-go{
@@ -1376,10 +1376,10 @@ select{font-family:var(--f-mono);font-size:12px}
 .nx-es-card:hover .nx-es-go{opacity:1;transform:translateY(-50%)}
 .nx-es-hint{
   display:flex;align-items:center;gap:6px;margin-top:24px;
-  font-size:11px;color:var(--muted2);
+  font-size:12px;color:var(--muted2);
 }
 .nx-es-hint kbd{
-  font-family:var(--f-mono);font-size:10px;line-height:1;padding:3px 5px;border-radius:4px;
+  font-family:var(--f-mono);font-size:11px;line-height:1;padding:3px 5px;border-radius:4px;
   border:1px solid var(--border);background:var(--bg3);color:var(--muted);
 }
 .nx-es-hint i{font-style:normal;color:var(--border-lit)}
@@ -1388,7 +1388,7 @@ select{font-family:var(--f-mono);font-size:12px}
 @media (max-width:640px){
   .nx-es-grid{grid-template-columns:1fr;gap:8px;margin-top:20px}
   .nx-es-title{font-size:19px;margin-top:16px}
-  .nx-es-sub{font-size:12.5px;padding:0 6px}
+  .nx-es-sub{font-size:13px;padding:0 6px}
   .nx-es-card{padding:10px 12px}
   .nx-es-hint{flex-wrap:wrap;justify-content:center;gap:5px;margin-top:18px}
 }
@@ -1472,10 +1472,10 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 .rdcard.is-empty .rdh{border-bottom-color:transparent}
 .rdh-ico{flex:0 0 auto;width:14px;height:14px;color:var(--accent);display:grid;place-items:center}
 .rdh-ico svg{width:14px;height:14px}
-.rdh-t{font-size:13px;font-weight:650;letter-spacing:.01em;color:var(--text)}
+.rdh-t{font-size:13.5px;font-weight:650;letter-spacing:.01em;color:var(--text)}
 .rdh-n{
   margin-left:auto;flex:0 0 auto;
-  font-family:var(--f-mono);font-size:10px;font-weight:700;letter-spacing:.02em;
+  font-family:var(--f-mono);font-size:11px;font-weight:700;letter-spacing:.02em;
   color:var(--muted);background:var(--bg2);
   border:1px solid var(--border-soft);border-radius:var(--r-pill);
   padding:2px 8px;min-width:34px;text-align:center;
@@ -1498,7 +1498,7 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 
 .rd-empty{
   display:flex;align-items:center;justify-content:center;gap:7px;
-  padding:14px 4px;font-size:12px;color:var(--muted2);text-align:center;
+  padding:14px 4px;font-size:12.5px;color:var(--muted2);text-align:center;
 }
 .rd-empty::before{content:'';width:5px;height:5px;border-radius:50%;background:var(--border);flex:0 0 auto}
 
@@ -1509,12 +1509,12 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 .rd-step{
   display:flex;align-items:flex-start;gap:7px;
   padding:5px 8px 5px 6px;border-radius:8px;
-  font-size:13px;line-height:1.55;
+  font-size:13.5px;line-height:1.55;
   transition:background var(--dur) var(--ease);
 }
 .rd-step .rs-ico{
   flex:0 0 auto;width:15px;text-align:center;
-  font-family:var(--f-mono);font-size:11px;line-height:1.75;color:var(--border);
+  font-family:var(--f-mono);font-size:12px;line-height:1.75;color:var(--border);
 }
 .rd-step .rs-t{flex:1 1 auto;min-width:0;word-break:break-word}
 .rd-step.ps-pend .rs-ico{color:var(--muted2)}
@@ -1540,11 +1540,11 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 .rd-cmd .rc-ico svg{width:12px;height:12px}
 .rd-cmd .rc-name{
   flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  font-family:var(--f-mono);font-size:12px;font-weight:700;color:var(--text);
+  font-family:var(--f-mono);font-size:12.5px;font-weight:700;color:var(--text);
 }
 .rd-cmd .rc-st{
   flex:0 0 auto;margin-left:auto;
-  font-family:var(--f-mono);font-size:9px;font-weight:700;letter-spacing:.04em;
+  font-family:var(--f-mono);font-size:10px;font-weight:700;letter-spacing:.04em;
   padding:1px 6px;border-radius:var(--r-pill);
   color:var(--muted);background:var(--bg3);border:1px solid var(--border-soft);
 }
@@ -1552,7 +1552,7 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
    收敛成一个 ✓，颜色用 --ok——扫读时「哪条出事了」比「哪条完了」重要。 */
 .rd-cmd .rc-st.ok{
   padding:0;background:transparent;border-color:transparent;
-  color:var(--ok);font-size:11px;letter-spacing:0;
+  color:var(--ok);font-size:12px;letter-spacing:0;
 }
 .rd-cmd .rc-st:empty{display:none}
 /* 参数独立一行：328px 宽下，和名字抢宽度只会两败俱伤。
@@ -1560,7 +1560,7 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 .rd-cmd .rc-args{
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
   margin-top:3px;padding-left:20px;
-  font-family:var(--f-mono);font-size:11px;line-height:1.5;color:var(--muted);
+  font-family:var(--f-mono);font-size:12px;line-height:1.5;color:var(--muted);
   overflow-wrap:anywhere;word-break:normal;white-space:normal;
 }
 .rd-cmd.running{border-color:rgba(76,154,255,.34);background:rgba(76,154,255,.055)}
@@ -1572,7 +1572,7 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 .rd-cmd .rc-out{
   display:none;margin:8px 0 0;padding:8px 9px;
   background:var(--bg3);border:1px solid var(--border-soft);border-radius:8px;
-  font-family:var(--f-mono);font-size:11px;line-height:1.6;color:var(--muted);
+  font-family:var(--f-mono);font-size:12px;line-height:1.6;color:var(--muted);
   white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;
   max-height:200px;overflow:auto;
 }
@@ -1584,7 +1584,7 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 .rd-line{
   flex:0 0 auto;cursor:pointer;
   padding:5px 8px 5px 10px;border-radius:8px;
-  font-family:var(--f-mono);font-size:11px;line-height:1.6;color:var(--muted2);
+  font-family:var(--f-mono);font-size:12px;line-height:1.6;color:var(--muted2);
   overflow-wrap:anywhere;word-break:normal;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
   transition:background var(--dur) var(--ease),color var(--dur) var(--ease);
@@ -1617,7 +1617,7 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
    字距 0.2em + 全大写是 2010 年代的写法，NOVA 三个字拉开后反而读不出是一个词。 */
 #convPanel .cp-mark::after{display:none}
 #convPanel .cp-name{
-  font-size:14px;font-weight:750;letter-spacing:.02em;text-transform:none;
+  font-size:14.5px;font-weight:750;letter-spacing:.02em;text-transform:none;
 }
 #convPanel .cp-head{background:none}
 
@@ -1691,7 +1691,7 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 .rd-file:hover{background:var(--bg2)}
 .rd-file .rf-code{
   flex:0 0 auto;width:14px;text-align:center;
-  font-family:var(--f-mono);font-size:10px;font-weight:700;
+  font-family:var(--f-mono);font-size:11px;font-weight:700;
 }
 .rd-file .rf-code.c-M{color:var(--warn)}
 .rd-file .rf-code.c-A{color:var(--accent2)}
@@ -1699,13 +1699,13 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 .rd-file .rf-code.c-R{color:var(--violet)}
 .rd-file .rf-p{
   flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  font-family:var(--f-mono);font-size:11px;color:var(--muted);
+  font-family:var(--f-mono);font-size:12px;color:var(--muted);
 }
 .rd-card-diff{flex:0 1 auto;max-height:44vh}
 
 /* ── 正文里的小结消息：不加气泡、不加阴影，只当一行的收尾 ── */
 #msgs .msg.asst.mode-summary .at{
-  color:var(--muted);font-size:13px;line-height:1.65;
+  color:var(--muted);font-size:13.5px;line-height:1.65;
   background:transparent;border:0;padding:0;
 }
 
@@ -1713,7 +1713,7 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
    为什么要有：改了 CSS 却看不出变化时，第一件要排除的是「你看的是旧页面」。
    显示 ?v= 的同一串号，一眼就能对齐——对不上就是没刷新/看的是另一个客户端。 */
 #convPanel .cp-build{
-  font-family:var(--f-mono);font-size:9px;letter-spacing:.04em;
+  font-family:var(--f-mono);font-size:10px;letter-spacing:.04em;
   color:var(--muted2);opacity:.55;user-select:text;cursor:default;
   padding-left:4px;
 }
@@ -1730,7 +1730,7 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 #msgs .msg.asst.diffmsg:not(.folded) .at{max-height:none;-webkit-mask-image:none;mask-image:none}
 #msgs .msg.asst.diffmsg.folded .at::after{
   content:'点开查看全部文件';display:block;margin-top:6px;
-  font-size:11px;color:var(--accent);font-weight:600;
+  font-size:12px;color:var(--accent);font-weight:600;
 }
 
 /* ============================================================
@@ -1775,7 +1775,7 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 }
 #convPanel .convitem .ct .cmeta .cm-time{
   margin-left:auto;flex:0 0 auto;color:var(--muted2);
-  font-family:var(--f-mono);font-size:10px;letter-spacing:.02em;
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.02em;
 }
 #convPanel .convitem .ct .cmeta{gap:4px}
 
@@ -1813,21 +1813,21 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 .us-wrap{padding:4px 18px 28px;overflow-y:auto;height:calc(100% - 52px);display:flex;flex-direction:column;gap:14px}
 .us-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .us-head .newbtn.on{background:var(--accent,#6aa9ff);color:#0b1020;border-color:transparent}
-.us-since{margin-left:auto;font-size:12px;opacity:.6}
+.us-since{margin-left:auto;font-size:12.5px;opacity:.6}
 .us-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
 .us-card{background:var(--surface-2,rgba(255,255,255,.04));border:1px solid var(--line,rgba(255,255,255,.08));
   border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:4px}
-.us-card b{font-size:20px;font-weight:600;letter-spacing:-.02em}
-.us-card span{font-size:12px;opacity:.62}
-.us-sec h3{margin:6px 0 8px;font-size:13px;font-weight:600;opacity:.72;letter-spacing:.04em}
-.us-day{display:grid;grid-template-columns:96px 1fr auto;align-items:center;gap:10px;padding:3px 0;font-size:12px}
+.us-card b{font-size:21px;font-weight:600;letter-spacing:-.02em}
+.us-card span{font-size:12.5px;opacity:.62}
+.us-sec h3{margin:6px 0 8px;font-size:13.5px;font-weight:600;opacity:.72;letter-spacing:.04em}
+.us-day{display:grid;grid-template-columns:96px 1fr auto;align-items:center;gap:10px;padding:3px 0;font-size:12.5px}
 .us-date{opacity:.7;font-variant-numeric:tabular-nums}
 .us-bar{height:8px;border-radius:99px;background:rgba(255,255,255,.07);overflow:hidden}
 .us-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#6aa9ff,#8f7bff)}
 .us-num{font-variant-numeric:tabular-nums;opacity:.8;min-width:96px;text-align:right}
-.us-note{font-size:12px;opacity:.6}
+.us-note{font-size:12.5px;opacity:.6}
 .ev-row .tc-top{gap:10px}
-.ev-row .tk-el{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;opacity:.8}
+.ev-row .tk-el{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;opacity:.8}
 
 /* =====================================================================
    视觉打磨（2026-11-18，第二轮）
@@ -1844,10 +1844,10 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 .convitem .ct-t {
   display: block; max-width: 100%;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  font-size: 13px; font-weight: 600; letter-spacing: -.01em;
+  font-size:13.5px; font-weight: 600; letter-spacing: -.01em;
 }
 .convitem .cmeta {
-  margin-top: 3px; font-size: 11px; line-height: 1.2; opacity: .72;
+  margin-top: 3px; font-size:12px; line-height: 1.2; opacity: .72;
   display: flex; align-items: center; gap: 4px; white-space: nowrap; overflow: hidden;
 }
 .convitem .cmeta .cm-time { margin-left: auto; font-variant-numeric: tabular-nums; opacity: .8; }
@@ -1865,7 +1865,7 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 .cp-nav .tabitem {
   height: 46px; padding: 4px 0 3px; border-radius: 10px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-  font-size: 11px; font-weight: 500; letter-spacing: .01em;
+  font-size:12px; font-weight: 500; letter-spacing: .01em;
 }
 .cp-nav .tabitem svg { width: 19px; height: 19px; }
 .cp-nav .tabitem span { line-height: 1; }
@@ -1911,18 +1911,18 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 /* ---- 字号/留白整体上浮一档（只作用在三大主区，不动全局 493 处硬编码）----
    v5 之前的正文字号长期停在 11–12.5px，1600px 屏上是真的糊。
    这里把会话列表 / 正文 / 右栏三块抬到 13–14.5px，并同步放大行高与间距。 */
-#convPanel { font-size: 13px; }
-#convPanel .convitem .ct .ctitle .ct-t { font-size: 13px; }
-#convPanel .convitem .ct .cmeta { font-size: 11.5px; }
+#convPanel { font-size:13.5px; }
+#convPanel .convitem .ct .ctitle .ct-t { font-size:13.5px; }
+#convPanel .convitem .ct .cmeta { font-size:12.5px; }
 #convPanel .convitem { padding: 7px 9px; }
 
-#msgs .msgbody { font-size: 14.5px; line-height: 1.78; }
-#msgs .msghead { font-size: 12.5px; }
-#msgs .mdc, #msgs .msgbody code { font-size: 13px; }
+#msgs .msgbody { font-size:15px; line-height: 1.78; }
+#msgs .msghead { font-size:13px; }
+#msgs .mdc, #msgs .msgbody code { font-size:13.5px; }
 #msgs .msgrow { margin: 18px 0; }
 
-.side-dock { font-size: 12.5px; }
-.side-dock .dc-title, .side-dock h3 { font-size: 13px; }
+.side-dock { font-size:13px; }
+.side-dock .dc-title, .side-dock h3 { font-size:13.5px; }
 
-.cp-nav .tabitem { font-size: 11.5px; }
+.cp-nav .tabitem { font-size:12.5px; }
 .cp-nav { padding: 10px 8px 12px; }

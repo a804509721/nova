@@ -20,26 +20,26 @@ body.panel-hidden .convpanel{display:none}
 .cp-model .sel{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;
   background:var(--panel);border:1px solid var(--border);cursor:pointer;transition:.15s}
 .cp-model .sel:hover{border-color:rgba(var(--accentRGB),.45)}
-.cp-model .sel .sec{font-size:10px;font-weight:700;color:var(--accent2);background:rgba(var(--accent2RGB),.12);
+.cp-model .sel .sec{font-size:11px;font-weight:700;color:var(--accent2);background:rgba(var(--accent2RGB),.12);
   border-radius:6px;padding:2px 6px;flex-shrink:0}
-.cp-model .sel .mname{flex:1;min-width:0;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cp-model .sel .grp{font-size:11px;color:var(--muted);flex-shrink:0}
+.cp-model .sel .mname{flex:1;min-width:0;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cp-model .sel .grp{font-size:12px;color:var(--muted);flex-shrink:0}
 .cp-model .sel .caret{color:var(--muted);flex-shrink:0;display:flex}
 .cp-model .sel .caret svg{width:14px;height:14px}
 .cp-model .iconbtn{width:34px;height:34px;border-radius:10px;flex-shrink:0;
   background:var(--panel);border:1px solid var(--border)}
 .cp-model .iconbtn svg{width:16px;height:16px}
-.cp-title{font-size:11px;font-weight:700;letter-spacing:.5px;color:var(--muted);padding:6px 16px 4px}
+.cp-title{font-size:12px;font-weight:700;letter-spacing:.5px;color:var(--muted);padding:6px 16px 4px}
 .convpanel .sidelist{flex:1;overflow-y:auto;padding:6px 8px;min-height:0}
-.convpanel .newconv{margin:8px 10px 10px;padding:9px;border-radius:10px;font-size:13px;font-weight:600;
+.convpanel .newconv{margin:8px 10px 10px;padding:9px;border-radius:10px;font-size:13.5px;font-weight:600;
   color:var(--accent);background:rgba(var(--accentRGB),.08);border:1px dashed rgba(var(--accentRGB),.35);
   cursor:pointer;transition:.15s;flex-shrink:0}
 .convpanel .newconv:hover{background:rgba(var(--accentRGB),.14)}
 
 /* 会话项（面板内紧凑版） */
 .convpanel .convitem{padding:9px 11px;border-radius:10px;margin-bottom:4px;display:flex;align-items:center;gap:6px}
-.convpanel .convitem .ct .ctitle{font-size:13px}
-.convpanel .convitem .ct .cmeta{font-size:10px}
+.convpanel .convitem .ct .ctitle{font-size:13.5px}
+.convpanel .convitem .ct .cmeta{font-size:11px}
 
 /* ---- 聊天头部 ---- */
 .chathead{display:flex;align-items:center;gap:10px;padding:10px 18px;
@@ -49,12 +49,12 @@ body.panel-hidden .convpanel{display:none}
 .msg.asst .hd{white-space:nowrap}
 .msg.asst .hd .av{flex-shrink:0;overflow:hidden}
 .msg.asst .hd .m{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
-.ch-brand{font-size:16px;font-weight:800;letter-spacing:.3px}
-.ch-brand em{font-style:normal;font-size:11px;font-weight:500;color:var(--muted);margin-left:8px}
+.ch-brand{font-size:17px;font-weight:800;letter-spacing:.3px}
+.ch-brand em{font-style:normal;font-size:12px;font-weight:500;color:var(--muted);margin-left:8px}
 .ch-side{width:32px;height:32px;border-radius:8px}
 .ch-side svg{width:16px;height:16px}
 .flexsp{flex:1}
-.chathead .status{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.chathead .status{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted)}
 
 /* ---- 聊天区：内容列居中 ---- */
 #msgs{width:100%;max-width:840px;margin:0 auto;padding:20px 24px 12px}
@@ -89,7 +89,7 @@ body.panel-hidden .convpanel{display:none}
 /* ---- 技能 / MCP 视图列表 ---- */
 .view-search{padding:14px 22px 4px;flex-shrink:0}
 .view-search input{width:100%;box-sizing:border-box;padding:9px 12px;border-radius:10px;
-  background:var(--bg2);border:1px solid var(--border);color:var(--text);font-size:13px;outline:none;transition:.15s}
+  background:var(--bg2);border:1px solid var(--border);color:var(--text);font-size:13.5px;outline:none;transition:.15s}
 .view-search input:focus{border-color:var(--accent);background:var(--panel)}
 .skillviewlist,.mcpviewlist{flex:1;overflow-y:auto;padding:8px 22px 24px;min-height:0;
   width:100%;max-width:840px;margin:0 auto;box-sizing:border-box}
@@ -97,24 +97,24 @@ body.panel-hidden .convpanel{display:none}
 .svc-row{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:12px;cursor:pointer;
   border:1px solid transparent;transition:.15s;margin-bottom:2px}
 .svc-row:hover{background:var(--panel);border-color:var(--border)}
-.svc-name{font-size:13.5px;font-weight:600;display:flex;align-items:center;gap:8px}
-.svc-desc{font-size:12px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;
+.svc-name{font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
+.svc-desc{font-size:12.5px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-.svc-tag{font-size:10px;font-weight:700;color:var(--accent2);background:rgba(var(--accent2RGB),.12);
+.svc-tag{font-size:11px;font-weight:700;color:var(--accent2);background:rgba(var(--accent2RGB),.12);
   border-radius:6px;padding:2px 6px;flex-shrink:0}
 .svc-tag.custom{color:var(--accent);background:rgba(var(--accentRGB),.12)}
-.svc-go{font-size:11px;font-weight:700;color:var(--accent);flex-shrink:0}
-.sp-cat{font-size:11px;font-weight:800;letter-spacing:.5px;color:var(--muted2);padding:14px 4px 6px;
+.svc-go{font-size:12px;font-weight:700;color:var(--accent);flex-shrink:0}
+.sp-cat{font-size:12px;font-weight:800;letter-spacing:.5px;color:var(--muted2);padding:14px 4px 6px;
   display:flex;align-items:center;gap:8px}
 .sp-cat .sp-cnt{font-weight:600;color:var(--muted2)}
 .mcprow{padding:13px 14px;border-radius:12px;background:var(--panel);border:1px solid var(--border);margin-bottom:8px}
 .mcprow .mcp-top{display:flex;align-items:center;gap:10px;margin-bottom:6px}
-.mcprow .mcp-name{font-size:13.5px;font-weight:700}
-.mcprow code{font-size:12px;color:var(--accent2);word-break:break-all}
+.mcprow .mcp-name{font-size:14px;font-weight:700}
+.mcprow code{font-size:12.5px;color:var(--accent2);word-break:break-all}
 
 /* ---- 设置菜单：分组导航（WorkBuddy 式，非表格） ---- */
 .settingsmenu{padding:10px 20px 24px}
-.menu-group{font-size:11px;font-weight:800;letter-spacing:1px;color:var(--muted2);
+.menu-group{font-size:12px;font-weight:800;letter-spacing:1px;color:var(--muted2);
   padding:18px 4px 6px;text-transform:uppercase}
 .menu-item{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;
   cursor:pointer;transition:.15s;border:1px solid transparent;background:transparent;
@@ -123,8 +123,8 @@ body.panel-hidden .convpanel{display:none}
 .menu-item .mi{width:34px;height:34px;border-radius:10px;flex-shrink:0;display:flex;align-items:center;
   justify-content:center;background:rgba(var(--accentRGB),.1);color:var(--accent)}
 .menu-item .mi svg{width:17px;height:17px}
-.menu-item .mt{font-size:13.5px;font-weight:600}
-.menu-item .md{font-size:12px;color:var(--muted);margin-top:1px}
+.menu-item .mt{font-size:14px;font-weight:600}
+.menu-item .md{font-size:12.5px;color:var(--muted);margin-top:1px}
 .menu-item .arr{margin-left:auto;color:var(--muted2)}
 
 /* ---- 审批模式选择 ---- */
@@ -144,20 +144,20 @@ body.panel-hidden .convpanel{display:none}
   background:var(--panel);border:1px solid var(--border);transition:.15s}
 .appcard:hover{border-color:var(--appc);box-shadow:0 6px 20px rgba(0,0,0,.3);transform:translateY(-1px)}
 .ac-icon{width:44px;height:44px;border-radius:12px;flex-shrink:0;display:flex;align-items:center;
-  justify-content:center;font-size:22px;background:color-mix(in srgb,var(--appc) 14%,transparent);
+  justify-content:center;font-size:23px;background:color-mix(in srgb,var(--appc) 14%,transparent);
   border:1px solid color-mix(in srgb,var(--appc) 35%,transparent)}
 .ac-body{flex:1;min-width:0}
-.ac-name{font-size:14px;font-weight:700}
-.ac-desc{font-size:12px;color:var(--muted);margin-top:3px;display:-webkit-box;
+.ac-name{font-size:14.5px;font-weight:700}
+.ac-desc{font-size:12.5px;color:var(--muted);margin-top:3px;display:-webkit-box;
   -webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.ac-go{font-size:11px;font-weight:700;color:var(--appc);flex-shrink:0}
-.apphint{grid-column:1/-1;font-size:11px;color:var(--muted2);padding:8px 2px}
+.ac-go{font-size:12px;font-weight:700;color:var(--appc);flex-shrink:0}
+.apphint{grid-column:1/-1;font-size:12px;color:var(--muted2);padding:8px 2px}
 .appframe{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--bg)}
 .appframe-bar{display:flex;align-items:center;gap:12px;padding:9px 16px;border-bottom:1px solid var(--border);
   background:var(--bg2);flex-shrink:0}
-.appframe-title{font-size:13px;font-weight:700}
-.appframe-open{margin-left:auto;font-size:12px;color:var(--accent);text-decoration:none}
-.appframe .backbtn{font-size:13px;color:var(--muted);background:transparent;border:0;cursor:pointer;padding:4px 8px;border-radius:8px}
+.appframe-title{font-size:13.5px;font-weight:700}
+.appframe-open{margin-left:auto;font-size:12.5px;color:var(--accent);text-decoration:none}
+.appframe .backbtn{font-size:13.5px;color:var(--muted);background:transparent;border:0;cursor:pointer;padding:4px 8px;border-radius:8px}
 .appframe .backbtn:hover{background:var(--panel2);color:var(--text)}
 
 /* ---- 对话区精修（对齐 WorkBuddy：AI 平铺、用户低调气泡） ---- */
@@ -190,7 +190,7 @@ body.panel-hidden .convpanel{display:none}
 /* 错误消息：左对齐浅红卡，不再孤零零居中 */
 #msgs .msg.error{align-self:stretch;max-width:100%;text-align:left;
   background:rgba(224,90,90,.08);border:1px solid rgba(224,90,90,.28);
-  border-radius:10px;padding:10px 14px;font-size:12.5px;line-height:1.6}
+  border-radius:10px;padding:10px 14px;font-size:13px;line-height:1.6}
 
 /* 输入区：去掉浮层深底，一条上边线与内容列等宽 */
 .inputbar{background:transparent;border-top:1px solid var(--border);backdrop-filter:none}

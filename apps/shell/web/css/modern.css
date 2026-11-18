@@ -264,7 +264,7 @@ select { cursor: pointer; }
 .cp-foot .railitem:hover, .cp-foot .nx-tb-icon:hover { color: var(--text); background: var(--surface-hover); }
 .cp-foot .badge {
   background: var(--danger); color: #fff;
-  font-size: 9px; font-weight: 700;
+  font-size:10px; font-weight: 700;
   border-radius: var(--r-pill);
   box-shadow: 0 0 0 2px var(--side-bg);
 }
@@ -288,7 +288,7 @@ select { cursor: pointer; }
 }
 .nx-ch-title { font-size: var(--fs-4); font-weight: 650; letter-spacing: -.01em; }
 .nx-ch-id {
-  font-size: 10px; letter-spacing: .04em;
+  font-size:11px; letter-spacing: .04em;
   color: var(--muted2);
   background: var(--bg3);
   border: 1px solid var(--border-soft);
@@ -753,7 +753,7 @@ select { cursor: pointer; }
   box-shadow: var(--shadow);
   transform: translateY(-1px);
 }
-.appcard .ac-icon { font-size: 20px; }
+.appcard .ac-icon { font-size:21px; }
 .appcard .ac-name { font-size: var(--fs-4); font-weight: 650; }
 .appcard .ac-desc { font-size: var(--fs-2); color: var(--muted); }
 .apphint { font-size: var(--fs-2); color: var(--muted2); }
@@ -783,7 +783,7 @@ select { cursor: pointer; }
 .projitem .pi-name { font-size: var(--fs-3); font-weight: 600; }
 .projitem .pi-meta { font-size: var(--fs-1); color: var(--muted2); }
 .pi-tag {
-  font-size: 10px; font-weight: 700; letter-spacing: .04em;
+  font-size:11px; font-weight: 700; letter-spacing: .04em;
   padding: 1px 6px; border-radius: var(--r-xs);
   background: rgba(var(--accentRGB), .12);
   color: var(--accent);
