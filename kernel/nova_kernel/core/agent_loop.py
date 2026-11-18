@@ -34,6 +34,14 @@ from nova_kernel.core.fail_fast import failure_key, note_failure
 # 会改动工作区的工具：run 里第一次碰到它们，就自动给工作区拍一份快照。
 # 审批可以关，但"关了之后必须能退回去"——快照是审批的替代品，不是它的补充。
 _WRITE_TOOLS = {"write_file", "patch_file", "terminal", "git"}
+
+# 结论取证用：真正会落盘的工具 / 真正会执行外部命令的工具。
+# 这两份名单只服务 get_verdict()，不参与审批与快照判断。
+_VERDICT_WRITE_TOOLS = {
+    "write_file", "patch_file", "edit_file", "apply_patch", "multi_edit",
+    "create_file", "append_file", "delete_file", "move_file", "copy_file",
+}
+_VERDICT_EXEC_TOOLS = {"terminal", "run_command", "shell", "bash", "exec"}
 from nova_kernel.core.event_bus import EventBus
 from nova_kernel.core.memory import MemoryManager
 from nova_kernel.core.prompt_builder import PromptBuilder
@@ -646,6 +654,80 @@ class AgentRunLoop:
         }
 
     # ------------------------------------------------------------------
+    # 取证与结论（verdict）
+    # ------------------------------------------------------------------
+
+    def _record_evidence(self, name: str, args: dict | None, result: Any) -> None:
+        """把一次工具调用的真实后果记进账本。
+
+        只认 is_error=False 的结果——工具自己报错时，文件到底写没写进去是未知的，
+        不能算作"已改动"。
+        """
+        ev = getattr(self, "_evidence", None)
+        if ev is None:
+            ev = self._evidence = {"written": set(), "commands": 0, "tools_ok": 0, "tools_err": 0}
+        if getattr(result, "is_error", False):
+            ev["tools_err"] += 1
+            return
+        ev["tools_ok"] += 1
+        args = args or {}
+        if name in _VERDICT_WRITE_TOOLS:
+            target = ""
+            for key in ("path", "file_path", "filename", "file", "target"):
+                v = args.get(key)
+                if isinstance(v, str) and v.strip():
+                    target = v.strip()
+                    break
+            # 拿不到路径也要记一笔，用序号占位：没路径不代表没写
+            ev["written"].add(target or f"<{name}#{ev['tools_ok']}>")
+        elif name in _VERDICT_EXEC_TOOLS:
+            ev["commands"] += 1
+
+    def get_verdict(self) -> dict:
+        """本轮结论：verified / claimed / incomplete。
+
+        这是内核自己对"到底做成了没有"的判定，供外壳直接展示与对账。
+        外壳侧的 completion-gate 是另一层（拿 git 真值复核），两层互不替代：
+        内核这一层回答"我动过什么"，git 那一层回答"工作区实际变了没有"。
+        """
+        ev = getattr(self, "_evidence", None) or {}
+        written = len(ev.get("written") or ())
+        commands = int(ev.get("commands") or 0)
+        errors = int(ev.get("tools_err") or 0)
+        ok = int(ev.get("tools_ok") or 0)
+
+        if written > 0 and errors == 0:
+            verdict = "verified"
+            reason = f"内核实测写入 {written} 个文件"
+        elif written > 0:
+            verdict = "incomplete"
+            reason = f"写入 {written} 个文件，但另有 {errors} 次工具失败"
+        elif commands > 0 and errors == 0:
+            verdict = "verified"
+            reason = f"内核实测执行 {commands} 条命令，全部成功"
+        elif commands > 0:
+            verdict = "incomplete"
+            reason = f"执行 {commands} 条命令，其中 {errors} 次工具失败"
+        elif errors > 0:
+            # 工具全失败、一次都没成：不能算"只是在聊"，得让上层看见是动手了没成
+            verdict = "incomplete"
+            reason = f"{errors} 次工具调用全部失败，工作区没有任何改动"
+        elif ok > 0:
+            verdict = "claimed"
+            reason = f"只做了 {ok} 次读取/查询，工作区没有任何改动"
+        else:
+            verdict = "claimed"
+            reason = "本轮未调用任何工具（纯对话）"
+
+        return {
+            "verdict": verdict,
+            "wroteFiles": written,
+            "ranCommands": commands,
+            "toolErrors": errors,
+            "reason": reason,
+        }
+
+    # ------------------------------------------------------------------
     # Main Loop
     # ------------------------------------------------------------------
 
@@ -672,6 +754,11 @@ class AgentRunLoop:
         # 每轮都烧 token、每轮都拿到同样的错误，最后还可能报「完成」。
         self._failure_counts: dict[str, int] = {}
         self._auto_checkpointed = False
+        # 本轮取证账本：写成功的文件、执行成功的命令、失败过的工具次数。
+        # 只由工具真实结果更新，模型说的话一个字都不进这里。
+        self._evidence: dict[str, Any] = {
+            "written": set(), "commands": 0, "tools_ok": 0, "tools_err": 0,
+        }
         self._healer.reset_no_tool_call_count()
 
         # Capture original task
@@ -967,6 +1054,10 @@ class AgentRunLoop:
                 # PostToolUse hooks（观察者，不可改结果）
                 await self._run_post_tool_hooks(tc.name, tc.arguments, result)
 
+                # 取证：这次工具调用到底改变了什么。结论（verdict）只认这里数出来的东西，
+                # 不认模型自己说"已修改"。内核是唯一承重墙之后，这里就是唯一可信账本。
+                self._record_evidence(tc.name, tc.arguments, result)
+
                 self.messages.append(Message(
                     role=Role.TOOL,
                     content=content,
@@ -1004,6 +1095,14 @@ class AgentRunLoop:
 
         # Done
         self._state = AgentState.DONE
+        # 先亮结论再收尾：外壳拿到 done 时就已经知道这一轮到底做了什么，
+        # 不必再去猜"模型说改了"和"git 说没改"哪个可信。
+        verdict = self.get_verdict()
+        if self._on_event:
+            try:
+                await self._on_event("verdict", verdict)
+            except Exception as e:  # 结论发不出去不能影响正常收尾
+                logger.debug("verdict event failed: %s", e)
         await self.event_bus.emit_async(EventBus.AGENT_END, {
             "iterations": self.iteration,
             "messages": len(self.messages),
@@ -1011,6 +1110,7 @@ class AgentRunLoop:
             "estimated_cost": self.estimate_cost(),
             "price_known": bool(self.price_known),
             "cost_estimated": bool(self.cost_estimated),
+            "verdict": verdict,
         })
 
         # === SOUL: Task reflection and experience sedimentation ===

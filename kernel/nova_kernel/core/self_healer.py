@@ -143,6 +143,37 @@ class HealthStatus:
 # Self-Healer
 # ======================================================================
 
+# ----------------------------------------------------------------------
+# 非幂等工具：失败后把同一次调用重跑一遍，是二次副作用，不是恢复。
+#
+# 现场形态：write_file 写成功但结果里带了警告 → 被判可重试 → 同一文件再写一遍；
+# terminal 跑了 git commit 后超时 → 重试 → 报 "nothing to commit" 或真提交两次。
+# 读类工具（read/grep/glob/list）重跑无副作用，照旧允许重试。
+#
+# 允许重试的唯一例外：本轮重试是因为**参数被修过**（repaired_args != args）。
+# 那已经是一次不同的调用，不是把同一次重跑一遍。
+NON_IDEMPOTENT_TOOLS = frozenset({
+    "write_file", "patch_file", "edit_file", "apply_patch", "multi_edit",
+    "create_file", "append_file", "delete_file", "move_file", "copy_file",
+    "terminal", "run_command", "shell", "bash", "exec", "git",
+})
+
+_NON_IDEMPOTENT_PREFIXES = (
+    "write_", "patch_", "edit_", "apply_", "delete_", "remove_",
+    "move_", "rename_", "create_", "append_", "insert_", "replace_",
+)
+
+
+def is_non_idempotent(tool_name: str) -> bool:
+    """True 表示这个工具重跑同一份参数可能造成第二次副作用。"""
+    name = (tool_name or "").strip().lower()
+    if not name:
+        return False
+    if name in NON_IDEMPOTENT_TOOLS:
+        return True
+    return name.startswith(_NON_IDEMPOTENT_PREFIXES)
+
+
 class SelfHealer:
     """
     The resilience layer that wraps around the agent.
@@ -331,6 +362,11 @@ class SelfHealer:
         # Step 2: Repair arguments
         repaired_args = self.repair_tool_arguments(name, args, schema)
 
+        # 写类/执行类工具：只有「参数被修过」才允许重试一次。
+        # 参数没变的情况下重跑，等于把同一次落盘/同一条命令做两遍。
+        non_idempotent = is_non_idempotent(name)
+        args_repaired = repaired_args != args
+
         # Step 3: Execute with retry
         last_error = None
         for attempt in range(1, self.max_retries + 1):
@@ -360,6 +396,14 @@ class SelfHealer:
                     # 确定性失败：同样的 args 重跑一遍一定还是同样的结果
                     if ErrorSeverity.is_deterministic(result.content):
                         self._record_error(name, result.content, ErrorSeverity.TOOL_FAILURE)
+                        return result, False
+
+                    # 非幂等工具 + 参数没修过 → 不重试，直接把失败交回模型
+                    if non_idempotent and not args_repaired:
+                        self._record_error(name, result.content, severity)
+                        logger.info(
+                            "Tool %s 属非幂等工具，参数未变，不重试（避免二次副作用）", name
+                        )
                         return result, False
 
                     if attempt < self.max_retries:
@@ -394,6 +438,15 @@ class SelfHealer:
                 if ErrorSeverity.is_deterministic(e):
                     self._record_error(name, last_error, ErrorSeverity.TOOL_FAILURE)
                     return f"Tool {name} failed: {last_error}", True
+
+                # 非幂等工具抛异常（超时最常见：命令其实已经跑完了）→ 不重试。
+                # 这条比结果里的 no_retry 更要紧：抛异常时根本没有 metadata 可看。
+                if non_idempotent and not args_repaired:
+                    self._record_error(name, last_error, severity)
+                    logger.info(
+                        "Tool %s 属非幂等工具，抛异常且参数未变，不重试（可能已产生副作用）", name
+                    )
+                    return f"Tool {name} failed（非幂等操作，未自动重试）：{last_error}", True
 
                 if attempt < self.max_retries:
                     delay = self.retry_base_delay * (2 ** (attempt - 1))

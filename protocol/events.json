@@ -7,9 +7,19 @@
       "params": ["clientInfo"],
       "result": ["protocolVersion", "serverInfo", "capabilities"]
     },
+    "shutdown": {
+      "params": [],
+      "result": [],
+      "note": "优雅退出；外壳摘进程前发，不发则直接 kill"
+    },
     "tools/list": {
       "params": [],
       "result": ["tools"]
+    },
+    "tools/call": {
+      "params": ["name", "arguments"],
+      "result": ["content", "is_error"],
+      "note": "直接执行单个工具（调试/脚本用）；正常对话走 chat/stream 由内核自己决定调什么"
     },
     "chat/send": {
       "params": ["message", "model", "autoApprove", "sessionId?"],
@@ -17,8 +27,9 @@
       "note": "non-streaming, emits no notifications"
     },
     "chat/stream": {
-      "params": ["message", "model", "autoApprove", "sessionId?", "denyPatterns?", "approvalMode?"],
-      "result": ["streamId"]
+      "params": ["message", "model", "autoApprove", "sessionId?", "denyPatterns?", "approvalMode?", "images?"],
+      "result": ["streamId", "sessionId"],
+      "note": "sessionId 在同步应答里就返回（run 开始前已落会话），崩溃后外壳可凭它续跑"
     },
     "chat/cancel": {
       "params": ["streamId"],
@@ -40,14 +51,19 @@
     },
     "usage/summary": {
       "params": [],
-      "result": ["input_tokens", "output_tokens", "total_tokens", "estimated_cost"],
-      "note": "来自 AgentRunLoop.usage，严禁在前端按字符数推算"
+      "result": ["input_tokens", "output_tokens", "total_tokens", "estimated_cost", "price_known", "cost_estimated"],
+      "note": "来自 AgentRunLoop.usage，严禁在前端按字符数推算；estimated_cost 单位为 USD"
     }
   },
   "notifications": {
     "chat/streamChunk": ["streamId", "delta"],
     "chat/toolCall": ["streamId", "id", "name", "arguments", "at"],
     "chat/toolResult": ["streamId", "id", "name", "content", "is_error", "at", "status"],
+    "chat/toolRetry": ["streamId", "name", "attempt", "max_retries", "error", "at"],
+    "chat/notice": ["streamId", "text", "at"],
+    "chat/thinking": ["streamId", "seconds", "chars"],
+    "chat/plan": ["streamId", "steps"],
+    "chat/completionVerdict": ["streamId", "verdict", "wroteFiles", "ranCommands", "toolErrors", "reason"],
     "chat/streamDone": ["streamId", "fullText", "sessionId", "usage"],
     "chat/streamError": ["streamId", "error"]
   },
@@ -57,12 +73,18 @@
       "params": ["tool", "arguments", "hit", "streamId"],
       "result": "bool",
       "note": "内核向外壳发起的 JSON-RPC 请求（带 id），外壳必须回 result；超时未回按拒绝处理。外壳审批分「本次 / 本会话 / 永久」三档，结果写入事件流做审计"
+    },
+    "chat/userInputRequest": {
+      "direction": "kernel -> shell",
+      "params": ["question", "secret", "options", "streamId"],
+      "result": "string",
+      "note": "ask_user 工具的反向通道；secret=true 时外壳必须走密码输入而不是普通输入框，且不得回显"
     }
   },
   "eventStream": {
     "file": "data/events.jsonl",
     "format": "append-only JSONL, one fact per line",
-    "types": ["conversation.create", "conversation.delete", "message", "message.delete", "status", "tool_call", "tool_result", "approval", "usage", "run.start", "run.done", "session.bind", "session.fork", "session.export", "mcp.probe"],
+    "types": ["conversation.create", "conversation.delete", "message", "message.delete", "status", "tool_call", "tool_result", "tool.retry", "run.notice", "plan.update", "approval", "usage", "verdict", "run.start", "run.done", "session.bind", "session.fork", "session.export", "mcp.probe"],
     "note": "同一份事件流驱动 UI 时间线、真实用量统计与审计导出；actor 在认证接入前恒为 system"
   },
   "usageShape": {
@@ -70,7 +92,12 @@
     "output_tokens": "int",
     "cached_tokens": "int",
     "total_tokens": "int",
-    "estimated_cost": "float"
+    "estimated_cost": "float(USD)"
+  },
+  "verdictShape": {
+    "verified": "有真实落盘或命令成功执行——内核自己数出来的证据",
+    "claimed": "只读/只聊，没有任何改动，模型说做了也只能算声称",
+    "incomplete": "动过命令但有失败，或写到一半——需要人工看"
   },
   "toolResultMarkers": {
     "syntax": "[校验]",

@@ -111,6 +111,35 @@ class JSONRPCNotification:
         return {"jsonrpc": self.jsonrpc, "method": self.method, "params": self.params}
 
 
+class InvalidParams(Exception):
+    """入参不合法。
+
+    单独一个类型，是为了让外壳能分清"我传错了"和"内核崩了"：
+    前者是 -32602，改调用方就能好；后者是 -32603，内核的问题。
+    早先一律 -32603，外壳只能当成随机故障重试。
+    """
+
+
+def _require_str(params: dict[str, Any], *names: str) -> None:
+    """必填字符串参数缺失就直接拒绝，别带着空值把一整轮 run 跑起来。"""
+    missing = [n for n in names if not str(params.get(n) or "").strip()]
+    if missing:
+        raise InvalidParams(f"缺少必填参数：{', '.join(missing)}")
+
+
+def _message_and_images(params: dict[str, Any]) -> tuple[str, list[str]]:
+    """取本轮正文与图片，并挡住"两样都空"的空任务。
+
+    只传图不传字是合法用法（用户拖一张截图问"这是啥"），所以不能简单
+    地要求 message 非空；但两样都空就一定是调用方漏传了字段。
+    """
+    message = params.get("message", "") or ""
+    images = [x for x in (params.get("images") or []) if isinstance(x, str) and x]
+    if not str(message).strip() and not images:
+        raise InvalidParams("message 与 images 不能同时为空")
+    return message, images
+
+
 # ═══════════════════════════════════════════════════════════════════════
 # Tool adapter — wraps DevAgent tools for ACP
 # ═══════════════════════════════════════════════════════════════════════
@@ -539,7 +568,18 @@ class ACPServer:
             )
 
         try:
+            if not isinstance(req.params, dict):
+                raise InvalidParams(f"{req.method} 的 params 必须是对象，收到 {type(req.params).__name__}")
             result = await handler(req.params)
+        except InvalidParams as exc:
+            # 调用方传错了：回 -32602，别混进 -32603 让外壳当成内核故障重试
+            logger.warning("Invalid params for %s: %s", req.method, exc)
+            if is_notification:
+                return None
+            return JSONRPCResponse(
+                id=req.id,
+                error={"code": -32602, "message": str(exc)},
+            )
         except Exception as exc:
             logger.exception("Error handling %s", req.method)
             if is_notification:
@@ -599,6 +639,7 @@ class ACPServer:
         """
         tool_name = params.get("name", "")
         arguments = params.get("arguments", {})
+        _require_str(params, "name")
 
         if self._tools is None:
             await self.start()
@@ -689,10 +730,11 @@ class ACPServer:
         Returns immediately with a streamId. The client should listen for
         "chat/streamChunk" and "chat/streamDone" notifications.
         """
-        message = params.get("message", "")
         # 多模态图片：base64 字符串或 http URL 列表，附到本轮 user 消息。
         # 外壳（前端附件直传）发来，内核组装成 image_url content 让模型真看见。
-        images = [x for x in (params.get("images") or []) if isinstance(x, str) and x]
+        # 空消息 + 空图片 = 白起一轮 run：烧 token、写会话、给用户一条空气泡。
+        # 外壳漏传字段时这里必须直接拒绝，不能替它兜底成空任务。
+        message, images = _message_and_images(params)
         model = params.get("model", "auto")
         auto_approve = params.get("autoApprove", False)
         session_id = params.get("sessionId")
@@ -724,7 +766,7 @@ class ACPServer:
                     await self.start()
 
                 async def _sink(kind: str, data: dict[str, Any]) -> None:
-                    # 三类事件各自有独立 method：tool_call / tool_result / tool_retry。
+                    # 四类事件各自有独立 method：tool_call / tool_result / tool_retry / verdict。
                     # 早先只分"是不是 tool_call"，导致新增事件会被误投成 toolResult，
                     # 前端把它当成一次工具结果渲染。
                     if kind == "tool_call":
@@ -733,6 +775,8 @@ class ACPServer:
                         method = "chat/toolRetry"
                     elif kind == "notice":
                         method = "chat/notice"
+                    elif kind == "verdict":
+                        method = "chat/completionVerdict"
                     else:
                         method = "chat/toolResult"
                     payload: dict[str, Any] = {
@@ -799,6 +843,9 @@ class ACPServer:
                     )
 
                 usage = agent.get_usage_summary() if hasattr(agent, "get_usage_summary") else {}
+                # 结论随 done 一起带出去：外壳就算漏听 completionVerdict 通知，
+                # 也能从 done 里拿到这一轮到底做了什么（是实测还是只动了嘴）。
+                verdict = agent.get_verdict() if hasattr(agent, "get_verdict") else None
                 await self._send_notification(
                     "chat/streamDone",
                     {
@@ -806,6 +853,7 @@ class ACPServer:
                         "fullText": full_text,
                         "sessionId": active_sid,
                         "usage": usage,
+                        "verdict": verdict,
                     },
                 )
 
@@ -830,6 +878,7 @@ class ACPServer:
             streamId: str
         """
         stream_id = params.get("streamId", "")
+        _require_str(params, "streamId")
         task = self._stream_tasks.get(stream_id)
         if task and not task.done():
             task.cancel()

@@ -486,10 +486,31 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
             try { onTool('__plan__' + JSON.stringify(p.steps || [])); } catch {}
             break;
           }
+          case 'chat/completionVerdict': {
+            // 内核按自己数出来的证据给结论：真落盘/真跑命令才算 verified，
+            // 只读只聊一律 claimed。模型嘴上说"已修改"在这里没有分量。
+            const v = String(p.verdict || 'claimed');
+            handle.verdict = {
+              verdict: v, wroteFiles: p.wroteFiles || 0, ranCommands: p.ranCommands || 0,
+              toolErrors: p.toolErrors || 0, reason: String(p.reason || ''),
+            };
+            E('verdict', convId, { ...handle.verdict, runId: handle.streamId || null });
+            break;
+          }
           case 'chat/streamDone':
             if (p.sessionId && convId) {
               sessions.set(convId, p.sessionId);
               try { if (storeV2) storeV2.setSessionId(convId, p.sessionId); } catch {}
+            }
+            if (p.verdict && !handle.verdict) {
+              handle.verdict = {
+                verdict: String(p.verdict.verdict || 'claimed'),
+                wroteFiles: p.verdict.wroteFiles || 0,
+                ranCommands: p.verdict.ranCommands || 0,
+                toolErrors: p.verdict.toolErrors || 0,
+                reason: String(p.verdict.reason || ''),
+              };
+              E('verdict', convId, { ...handle.verdict, runId: handle.streamId || null });
             }
             if (p.usage && convId) {
               const u = p.usage || {};
@@ -504,7 +525,7 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
               });
             }
             // run.done 事件已收敛到 agent-service 统一入账，这里只负责收尾回调
-            finish(0);
+            finish(0, null, handle.verdict ? { verdict: handle.verdict } : undefined);
             break;
           case 'chat/streamError':
             finish(-1, '✗ ' + (p.error || 'nova-kernel 执行失败'));
