@@ -14,6 +14,7 @@ import { initTasks } from './views/tasks.js';
 import { initMemory, loadMemory } from './views/memory.js';
 import { bindTerm, closeTermOverlay } from './views/terminal.js';
 import { initApps } from './views/apps.js';
+import { renderShelf } from './views/library.js';
 import { initSkillsView, loadMcpView, bindMemoryBack } from './views/extensions.js';
 
 /* Android 手机返回键：逐级返回 */
@@ -70,19 +71,26 @@ function init(){
   const togglePanel=()=>document.body.classList.toggle('panel-hidden');
   const _bs=document.getElementById('btnSide');if(_bs)_bs.onclick=togglePanel;
   const _bsm=document.getElementById('btnSideM');if(_bsm)_bsm.onclick=togglePanel;
-  document.getElementById('tabSettings').onclick=()=>switchView('Settings');
-  document.getElementById('tabFiles').onclick=()=>switchView('Files');
-  document.getElementById('tabTasks').onclick=()=>switchView('Tasks');
-  document.getElementById('tabChat').onclick=()=>switchView('Chat');
-  document.getElementById('tabSkills').onclick=()=>{switchView('Skills');initSkillsView();};
-  document.getElementById('tabMcp').onclick=()=>{switchView('Mcp');loadMcpView();};
-  // 四个新页面（用量 / 事件 / 执行器 / 渠道）：tab 点击是逐个按 id 绑的，
-  // 漏绑就等于「页加了但点不动」——2026-11-18 现场就是这个症状（用户：「页面没啥变化」）。
-  const _bindTab=(id,view)=>{const el=document.getElementById(id);if(el)el.onclick=()=>switchView(view);};
-  _bindTab('tabUsage','Usage');
-  _bindTab('tabEvents','Events');
-  _bindTab('tabRuntime','Runtime');
-  _bindTab('tabChannels','Channels');
+  // 导航统一委托：以前每个 tab 按 id 单独绑 onclick，加了新页忘了绑 =「页加了但点不动」
+  // （2026-11-18 出现过两次）。现在由容器代理，只要按钮上有 data-v 就能点；
+  // 需要额外初始化的视图在 VIEW_INIT 里登记一行即可。
+  const VIEW_INIT = {
+    Skills: initSkillsView,
+    Mcp: loadMcpView,
+    Library: renderShelf,
+    Memory: initMemory,
+  };
+  const _nav = document.querySelector('.cp-nav');
+  if (_nav) {
+    _nav.addEventListener('click', (e) => {
+      const btn = e.target.closest('.tabitem[data-v]');
+      if (!btn) return;
+      const view = btn.dataset.v;
+      switchView(view);
+      const init = VIEW_INIT[view];
+      if (init) { try { init(); } catch (err) { console.error('[nav] ' + view + ' 初始化失败:', err); } }
+    });
+  }
   document.getElementById('btnRunning').onclick=()=>showRunning();
   bindTerm();
   bindDock(); // 运行面板：宽屏默认打开，窄屏默认收起（见 rundock.js）
