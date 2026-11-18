@@ -49,6 +49,7 @@ class PromptBuilder:
         messages: list[Message],
         tools: list[Tool],
         inactive_tools: list[Tool] | None = None,
+        skills: str | None = None,
     ) -> list[Message]:
         """Build full message list with system prompt prepended.
 
@@ -62,7 +63,7 @@ class PromptBuilder:
         Returns:
             New list with a single system message followed by non-system messages.
         """
-        parts = self.build_parts(tools=tools, inactive_tools=inactive_tools)
+        parts = self.build_parts(tools=tools, inactive_tools=inactive_tools, skills=skills)
         return self._with_system(messages, parts)
 
     # ------------------------------------------------------------------

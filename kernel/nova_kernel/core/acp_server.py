@@ -470,6 +470,18 @@ class ACPServer:
             workspace=self.workspace,
         )
         agent = AgentRunLoop(provider, self._tools, event_bus, memory, config)
+        # 内置技能注入系统提示（稳定段，利于前缀缓存）。
+        # 之前 prompt_builder 支持 skills=，但整仓没人传 —— 7 个内置技能等于没生效。
+        # NOVA_SKILLS_INJECT=0 可关（改技能文件会让前缀失效一次，排查时可临时关掉）。
+        if os.environ.get("NOVA_SKILLS_INJECT", "1") != "0":
+            try:
+                from nova_kernel.core.skills import SkillManager
+                _skills_text = SkillManager().get_active_content()
+                if _skills_text:
+                    agent.set_skills_text(_skills_text)
+                    logger.info("已注入内置技能 %d 字符", len(_skills_text))
+            except Exception as _e:
+                logger.warning("技能注入失败（跳过）：%s", _e)
         # 从 cost_tracker 单价表装载本模型单价（USD/1M）。不装载的话会走同族兜底
         # 估算并标 cost_estimated=True——总之不再是恒 0。
         try:

@@ -273,6 +273,8 @@ class AgentRunLoop:
 
         # Extra per-tool context entries injected by the host (e.g. append_image)
         self._tool_context_extra: dict = {}
+        # 内置技能全文（稳定前缀，利于前缀缓存）。由 acp_server 在构造时注入。
+        self._skills_text: str | None = None
 
         # Tool lifecycle hooks (PreToolUse/PostToolUse). pre: async (name, args) -> None|str
         #   return str = deny with reason; post: async (name, args, result) -> None (observe only)
@@ -481,6 +483,10 @@ class AgentRunLoop:
             await cb()
         except Exception as e:
             logger.debug("iteration checkpoint failed: %s", e)
+
+    def set_skills_text(self, text: str | None) -> None:
+        """注入内置技能全文（放在系统提示的稳定段，利于前缀缓存）。"""
+        self._skills_text = (text or None)
 
     def set_compact_threshold(self, threshold: float) -> None:
         """Set the ratio of the context window at which auto-compression kicks in."""
@@ -1250,7 +1256,9 @@ class AgentRunLoop:
         else:  # 兼容只实现了 list_tools 的旧/mock 注册表
             active = tools.list_tools() if hasattr(tools, "list_tools") else tools
             inactive = []
-        return self.prompt_builder.build(self.messages, active, inactive_tools=inactive)
+        return self.prompt_builder.build(
+            self.messages, active, inactive_tools=inactive, skills=self._skills_text,
+        )
 
     async def _maybe_compress(self) -> None:
         """Compress context if approaching threshold."""
