@@ -95,3 +95,42 @@ test('投递：空 prompt 直接拒绝，不建会话不起 run', () => {
     assert.equal(t.started.length, 0);
   } finally { t.cleanup(); }
 });
+
+/* ---------------- #8 签名校验 ---------------- */
+
+const { computeSignature, verifySignature, SIGN_WINDOW_MS } = require('../apps/shell/src/hooks');
+
+test('签名：正确签名 + 窗口内 → ok', () => {
+  const secret = 'tok-123';
+  const ts = 1_700_000_000_000;
+  const body = '{"prompt":"部署完成"}';
+  const sig = computeSignature(secret, ts, body);
+  assert.match(sig, /^sha256=[0-9a-f]{64}$/);
+  assert.deepEqual(verifySignature({ secret, timestamp: ts, signature: sig, rawBody: body, now: ts + 1000 }), { ok: true });
+});
+
+test('签名：body 改一个字节就失败（防篡改）', () => {
+  const secret = 'tok-123';
+  const ts = Date.now();
+  const sig = computeSignature(secret, ts, '{"prompt":"A"}');
+  const r = verifySignature({ secret, timestamp: ts, signature: sig, rawBody: '{"prompt":"B"}', now: ts });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /签名不匹配/);
+});
+
+test('签名：超 5 分钟窗口直接拒（防重放）', () => {
+  const secret = 's';
+  const ts = Date.now();
+  const body = '{}';
+  const sig = computeSignature(secret, ts, body);
+  const r = verifySignature({ secret, timestamp: ts, signature: sig, rawBody: body, now: ts + SIGN_WINDOW_MS + 1 });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /窗口/);
+});
+
+test('签名：缺头 / 错密钥都会拒', () => {
+  const ts = Date.now();
+  assert.equal(verifySignature({ secret: 's', timestamp: undefined, signature: 'x', rawBody: '{}', now: ts }).ok, false);
+  const sig = computeSignature('right', ts, '{}');
+  assert.equal(verifySignature({ secret: 'wrong', timestamp: ts, signature: sig, rawBody: '{}', now: ts }).ok, false);
+});

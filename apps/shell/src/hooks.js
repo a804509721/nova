@@ -10,6 +10,33 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
+// ===== 签名校验（#8）=====
+// 只靠 URL 里的随机 token 能防"猜到"，防不了重放与篡改：抓到一次请求就能反复发。
+// 这里加 HMAC-SHA256：
+//   X-Nova-Timestamp: 毫秒时间戳
+//   X-Nova-Signature: sha256=hex(hmac(secret, `${timestamp}.${rawBody}`))
+// 时间戳超出窗口（默认 5 分钟）直接拒，同一个签名也就不能长期复用。
+const SIGN_WINDOW_MS = 5 * 60 * 1000;
+
+function computeSignature(secret, timestamp, rawBody) {
+  return 'sha256=' + crypto
+    .createHmac('sha256', String(secret || ''))
+    .update(String(timestamp) + '.' + String(rawBody == null ? '' : rawBody))
+    .digest('hex');
+}
+
+function verifySignature({ secret, timestamp, signature, rawBody, now, windowMs }) {
+  const t = Number(timestamp);
+  if (!Number.isFinite(t) || !signature) return { ok: false, error: '缺少 X-Nova-Timestamp / X-Nova-Signature' };
+  const win = Number.isFinite(windowMs) ? windowMs : SIGN_WINDOW_MS;
+  if (Math.abs((Number(now) || Date.now()) - t) > win) return { ok: false, error: '时间戳超出允许窗口（5 分钟）' };
+  const want = computeSignature(secret, timestamp, rawBody);
+  const a = Buffer.from(String(signature).trim());
+  const b = Buffer.from(want);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return { ok: false, error: '签名不匹配' };
+  return { ok: true };
+}
+
 function createHooks({ config, store, models, agents, log }) {
   const dir = path.join(config.dataDir, 'channels');
   const file = path.join(dir, 'hooks.json');
@@ -88,7 +115,12 @@ function createHooks({ config, store, models, agents, log }) {
     return { ok: true, convId: cid };
   }
 
-  return { token, checkToken, deliver, file };
+  // 是否强制要求签名（默认要求；NOVA_HOOK_REQUIRE_SIGNATURE=0 可临时关掉）
+  function requireSignature() {
+    return String(process.env.NOVA_HOOK_REQUIRE_SIGNATURE || '1') !== '0';
+  }
+
+  return { token, checkToken, deliver, file, computeSignature, verifySignature, requireSignature };
 }
 
-module.exports = { createHooks };
+module.exports = { createHooks, computeSignature, verifySignature, SIGN_WINDOW_MS };

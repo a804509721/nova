@@ -88,7 +88,24 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
     if (urlPath.startsWith('/api/hooks/') && method === 'POST') {
       const given = urlPath.slice('/api/hooks/'.length);
       if (!hooks.checkToken(given)) { json(res, 401, { error: 'webhook 令牌无效' }); return; }
-      const b = await readBody(req);
+      // 读原始字符串再自己 parse：签名必须对"原始字节"算，解析后重序列化会变
+      const raw = await new Promise((resolve, reject) => {
+        let d = '';
+        req.on('data', (c) => { d += c; if (d.length > 1e6) req.destroy(); });
+        req.on('end', () => resolve(d));
+        req.on('error', reject);
+      });
+      if (hooks.requireSignature()) {
+        const v = hooks.verifySignature({
+          secret: hooks.token(),
+          timestamp: req.headers['x-nova-timestamp'],
+          signature: req.headers['x-nova-signature'],
+          rawBody: raw,
+        });
+        if (!v.ok) { json(res, 401, { error: '签名校验失败：' + v.error }); return; }
+      }
+      let b = {};
+      try { b = raw ? JSON.parse(raw) : {}; } catch { json(res, 400, { error: 'body 不是合法 JSON' }); return; }
       const r = hooks.deliver({
         prompt: b && (b.prompt || b.text || b.message),
         convId: b && b.convId,
