@@ -142,7 +142,7 @@ test('微信发「用量」：直接回概览，不起 run、不烧 token', asyn
   };
   const ch = require('../apps/shell/src/channels/weixin')({
     config: { dataDir }, store: { getConversation: () => null },
-    storeV2: { getInsights: () => ({ usage: { calls: 3, inTokens: 1000, outTokens: 10, cachedTokens: 800, cost: 0.01, latencyMs: 3000 } }) },
+    storeV2: { eventBus: { getUsageSummary: () => ({ totals: { calls: 3, in: 1000, out: 10, cached: 800, cost: 0.01, avgLatencyMs: 1000 } }) } },
     models: { findModel: () => ({ id: 'nova-kernel' }), listPublic: () => [{ id: 'x' }] },
     agents: { startRun: () => { runs++; } }, log: () => {},
   });

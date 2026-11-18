@@ -48,7 +48,8 @@ export function renderUsage() {
   const cost = last.gw && last.gw.total ? last.gw.total.cost : 0;
   // 前缀缓存命中率：输入 token 里有多少是缓存命中（约 1/10 计价）。
   // 这是"上下文到底贵不贵"的唯一诚实指标——之前外壳没透传，永远显示 0。
-  const cachedTok = Number(t.cachedTokens) || 0;
+  // 聚合层字段名是 cached（event-bus），事件层是 cachedTokens（adapter）——两种都认
+  const cachedTok = Number(t.cached != null ? t.cached : t.cachedTokens) || 0;
   const hit = t.in ? ((cachedTok / t.in) * 100).toFixed(0) + '%' : '—';
 
   if (!t.calls) {

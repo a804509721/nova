@@ -97,31 +97,33 @@ function getUsageSummary() {
   const DAY = 86400000;
   const days = new Map();   // yyyy-mm-dd → {in,out,calls,estimatedCalls}
   const models = new Map(); // model → {in,out,calls,estimatedCalls,latencyMs}
-  let tIn = 0, tOut = 0, tCalls = 0, tEst = 0, tLat = 0;
+  let tIn = 0, tOut = 0, tCached = 0, tCost = 0, tCalls = 0, tEst = 0, tLat = 0;
   const since = Date.now() - 14 * DAY;
   for (const ev of query({ types: ['usage'], since })) {
     const d = ev.data || {};
     const est = !!d.estimated;
     const inTok = Number(d.inTokens) || 0;
+    const cachedTok = Number(d.cachedTokens) || 0;   // 前缀缓存命中（约 1/10 计价）
+    const cost = Number(d.cost) || 0;
     const outTok = Number(d.outTokens) || 0;
     const lat = Number(d.latencyMs) || 0;
     const key = new Date(ev.at).toISOString().slice(0, 10);
-    const day = days.get(key) || { in: 0, out: 0, calls: 0, estimatedCalls: 0 };
+    const day = days.get(key) || { in: 0, out: 0, cached: 0, calls: 0, estimatedCalls: 0 };
     if (est) day.estimatedCalls++; else day.calls++;
-    day.in += inTok; day.out += outTok;
+    day.in += inTok; day.out += outTok; day.cached += cachedTok;
     days.set(key, day);
     const mk = d.model || 'unknown';
-    const m = models.get(mk) || { in: 0, out: 0, calls: 0, estimatedCalls: 0, latencyMs: 0 };
+    const m = models.get(mk) || { in: 0, out: 0, cached: 0, calls: 0, estimatedCalls: 0, latencyMs: 0 };
     if (est) m.estimatedCalls++; else m.calls++;
-    m.in += inTok; m.out += outTok; m.latencyMs += lat;
+    m.in += inTok; m.out += outTok; m.cached += cachedTok; m.latencyMs += lat;
     models.set(mk, m);
-    tIn += inTok; tOut += outTok; tLat += lat;
+    tIn += inTok; tOut += outTok; tCached += cachedTok; tCost += cost; tLat += lat;
     if (est) tEst++; else tCalls++;
   }
   const dayList = [];
   for (let i = 13; i >= 0; i--) {
     const key = new Date(Date.now() - i * DAY).toISOString().slice(0, 10);
-    const d = days.get(key) || { in: 0, out: 0, calls: 0, estimatedCalls: 0 };
+    const d = days.get(key) || { in: 0, out: 0, cached: 0, calls: 0, estimatedCalls: 0 };
     dayList.push({ date: key, ...d, total: d.in + d.out });
   }
   const modelList = [...models.entries()]
@@ -129,7 +131,7 @@ function getUsageSummary() {
     .sort((a, b) => (b.in + b.out) - (a.in + a.out));
   return {
     since,
-    totals: { in: tIn, out: tOut, total: tIn + tOut, calls: tCalls, estimatedCalls: tEst, avgLatencyMs: tCalls ? Math.round(tLat / tCalls) : 0 },
+    totals: { in: tIn, out: tOut, cached: tCached, cost: +tCost.toFixed(4), total: tIn + tOut, calls: tCalls, estimatedCalls: tEst, avgLatencyMs: tCalls ? Math.round(tLat / tCalls) : 0 },
     byDay: dayList,
     byModel: modelList,
   };

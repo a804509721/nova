@@ -179,7 +179,14 @@ module.exports = function createWeixinChannel({ config, store, storeV2, models, 
     if (/^\s*(\/usage|用量|命中率|缓存命中|成本)\s*$/i.test(text)) {
       let body = '用量数据暂不可用';
       try {
-        body = formatUsageOverview(storeV2 && storeV2.getInsights ? storeV2.getInsights(null) : null);
+        // 用 eventBus 的全局汇总（getInsights(null) 不带全局用量，会误报"还没有记录"）
+        const t = (storeV2 && storeV2.eventBus && storeV2.eventBus.getUsageSummary
+          ? storeV2.eventBus.getUsageSummary().totals : null) || {};
+        body = formatUsageOverview({ usage: {
+          calls: t.calls, inTokens: t.in, outTokens: t.out,
+          cachedTokens: t.cached, cost: t.cost,
+          latencyMs: (Number(t.avgLatencyMs) || 0) * (Number(t.calls) || 0),
+        } });
       } catch (e) { body = '用量读取失败：' + e.message; }
       send(from, body, ctxToken);
       return;
