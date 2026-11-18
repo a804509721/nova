@@ -517,6 +517,9 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
               E('usage', convId, {
                 inTokens: Number(u.input_tokens) || 0,
                 outTokens: Number(u.output_tokens) || 0,
+                // 前缀缓存命中：内核已经算好，之前外壳没接这一项，
+                // 于是 /api/usage 和 events 里永远看不到命中率，优化全靠猜。
+                cachedTokens: Number(u.cached_tokens) || 0,
                 totalTokens: Number(u.total_tokens) || 0,
                 cost: Number(u.estimated_cost) || 0,
                 latencyMs: Date.now() - started,

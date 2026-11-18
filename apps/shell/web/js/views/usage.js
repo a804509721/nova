@@ -46,6 +46,10 @@ export function renderUsage() {
   const days = (sum.byDay || []).slice(-span);
   const models = sum.byModel || [];
   const cost = last.gw && last.gw.total ? last.gw.total.cost : 0;
+  // 前缀缓存命中率：输入 token 里有多少是缓存命中（约 1/10 计价）。
+  // 这是"上下文到底贵不贵"的唯一诚实指标——之前外壳没透传，永远显示 0。
+  const cachedTok = Number(t.cachedTokens) || 0;
+  const hit = t.in ? ((cachedTok / t.in) * 100).toFixed(0) + '%' : '—';
 
   if (!t.calls) {
     box.innerHTML = '<div class="empty"><span class="eico">📊</span>还没有用量记录（跑几轮对话再回来看）</div>';
@@ -71,6 +75,7 @@ export function renderUsage() {
       <div class="us-card"><b>${kk(t.in)}</b><span>输入 token</span></div>
       <div class="us-card"><b>${kk(t.out)}</b><span>输出 token</span></div>
       <div class="us-card"><b>${secs(t.avgLatencyMs)}</b><span>平均耗时</span></div>
+      <div class="us-card"><b>${hit}</b><span>缓存命中率</span></div>
       <div class="us-card"><b>${cost ? cost.toFixed(4) : '—'}</b><span>估算成本</span></div>
     </div>`;
   const byDay = days.length

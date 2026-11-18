@@ -119,10 +119,11 @@ module.exports = function createStoreV2({ store, config, models }) {
     // provider 没回 usage 时保留的兜底推算记录单独计数，不计入真实用量
     const realUsageEvents = usageEvents.filter(e => !(e.data || {}).estimated);
     const estimatedCalls = usageEvents.length - realUsageEvents.length;
-    const sum = { inTokens: 0, outTokens: 0, cost: 0, latencyMs: 0, calls: 0 };
+    const sum = { inTokens: 0, outTokens: 0, cachedTokens: 0, cost: 0, latencyMs: 0, calls: 0 };
     for (const e of realUsageEvents) {
       const d = e.data || {};
       sum.inTokens += Number(d.inTokens) || 0;
+      sum.cachedTokens += Number(d.cachedTokens) || 0;
       sum.outTokens += Number(d.outTokens) || 0;
       sum.cost += Number(d.cost) || 0;
       sum.latencyMs += Number(d.latencyMs) || 0;

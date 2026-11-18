@@ -492,10 +492,11 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
             try { rows.push(JSON.parse(line)); } catch {}
           }
         } catch {}
-        const total = { calls: rows.length, inTokens: 0, outTokens: 0, cost: 0, fallbacks: 0 };
+        const total = { calls: rows.length, inTokens: 0, outTokens: 0, cachedTokens: 0, cost: 0, fallbacks: 0 };
         const byModel = {}, byBase = {};
         rows.forEach(r => {
           total.inTokens += +r.inTokens || 0; total.outTokens += +r.outTokens || 0;
+          total.cachedTokens += +r.cachedTokens || 0;
           total.cost += +(r.cost || 0); if (r.fallback) total.fallbacks++;
           byModel[r.model] = (byModel[r.model] || 0) + 1;
           byBase[r.baseUrl] = (byBase[r.baseUrl] || 0) + 1;
