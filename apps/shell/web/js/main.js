@@ -14,6 +14,7 @@ import { initTasks } from './views/tasks.js';
 import { initMemory, loadMemory } from './views/memory.js';
 import { bindTerm, closeTermOverlay } from './views/terminal.js';
 import { initApps } from './views/apps.js';
+import { initLang, setLang, getLang, applyI18n } from './i18n.js';
 import { renderShelf } from './views/library.js';
 import { initSkillsView, loadMcpView, bindMemoryBack } from './views/extensions.js';
 
@@ -80,6 +81,10 @@ function init(){
     Library: renderShelf,
     Memory: initMemory,
   };
+  initLang();
+  const _langBtn = document.getElementById('nxLangBtn');
+  if (_langBtn) _langBtn.onclick = () => setLang(getLang() === 'zh-CN' ? 'en-US' : 'zh-CN');
+
   const _nav = document.querySelector('.cp-nav');
   if (_nav) {
     _nav.addEventListener('click', (e) => {
@@ -89,6 +94,7 @@ function init(){
       switchView(view);
       const init = VIEW_INIT[view];
       if (init) { try { init(); } catch (err) { console.error('[nav] ' + view + ' 初始化失败:', err); } }
+      if (getLang() !== 'zh-CN') setTimeout(() => applyI18n(document.body), 0);
     });
   }
   document.getElementById('btnRunning').onclick=()=>showRunning();

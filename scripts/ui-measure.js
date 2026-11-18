@@ -21,6 +21,8 @@ const WIDTH = Number(arg('width', 1600));
 const HEIGHT = Number(arg('height', 1000));
 const ASSERT = arg('assert', '');
 const PROBE = (arg('probeViews', '') || '').split(',').filter(Boolean);
+const LANG = arg('lang', '');           // zh-CN / en-US：先写 localStorage 再加载
+const ASSERT_LANG = arg('assertLang', '');
 const CHROME = arg('chrome', process.env.CHROME_BIN || '/snap/bin/chromium');
 const TIMEOUT = Number(arg('timeout', 30000));
 
@@ -119,6 +121,31 @@ const MEASURE_JS = `(() => {
   };
 })()`;
 
+const LANG_JS = `(() => {
+  const CJK = /[\u4e00-\u9fff]/;
+  const scopes = [document.querySelector('.cp'), document.querySelector('#viewChat')].filter(Boolean);
+  const hits = [];
+  for (const sc of scopes) {
+    const w = document.createTreeWalker(sc, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = w.nextNode())) {
+      const p = n.parentNode;
+      if (!p || /^(SCRIPT|STYLE|CODE|PRE)$/.test(p.nodeName)) continue;
+      if (p.closest && p.closest('#msgs')) continue;     // 会话内容是用户数据
+      const t = (n.nodeValue || '').trim();
+      if (CJK.test(t)) hits.push(t.slice(0, 40));
+    }
+    sc.querySelectorAll('[title],[placeholder],[aria-label]').forEach(el => {
+      if (el.closest && el.closest('#msgs')) return;
+      for (const a of ['title', 'placeholder', 'aria-label']) {
+        const v = el.getAttribute(a);
+        if (v && CJK.test(v)) hits.push(a + '=' + v.slice(0, 40) + ' @' + (el.id ? '#' + el.id : el.tagName.toLowerCase() + '.' + (el.className || '').toString().slice(0, 30)));
+      }
+    });
+  }
+  return { lang: document.documentElement.lang, cjkCount: hits.length, samples: [...new Set(hits)].slice(0, 30) };
+})()`;
+
 (async () => {
   const b = await launch();
   let client;
@@ -126,6 +153,11 @@ const MEASURE_JS = `(() => {
     const page = await newPage(b.port);
     client = await cdpConnect(page.webSocketDebuggerUrl);
     await client.send('Page.enable');
+    if (LANG) {
+      await client.send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `try{localStorage.setItem('nova.lang', ${JSON.stringify(LANG)})}catch(e){}`,
+      });
+    }
     await client.send('Emulation.setDeviceMetricsOverride', {
       width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false,
     });
@@ -193,6 +225,34 @@ const MEASURE_JS = `(() => {
         else if (!pr.active) fails.push(`${v}: 点了但没选中`);
         else if (!pr.viewShown) fails.push(`${v}: 视图没显示`);
         else if (!pr.textLen) fails.push(`${v}: 视图是空的`);
+      }
+    }
+
+    // 语言残留：只查"主界面骨架"（侧栏 + 会话视图外壳），会话内容属于用户数据不翻译
+    if (LANG) {
+      const r3 = await client.send('Runtime.evaluate', { expression: LANG_JS, returnByValue: true });
+      m.langCheck = r3.result.value;
+      if (ASSERT_LANG === 'roundtrip') {
+        const r4 = await client.send('Runtime.evaluate', {
+          expression: `(async () => {
+            const btn = document.getElementById('nxLangBtn');
+            if (!btn) return { clicked: false };
+            btn.click();
+            await new Promise(r => setTimeout(r, 400));
+            const labels = [...document.querySelectorAll('.cp-nav .tabitem span')].map(e => e.textContent.trim());
+            return { clicked: true, lang: document.documentElement.lang, labels,
+                     cjkInNav: labels.filter(x => /[\u4e00-\u9fff]/.test(x)).length };
+          })()`, awaitPromise: true, returnByValue: true,
+        });
+        m.roundtrip = r4.result.value;
+        if (!m.roundtrip.clicked) fails.push('没有语言切换按钮 #nxLangBtn');
+        else {
+          if (m.roundtrip.lang !== 'zh-CN') fails.push('切回后 lang=' + m.roundtrip.lang);
+          if (m.roundtrip.cjkInNav < 10) fails.push('切回中文后导航只剩 ' + m.roundtrip.cjkInNav + ' 个中文标签：' + m.roundtrip.labels.join(','));
+        }
+      }
+      if ((ASSERT_LANG === 'main') && m.langCheck.cjkCount > 0) {
+        fails.push(`主界面还有 ${m.langCheck.cjkCount} 处中文：${m.langCheck.samples.slice(0, 6).join(' | ')}`);
       }
     }
 
