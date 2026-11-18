@@ -13,7 +13,7 @@ const { readIdentityRaw, saveIdentity } = require('./memory-files');
 const ckpt = require('./checkpoint-store');
 const { isResumeContinuing } = require('./restart-resume');
 
-module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, indexHtml, tts, nodes, llm, plugins, availability, pairing }) {
+module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, indexHtml, tts, nodes, llm, plugins, availability, pairing, artifacts, media, meetings, broadcast }) {
   const { readBody, qp, json, readJson, writeJson } = utils;
   // Webhook 入口：外部系统推消息进会话（自带令牌，见 hooks.js 注释）
   const hooks = require('./hooks').createHooks({ config, store, models, agents, log: console.log });
@@ -129,6 +129,79 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
         return;
       }
       if (dev) res.setHeader('x-nova-device', dev.id);
+    }
+
+    // ===== 会议记录（#6 的可落地部分：转录文本落盘 + 纪要备料） =====
+    if (urlPath === '/api/meetings' && method === 'GET' && meetings) {
+      json(res, 200, { meetings: meetings.list(), stt: { configured: !!(process.env.NOVA_STT_PROVIDER && process.env.NOVA_STT_KEY), provider: process.env.NOVA_STT_PROVIDER || null } });
+      return;
+    }
+    if (urlPath === '/api/meetings' && method === 'POST' && meetings) {
+      const b = await readBody(req);
+      try { json(res, 200, meetings.create({ title: b.title, convId: b.convId, startedAt: b.startedAt })); }
+      catch (e) { json(res, 400, { error: e.message }); }
+      return;
+    }
+    if (urlPath === '/api/meetings/segment' && method === 'POST' && meetings) {
+      const b = await readBody(req);
+      try { json(res, 200, meetings.addSegment(b.id, { speaker: b.speaker, text: b.text, at: b.at })); }
+      catch (e) { json(res, 400, { error: e.message }); }
+      return;
+    }
+    if (urlPath === '/api/meetings/transcript' && method === 'GET' && meetings) {
+      const id = qp(req.url).id;
+      const t = meetings.transcript(id);
+      json(res, t ? 200 : 404, t || { error: '会议不存在' }); return;
+    }
+    if (urlPath === '/api/meetings/audio' && method === 'POST' && meetings) {
+      const b = await readBody(req);
+      try { json(res, 200, meetings.attachAudio(b.id, b.url)); }
+      catch (e) { json(res, 400, { error: e.message }); }
+      return;
+    }
+    // 实时/离线语音识别：没有凭据就明说，不假装能用
+    if (urlPath === '/api/meetings/transcribe' && method === 'POST') {
+      const provider = process.env.NOVA_STT_PROVIDER || '';
+      const hasKey = !!(provider && process.env.NOVA_STT_KEY);
+      if (!hasKey) {
+        json(res, 501, {
+          error: '未配置语音识别',
+          need: ['NOVA_STT_PROVIDER（如 openai / deepgram / 阿里云）', 'NOVA_STT_KEY'],
+          note: '配置后此处调用对应 provider；当前可先用 /api/meetings/segment 手动贴转录文本',
+        });
+        return;
+      }
+      json(res, 501, { error: 'provider 适配器未实现', provider, note: '凭据在，但该 provider 的调用适配还没写' });
+      return;
+    }
+
+    // ===== 画布产物（artifact）：看板 / HTML 小工具 / 长文 =====
+    if (urlPath === '/api/artifacts' && method === 'GET') {
+      const convId = qp(req.url).convId || '';
+      json(res, artifacts ? artifacts.list(convId) : []); return;
+    }
+    if (urlPath === '/api/artifacts/get' && method === 'GET') {
+      const q = qp(req.url);
+      const convId = q.convId || '';
+      const id = q.id || '';
+      const a = artifacts ? artifacts.get(convId, id) : null;
+      json(res, a ? 200 : 404, a || { error: '画布不存在' }); return;
+    }
+    if (urlPath === '/api/artifacts' && method === 'POST') {
+      if (!artifacts) { json(res, 500, { error: '画布存储未就绪' }); return; }
+      const b = await readBody(req);
+      try {
+        const a = artifacts.save({
+          convId: b.convId, kind: b.kind, title: b.title, body: b.body, id: b.id,
+        });
+        json(res, 200, a); if (broadcast) broadcast({ type: 'artifact:saved', convId: a.convId, id: a.id });
+      } catch (e) { json(res, 400, { error: e.message }); }
+      return;
+    }
+    if (urlPath === '/api/artifacts/delete' && method === 'POST') {
+      const b = await readBody(req);
+      const r = artifacts ? artifacts.remove(b.convId, b.id) : { ok: false, error: '未就绪' };
+      json(res, r.ok ? 200 : 404, r); return;
     }
 
     // ===== 手机配对 =====
@@ -1043,22 +1116,26 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       return;
     }
 
-    // ===== 视频/文件上传：存到数据卷 uploads，返回可访问 URL =====
+    // ===== 媒体上传：体积上限 + 类型判定 + 索引（src/media.js） =====
     if (urlPath === '/api/upload' && method === 'POST') {
+      if (!media) { json(res, 500, { error: '媒体存储未就绪' }); return; }
       try {
         const b = await readBody(req);
-        const rawName = String(b.name || 'file').replace(/[\\\/:*?"<>|]/g, '_').trim().slice(0, 80) || 'file';
-        const dataStr = String(b.data || '');
-        if (!dataStr) { json(res, 400, { error: 'empty data' }); return; }
-        const buf = Buffer.from(dataStr, 'base64');
-        const mime = String(b.mime || 'application/octet-stream');
-        const upDir = path.join(config.dataDir, 'uploads');
-        if (!fs.existsSync(upDir)) fs.mkdirSync(upDir, { recursive: true });
-        const fname = Date.now().toString(36) + '_' + rawName;
-        fs.writeFileSync(path.join(upDir, fname), buf);
-        json(res, 200, { url: '/uploads/' + fname, mime });
-      } catch (e) { json(res, 500, { error: 'upload failed: ' + e.message }); }
+        const item = media.put({ name: b.name, mime: b.mime, data: b.data });
+        json(res, 200, { ...item, url: item.url, mime: item.mime });
+      } catch (e) {
+        json(res, e.status || 500, { error: 'upload failed: ' + e.message });
+      }
       return;
+    }
+    if (urlPath === '/api/media' && method === 'GET') {
+      json(res, 200, { items: media ? media.list(Number(qp(req.url).limit) || 50) : [], maxBytes: media ? media.maxBytes : 0 });
+      return;
+    }
+    if (urlPath === '/api/media/delete' && method === 'POST') {
+      const b = await readBody(req);
+      const r = media ? media.remove(b.id || b.stored) : { ok: false, error: '未就绪' };
+      json(res, r.ok ? 200 : 404, r); return;
     }
 
     // ===== /uploads/* 静态文件（数据卷上传目录） =====

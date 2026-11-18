@@ -70,6 +70,7 @@
         <button class="tabitem" data-v="Files" id="tabFiles" title="文件"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4a2 2 0 0 1 2-2h5l5 5h4a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>文件</span></button>
         <button class="tabitem" data-v="Library" id="tabLibrary" title="资料库：章节/长文档"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M8 7h8M8 11h6"/></svg><span>资料库</span></button>
         <button class="tabitem" data-v="Memory" id="tabMemory" title="记忆库 + 全局检索"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4a3 3 0 0 0-3 3v1a3 3 0 0 0 0 6v1a3 3 0 0 0 3 3h1V4z"/><path d="M15 4a3 3 0 0 1 3 3v1a3 3 0 0 1 0 6v1a3 3 0 0 1-3 3h-1V4z"/></svg><span>记忆</span></button>
+          <button class="tabitem" data-v="Canvas" title="画布 / 看板 / HTML 小工具"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="7" height="16" rx="1.6"/><rect x="14" y="4" width="7" height="9" rx="1.6"/></svg><span>画布</span></button>
         </div>
         <div class="navgroup" data-group="扩展">
           <div class="navgroup-h">扩展</div>
@@ -139,7 +140,7 @@
       </div>
       <div class="composer">
         <div class="inputbar">
-          <input type="file" id="attachInput" class="attachfile" accept="image/*,video/*,.mp4,.webm,.mov,.ogg,.ogv,.m4v" multiple>
+          <input type="file" id="attachInput" class="attachfile" accept="image/*,video/*,audio/*,.mp4,.webm,.mov,.ogg,.ogv,.m4v,.mp3,.m4a,.wav" multiple>
           <div class="inputwrap">
             <button id="orchBtn" class="iconbtn orchbtn" type="button" title="编排模式：把大目标交给 Nova 拆解成分步任务，由内核依次执行并汇总"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.2"/><circle cx="5" cy="19" r="2.2"/><circle cx="19" cy="19" r="2.2"/><path d="M12 7.2V12m0 0-5.6 5M12 12l5.6 5"/></svg></button>
             <button id="longrunBtn" class="iconbtn" type="button" title="长跑模式：给一个目标，agent 多轮自主推进，每轮自动 commit 并在此报备"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="19" r="1.8"/><circle cx="19" cy="5" r="1.8"/><path d="M7 19h7a4 4 0 0 0 0-8h-4a4 4 0 0 1 0-8h3"/></svg></button>
@@ -270,6 +271,18 @@
           <a class="appframe-open" id="appFrameOpen" href="#" target="_blank">新窗口打开 ↗</a>
         </div>
         <iframe id="appFrameHost" style="width:100%;flex:1;border:0;background:#0d1117" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>
+      </div>
+    </div>
+
+    <!-- 画布 / 看板 -->
+    <div class="view" id="viewCanvas">
+      <div class="sidehead"><h2>画布 / 看板</h2><button class="btn" id="cvNew" type="button">＋ 新建</button></div>
+      <div class="cv-wrap">
+        <div class="cv-side" id="cvList"></div>
+        <div class="cv-main">
+          <div class="cv-bar"><span id="cvTitle">画布</span><span id="cvMsg" class="cv-msg"></span></div>
+          <div id="cvStage" class="cv-stage"></div>
+        </div>
       </div>
     </div>
 

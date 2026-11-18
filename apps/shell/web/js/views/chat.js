@@ -16,6 +16,7 @@ import { loadUsage } from './usage.js';
 import { loadEvents } from './events.js';
 import { loadRuntime } from './runtime.js';
 import { loadChannels } from './channels.js';
+import { initCanvas, loadCanvas } from './canvas.js';
 import { connect, enqueue, sendStop } from '../ws.js';
 
 /* ===== 视图切换 ===== */
@@ -23,15 +24,16 @@ export function switchView(name){
   // 终端是聊天内的抽屉，不属于主视图切换；任何主视图切换都收起它
   const vt=document.getElementById('viewTerm');
   if(vt)vt.classList.remove('active');
-  const VIEWS=['Chat','Settings','Files','Library','Apps','Tasks','Memory','Skills','Mcp','Usage','Events','Runtime','Channels'];
+  const VIEWS=['Chat','Settings','Files','Library','Canvas','Apps','Tasks','Memory','Skills','Mcp','Usage','Events','Runtime','Channels'];
   VIEWS.forEach(v=>{const el=document.getElementById('view'+v); if(el)el.classList.toggle('active',v===name);});
-  const _tm={Chat:'Chat',Tasks:'Tasks',Files:'Files',Library:'Library',Apps:'Apps',Settings:'Settings',Memory:'Memory',Skills:'Skills',Mcp:'Mcp',
+  const _tm={Chat:'Chat',Tasks:'Tasks',Files:'Files',Library:'Library',Apps:'Apps',Settings:'Settings',Memory:'Memory',Canvas:'Canvas',Skills:'Skills',Mcp:'Mcp',
     Usage:'Usage',Events:'Events',Runtime:'Runtime',Channels:'Channels'};
   document.querySelectorAll('.tabitem').forEach(t=>t.classList.toggle('on', _tm[name]===t.dataset.v));
   if(name==='Files')loadFiles(els.fileHead.dataset.cwd||'');
   if(name==='Settings')showSettingsMenu();
   if(name==='Tasks')loadTasks();
   if(name==='Memory')loadMemory();
+  if(name==='Canvas'){ initCanvas(); loadCanvas(); }
   // 四个新页：数据都来自已有 /api/*，进页面才拉
   if(name==='Usage')loadUsage();
   if(name==='Events')loadEvents();

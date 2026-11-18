@@ -99,6 +99,9 @@ const orchestrator = createOrchestrator({ models, llm, agents, store, utils, saf
 // 注意：本文件在 src/ 内，配对模块同目录，写 './src/pairing' 会解析成 src/src/pairing 而启动即崩
 const { createPairing } = require('./pairing');
 const pairing = createPairing({ dataDir: config.dataDir });
+const artifacts = createArtifacts({ dataDir: config.dataDir });
+const media = createMedia({ dataDir: config.dataDir });
+const meetings = createMeetings({ dataDir: config.dataDir });
 
 const wsHandler = createWsHandler({ config, store, models, skills, planner, agents, tasks: null, llm, utils, terminal, orchestrator, availability, getBuildVer: () => buildVer, pairing });
 
@@ -135,7 +138,7 @@ const commands = createCommandRegistry({ config, store, storeV2, plugins: plugin
 const mcpScaffold = require('./mcp-scaffold')({ config });
 
 // http-routes 需要 indexHtml + tts + nodes + pluginsHub
-const httpServer = createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, tts: ttsService, nodes, llm, plugins: pluginsHub, availability, pairing, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} } });
+const httpServer = createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, tts: ttsService, nodes, llm, plugins: pluginsHub, availability, pairing, artifacts, media, meetings, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} } });
 wsHandler.setPlugins && wsHandler.setPlugins(pluginsHub);
 
 wsHandler.attachWss(httpServer);
