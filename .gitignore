@@ -47,3 +47,6 @@ Thumbs.db
 # 本地改动备份目录（形如 .bak-20261117-2000）与运行时上传（二维码、图片）
 .bak-*/
 apps/shell/web/uploads/
+
+# WorkBuddy 本地会话数据（不入库）
+.workbuddy/

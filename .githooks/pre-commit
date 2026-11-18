@@ -1,0 +1,16 @@
+#!/usr/bin/env sh
+# Nova 提交门禁：测试红着不许提交。
+#
+# 由来：dev HEAD 上曾长期红着被提交（两个假红外加三个核心机制零测试覆盖）。
+# "红是正常的"一旦成为习惯，真回归就没人看了——所以把门禁挂在绕不过的地方。
+#
+# 安装：git config core.hooksPath .githooks
+# 应急跳过：git commit --no-verify（用之前想清楚为什么红）
+set -e
+cd "$(git rev-parse --show-toplevel)"
+
+echo "[pre-commit] 1/2 语法检查"
+node scripts/check-syntax.js
+
+echo "[pre-commit] 2/2 Node + Python 全量测试"
+npm test

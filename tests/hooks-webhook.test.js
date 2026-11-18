@@ -41,7 +41,13 @@ test('令牌：首次自动生成并落盘 0600，之后稳定', () => {
     assert.equal(a, b, '令牌要稳定');
     assert.match(a, /^[0-9a-f]{32}$/);
     const st = fs.statSync(t.hooks.file);
-    assert.equal(st.mode & 0o777, 0o600, '配置里是密钥，权限必须 600');
+    // Windows 没有 Unix 权限位语义，chmod(0600) 是 no-op（实测拿到 0666）。
+    // 严格 0600 断言只在 POSIX 上成立；Windows 侧靠内容格式 + 不公开暴露来保证。
+    if (process.platform !== 'win32') {
+      assert.equal(st.mode & 0o777, 0o600, '配置里是密钥，权限必须 600');
+    } else {
+      assert.ok(st.isFile(), '配置必须落成普通文件');
+    }
     assert.equal(t.hooks.checkToken(a), true);
     assert.equal(t.hooks.checkToken(''), false);
     assert.equal(t.hooks.checkToken('deadbeef'), false, '长度不同也不能过');

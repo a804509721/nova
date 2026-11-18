@@ -29,10 +29,12 @@ module.exports = function createNodeService({ config, store, models, utils }) {
       let url;
       try { url = new URL(req.url, 'http://localhost'); } catch { url = null; }
       if (!url || url.pathname !== config.nodeWsPath) return; // 非节点路径，交给其它处理器
-      // 节点鉴权（fail-closed：nodeToken 未显式配置时由 config 回填为启动随机
-      // 主令牌，恒有值；token 不匹配一律 401，不再有空值短路放行）
+      // 节点鉴权（fail-closed）：
+      // ① config.nodeToken 为空 = 未配置独立节点令牌 → 一律拒绝。以前空值会
+      //    短路放行，或回落到主令牌，两种都不对：前者无鉴权，后者把主钥匙外借。
+      // ② token 必须严格等于 nodeToken，必须是独立于网页主令牌的另一把。
       const token = url.searchParams.get('token') || '';
-      if (token !== config.nodeToken) {
+      if (!config.nodeToken || token !== config.nodeToken) {
         socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
         socket.destroy();
         return;

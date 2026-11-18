@@ -210,8 +210,15 @@ class AgentRunLoop:
 
         # Token usage tracking
         self.usage = TokenUsage()
+        # 单价统一按 USD / 1M tokens 计价（与 cost_tracker.MODEL_PRICING 同口径）。
+        # cost_per_1k_* 两个旧字段保留仅为兼容外部读取，不再参与算价——它们
+        # 曾把 provider 的 /1M 单价当 /1k 用，算出的成本放大 1000 倍。
         self.cost_per_1k_input: float = 0.0
         self.cost_per_1k_output: float = 0.0
+        self._model_pricing: dict = {"input": 0.0, "output": 0.0}
+        # 单价是否来自真实价目表；否 = 只能用同族兜底估算，账本要标明是估算
+        self.price_known: bool = False
+        self.cost_estimated: bool = False
 
         # Retry settings
         self.max_retries: int = 3
@@ -532,19 +539,28 @@ class AgentRunLoop:
     async def compact_context(self, focus: str | None = None):
         """Force a context compression pass and return its stats."""
         if self._context_compressor is None:
+            # strategy 是 compress() 的参数，不是构造函数参数（构造传它会 TypeError）。
             self._context_compressor = ContextCompressor(
                 provider=self.provider,
-                strategy=CompressionStrategy.SLIDING_WINDOW,
                 context_length=self._context_length,
             )
         try:
-            return await self._context_compressor.compress(
+            # 同 _maybe_compress：只传真实存在的参数；返回的新列表必须写回，
+            # 否则超窗自救会用原样 messages 重发，再撞一次窗。
+            compressed, stats = await self._context_compressor.compress(
                 self.messages,
-                target_ratio=0.5,
-                preserve_recent=10,
+                strategy=CompressionStrategy.SLIDING_WINDOW,
+                focus=focus,
             )
+            if compressed is not None and stats and stats.tokens_after < stats.tokens_before:
+                self.messages = compressed
+                logger.info(
+                    "Manual compaction: %.1f%% reduction (%d → %d tokens)",
+                    stats.reduction_percent, stats.tokens_before, stats.tokens_after,
+                )
+            return stats
         except Exception as e:
-            logger.warning("Manual context compaction failed: %s", e)
+            logger.error("Manual context compaction failed: %s", e)
             return None
 
     def set_messages(self, messages: list[Message]) -> None:
@@ -556,9 +572,9 @@ class AgentRunLoop:
         return self.messages
 
     def get_usage_summary(self) -> dict[str, Any]:
-        """Get token usage summary."""
+        """Get token usage summary (含金额、是否实价、是否为估算)."""
         summary = self.usage.summary()
-        summary["estimated_cost"] = self.estimate_cost()
+        summary.update(self.get_cost_info())
         return summary
 
     def get_state(self) -> dict[str, Any]:
@@ -585,13 +601,49 @@ class AgentRunLoop:
         self._state = AgentState.IDLE
         self._consecutive_errors = 0
 
+    def set_model_pricing(self, model: str) -> None:
+        """按模型名从 cost_tracker 单价表（唯一事实源）装载单价，单位 USD/1M。"""
+        from nova_kernel.core.cost_tracker import _lookup_pricing
+        price = _lookup_pricing(model or "")
+        self._model_pricing = {
+            "input": float(price.get("input", 0.0)),
+            "output": float(price.get("output", 0.0)),
+        }
+        self.price_known = (
+            self._model_pricing["input"] > 0 or self._model_pricing["output"] > 0
+        )
+        self.cost_estimated = not self.price_known
+
     def estimate_cost(self) -> float:
-        """Estimate cost in USD based on token usage."""
-        if not self.cost_per_1k_input and not self.cost_per_1k_output:
-            return 0.0
-        input_cost = (self.usage.input_tokens / 1000) * self.cost_per_1k_input
-        output_cost = (self.usage.output_tokens / 1000) * self.cost_per_1k_output
-        return round(input_cost + output_cost, 6)
+        """按 USD / 1M tokens 口径估算本轮成本。
+
+        以前这里两个单价恒为 0.0（构造时写死、全仓无赋值点），
+        于是 AGENT_END 的 estimated_cost 永远是 0——成本核算整条链路断路。
+        现在单价从 cost_tracker 取；价目表里没有的模型走同族兜底，
+        并置 cost_estimated=True，账本明确区分"实价"与"估算"。
+        """
+        from nova_kernel.core.cost_tracker import _lookup_pricing
+
+        price = self._model_pricing
+        if not self.price_known:
+            fallback = _lookup_pricing("deepseek-chat")
+            price = {
+                "input": float(fallback.get("input", 0.0)),
+                "output": float(fallback.get("output", 0.0)),
+            }
+        cost = (
+            self.usage.input_tokens * price["input"]
+            + self.usage.output_tokens * price["output"]
+        ) / 1_000_000
+        return round(cost, 6)
+
+    def get_cost_info(self) -> dict:
+        """成本三件套：金额 + 是否实价 + 是否为估算。"""
+        return {
+            "estimated_cost": self.estimate_cost(),
+            "price_known": bool(self.price_known),
+            "cost_estimated": bool(self.cost_estimated),
+        }
 
     # ------------------------------------------------------------------
     # Main Loop
@@ -957,6 +1009,8 @@ class AgentRunLoop:
             "messages": len(self.messages),
             "usage": self.usage.summary(),
             "estimated_cost": self.estimate_cost(),
+            "price_known": bool(self.price_known),
+            "cost_estimated": bool(self.cost_estimated),
         })
 
         # === SOUL: Task reflection and experience sedimentation ===
@@ -1060,31 +1114,40 @@ class AgentRunLoop:
         if not self._auto_compress_enabled:
             return
 
-        # Estimate current token usage
-        total_chars = sum(len(m.content) if isinstance(m.content, str) else 0 for m in self.messages)
-        estimated_tokens = total_chars // 4  # rough estimate
+        # 用压缩器自己的精确计数（tiktoken，CJK 2 token/字），不要再用 chars//4：
+        # 中文实际占用是 chars/4 的 8 倍，糙估会导致该压的时候永远不触发。
+        if self._context_compressor is None:
+            # strategy 是 compress() 的参数，不是构造函数参数（构造传它会 TypeError）。
+            self._context_compressor = ContextCompressor(
+                provider=self.provider,
+                context_length=self._context_length,
+            )
+        estimated_tokens = self._context_compressor.estimate_messages_tokens(self.messages)
 
         if estimated_tokens < self._context_length * self._compact_threshold:
             return
 
-        # Need compression
-        if self._context_compressor is None:
-            self._context_compressor = ContextCompressor(
-                provider=self.provider,
-                strategy=CompressionStrategy.SLIDING_WINDOW,
-                context_length=self._context_length,
-            )
-
         try:
-            stats = await self._context_compressor.compress(
+            # 这里以前传了 compress() 不存在的 target_ratio / preserve_recent，
+            # 每次必抛 TypeError 又被 except 吞掉 = 压缩从未真正执行过。
+            # 正确契约只有 (messages, strategy, focus)，且返回的是**新列表**：
+            # 不写回 self.messages，等于压了也白压。
+            compressed, stats = await self._context_compressor.compress(
                 self.messages,
-                target_ratio=0.5,
-                preserve_recent=10,
+                strategy=CompressionStrategy.SLIDING_WINDOW,
             )
-            if stats:
-                logger.info("Compressed context: %.1f%% reduction", stats.reduction_percent)
+            if compressed is not None and stats and stats.tokens_after < stats.tokens_before:
+                self.messages = compressed
+                logger.info(
+                    "Compressed context: %.1f%% reduction (%d → %d tokens)",
+                    stats.reduction_percent, stats.tokens_before, stats.tokens_after,
+                )
+                await self._emit_notice(
+                    "上下文已压缩：%d → %d tokens" % (stats.tokens_before, stats.tokens_after)
+                )
         except Exception as e:
-            logger.warning("Context compression failed: %s", e)
+            # 不再静默：长会话带着超窗 prompt 继续跑，模型会丢掉系统提示却以为自己记得。
+            logger.error("Context compression failed: %s", e)
 
     # ------------------------------------------------------------------
     # Approval

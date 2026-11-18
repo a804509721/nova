@@ -98,18 +98,27 @@ _CAMEL_SPLIT = re.compile(r'(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])')
 
 
 def extract_keywords(text: str, max_keywords: int = 20) -> list[str]:
-    """Extract meaningful keywords from text."""
+    """Extract meaningful keywords from text (ASCII words + CJK).
+
+    以前的实现用 `\\b[a-zA-Z_]\\w{2,}\\b`，只能提出 ASCII 词：纯中文任务的
+    关键词列表恒为空，于是"相似历史经验检索"这个卖点从未真正生效过。
+    这里复用 semantic_memory 的 CJK 分词（不另造一套），单字保留。
+    """
+    from .semantic_memory import _tokenize_cjk
+
     # Split camelCase and snake_case
     text = _CAMEL_SPLIT.sub(" ", text)
     text = text.replace("_", " ")
 
-    tokens = _CODE_TOKENS.findall(text.lower())
-
-    # Count frequencies
     freq: dict[str, int] = {}
-    for t in tokens:
-        if t not in _STOPWORDS and len(t) > 2:
-            freq[t] = freq.get(t, 0) + 1
+    for raw in _tokenize_cjk(text.lower()):
+        t = raw.strip()
+        if not t or t in _STOPWORDS:
+            continue
+        # ASCII 碎片（a / of / in）丢掉；中文单字信息密度高，保留
+        if ord(t[0]) <= 0x2E80 and len(t) <= 2:
+            continue
+        freq[t] = freq.get(t, 0) + 1
 
     # Sort by frequency, take top N
     sorted_tokens = sorted(freq.items(), key=lambda x: x[1], reverse=True)

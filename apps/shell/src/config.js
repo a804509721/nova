@@ -75,8 +75,10 @@ const config = {
 
   // 远程 agent 节点 WS 路径（节点通过该路径连回 Nova，复用主端口）
   nodeWsPath: '/node-ws',
-  // 节点鉴权令牌：默认用主令牌；可用 NOVA_NODE_TOKEN 单独指定
-  nodeToken: process.env.NOVA_NODE_TOKEN || process.env.NOVA_TOKEN || '',
+  // 节点鉴权令牌：必须显式配置 NOVA_NODE_TOKEN，**不回落到主令牌**。
+  // 一枚令牌同时能开网页、终端、文件、重启和节点派单，等于没有边界；
+  // 未配置时节点通道整体关闭（fail-closed），而不是悄悄借主令牌。
+  nodeToken: process.env.NOVA_NODE_TOKEN || '',
 
   // 鉴权令牌：环境变量优先，否则持久化到 data/.auth-token（见 authTokenFrom）。
   // 注入前端 __NOVA_TOKEN__ 模板标记；只在 loopback 请求时注入。
@@ -148,11 +150,11 @@ const config = {
   },
 };
 
-// 节点令牌 fail-closed：此前 nodeToken 允许空值，而 node-service 的
-// `if (config.nodeToken && ...)` 在空串时短路 = 无鉴权直接放行，与主入口
-// 强 token 不对称。未显式配置时回落到本次启动的随机主令牌——远程节点
-// 要接入，必须显式设置 NOVA_TOKEN 或 NOVA_NODE_TOKEN。
-if (!config.nodeToken) config.nodeToken = config.authToken;
+// 节点令牌 fail-closed：此前未配置时会回落到主令牌，等于把"能开所有门的主钥匙"
+// 复制一把给远程节点。现在不允许回落——未配置就整体关闭节点通道。
+if (!config.nodeToken) {
+  console.warn('[config] 未配置 NOVA_NODE_TOKEN：远程节点通道已关闭（不再借用主令牌）');
+}
 
 // 网页端鉴权令牌：环境变量优先，否则**持久化**到 data/.auth-token。
 //

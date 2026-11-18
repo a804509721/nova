@@ -441,6 +441,12 @@ class ACPServer:
             workspace=self.workspace,
         )
         agent = AgentRunLoop(provider, self._tools, event_bus, memory, config)
+        # 从 cost_tracker 单价表装载本模型单价（USD/1M）。不装载的话会走同族兜底
+        # 估算并标 cost_estimated=True——总之不再是恒 0。
+        try:
+            agent.set_model_pricing(config.model)
+        except Exception as _e:
+            logger.warning("装载模型单价失败（成本将按同族估算）：%s", _e)
         if event_sink is not None:
             agent.set_event_callback(event_sink)
         # 审批模式：all=全部工具调用都询问；danger=命中关键词或工具要求 always 才询问

@@ -132,6 +132,10 @@ class SemanticMemoryIndex:
             max_features=5000,
             ngram_range=(1, 2),
             sublinear_tf=True,
+            # 默认 token_pattern 是 (?u)\b\w\w+\b —— 要求至少两个字符，
+            # 会把 _tokenize_cjk 产出的中文单字全部滤掉，导致 fit_transform
+            # 抛 ValueError 被吞成 vectorizer=None，中文查询恒空。
+            token_pattern=r"(?u)\b\w+\b",
         )
         try:
             self._tfidf_matrix = self._vectorizer.fit_transform(texts)

@@ -27,6 +27,11 @@ const {
   resolveBin, spawnTool, buildHermesArgv, writeQueryFile,
   parseHermesEvent, splitLines, buildCodexArgv, explainSpawnError,
 } = require('./lib/streams');
+const { buildChildEnv } = require('./lib/child-env');
+
+// agent 子进程只拿白名单环境变量。process.env 里有 NOVA_TOKEN（主令牌），
+// 全量继承 = 模型一条 `echo $NOVA_TOKEN` 就能提权。见 lib/child-env.js。
+const agentEnv = () => buildChildEnv(process.env, process.env.NODE_ALLOWED_ENV);
 
 const NOVA_CENTER_URL = process.env.NOVA_CENTER_URL || ('ws://127.0.0.1:' + (process.env.NOVA_PORT || '53888') + '/node-ws');
 const NOVA_TOKEN = process.env.NOVA_TOKEN || '';
@@ -91,7 +96,7 @@ function runHermes(prompt, model, onDelta, onTool, onToolCall, onDone) {
       model: model || undefined,
       source: 'nova-node',
     });
-    proc = spawnTool(exe, args, { cwd: WORKDIR, env: process.env });
+    proc = spawnTool(exe, args, { cwd: WORKDIR, env: agentEnv() });
   } catch (e) {
     onTool('✗ ' + explainSpawnError('hermes', e));
     finish(-1);
@@ -157,7 +162,7 @@ function runCodex(prompt, model, onDelta, onTool, onToolCall, onDone) {
       network: process.env.NOVA_CODEX_NET !== '0',
       prompt,
     });
-    proc = spawnTool(exe, args, { cwd: WORKDIR, env: process.env });
+    proc = spawnTool(exe, args, { cwd: WORKDIR, env: agentEnv() });
   } catch (e) {
     onTool('✗ ' + explainSpawnError('codex', e));
     finish(-1);
@@ -233,7 +238,7 @@ function runOpenclaw(prompt, model, onDelta, onTool, onToolCall, onDone) {
   const args = ['agent', 'exec', '--json', '--cwd', WORKDIR, String(prompt || '')];
   let proc;
   try {
-    proc = spawnTool(resolveBin(OPENCLAW_BIN), args, { cwd: WORKDIR, env: process.env });
+    proc = spawnTool(resolveBin(OPENCLAW_BIN), args, { cwd: WORKDIR, env: agentEnv() });
   } catch (e) {
     onTool('✗ ' + explainSpawnError('openclaw', e));
     finish(-1);

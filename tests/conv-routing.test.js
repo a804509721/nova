@@ -65,9 +65,15 @@ test('首屏会话：不被更新最频繁的微信会话顶掉', async () => {
 });
 
 test('前端接线：start / 编排 start / done 都过 isForeignRun，首屏不再直接取 list[0]', () => {
-  // 注释里就写着这行旧代码（说明故障原因），比对前先剥掉注释，只认真正执行的代码
-  const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').split('\n')
-    .map((l) => l.replace(/\/\/.*$/, '')).join('\n');
+  // 注释里就写着这行旧代码（说明故障原因），比对前先剥掉注释，只认真正执行的代码。
+  // 注意：ws.js 在 Windows 上是 CRLF，JS 正则的 `.` 不匹配 \r，
+  // 所以必须先把换行统一成 \n，并用 [^\r\n]* 而不是 .* —— 否则注释剥不干净，
+  // 注释里那句「之前这里无条件 state.currentConv=m.convId」会被当成真代码命中（假红）。
+  const strip = (s) => s.replace(/\r\n?/g, '\n')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .map((l) => l.replace(/\/\/[^\r\n]*/g, ''))
+    .join('\n');
   const ws = strip(fs.readFileSync(path.join(WEB, 'ws.js'), 'utf8'));
   const conv = strip(fs.readFileSync(path.join(WEB, 'views', 'conv.js'), 'utf8'));
 
