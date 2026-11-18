@@ -56,6 +56,7 @@ SUMMARY_PREFIX = (
 
 # Precise token counting via tiktoken (with CJK-aware fallback)
 from nova_kernel.core.token_counter import count_tokens, count_message_tokens
+from nova_kernel.core.tool_summary import summarize_tool_output
 
 # Placeholder when pruning old tool results
 _PRUNED_TOOL_PLACEHOLDER = "[Old tool output cleared to save context space]"
@@ -97,10 +98,12 @@ def prune_old_tool_results(
         text = m.content
         if len(text) <= keep_chars:
             continue
-        head = text[:keep_chars].replace("\n", " ⏎ ").strip()
         name = m.name or "tool"
+        # 按工具名摘要，而不是截头：read_file 要留行数、terminal 要留退出码、
+        # search_files 要留命中数与文件列表——这些才是"下次还用得上"的信息。
+        summary = summarize_tool_output(name, text)
         m.content = (
-            f"{PRUNED_MARK} {name} 输出已折叠：{head}…"
+            f"{PRUNED_MARK} {name}：{summary}"
             f"（原文 {len(text):,} 字；需要细节就重新调用工具）"
         )
         m.metadata["pruned_chars"] = len(text)
