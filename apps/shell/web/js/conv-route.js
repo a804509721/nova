@@ -25,7 +25,11 @@ export function isForeignRun(ev, currentConv) {
 export function pickInitialConv(list, savedId) {
   if (!Array.isArray(list) || !list.length) return null;
   const saved = savedId == null ? '' : String(savedId);
-  if (saved && list.some((c) => c && c.id === saved)) return saved;
+  // 记忆里的会话如果是「渠道会话」（微信等），不自动恢复：渠道对话有自己的入口，
+  // 自动打开一次旧副本就再也找不回现场了（2026-11-18 实况：刷新后停在 141 条的旧微信会话，
+  // 计划卡片当然是 0/0，看起来像"计划不动了"）。
+  const savedConv = saved ? list.find((c) => c && c.id === saved) : null;
+  if (savedConv && !savedConv.channel) return saved;
   const own = list.find((c) => c && !c.channel);
   return (own || list[0]).id;
 }

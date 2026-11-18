@@ -57,6 +57,8 @@ test('首屏会话：不被更新最频繁的微信会话顶掉', async () => {
   assert.equal(pickInitialConv(list, ''), 'web1', '没有记忆时应选最近的网页会话');
   assert.equal(pickInitialConv(list, 'web2'), 'web2', '有记忆时应回到上次打开的会话');
   assert.equal(pickInitialConv(list, 'gone'), 'web1', '记忆里的会话已被删除，退回网页会话');
+  assert.equal(pickInitialConv(list, 'wx1'), 'web1',
+    '记忆里是渠道会话（微信）时不自动恢复：否则一刷新就停在旧副本上，计划卡片看起来「不动」');
   assert.equal(pickInitialConv([{ id: 'wx1', channel: 'weixin' }], ''), 'wx1', '只有渠道会话时也不能空着');
   assert.equal(pickInitialConv([], ''), null);
   assert.equal(pickInitialConv(null, 'x'), null);
