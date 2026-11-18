@@ -83,11 +83,10 @@ const storeV2 = createStoreV2({ store, config, models });
 const agents = createAgentService({ config, store, storeV2, models, skills, utils, nodeService: nodes, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} }, getLiveWs: () => { try { return wsHandler.getLiveWs(); } catch { return null; } } });
 const terminal = terminalService(config);
 
-// 执行器可用性探测：路由前过滤掉没装的 agent。
-// 不这么做的话，「看下桌面文件」这类命中运维关键词的请求会被派给未安装的 hermes，
-// 用户只看到一行 spawn ENOENT，任务直接死掉。
+// 执行器可用性探测：路由前过滤掉不通的执行器。
+// 不这么做的话，请求会被派给一条不通的路，用户只看到一行 spawn ENOENT。
 const createAgentAvailability = require('./agent-availability');
-const availability = createAgentAvailability({ config, utils, nodeService: nodes });
+const availability = createAgentAvailability({ config, nodeService: nodes });
 
 // wsHandler 需要 agents；tasks 插件需要 broadcast（wsHandler 提供）→ 先建 wsHandler，
 // 但 wsHandler 又要 planner/orchestrator（由插件化的核心服务提供）…
@@ -141,7 +140,10 @@ nodes.attach(httpServer);
 httpServer.listen(config.listenPort, config.listenHost, () => {
   console.log(`[nova] Nova 工作台已启动 at http://${config.listenHost}:${config.listenPort}`);
   console.log(`[nova] 模型池: ${models.listPublic().map(m => m.id).join(', ')}`);
-  console.log(`[nova] agent: codex=${config.codexBin} hermes=${config.hermesBin}`);
+  // 只报真实存在的两条路。原来这里打印 codex=/hermes= 的 bin 路径，
+  // 那两条执行路径已经删了，日志再提它们等于每天在启动日志里说谎。
+  console.log(`[nova] 执行器: nova-kernel（本地内核）+ node（远程节点，${process.env.NOVA_NODE_TOKEN ? '已配置令牌' : '未配置令牌/通道关闭'}）`);
+
   // 预热可用性缓存（异步，不挡启动）：之后路由才能同步判断该派给谁
   availability.warm().then(s => {
     for (const [id, v] of Object.entries(s)) {

@@ -22,31 +22,6 @@ function cryptoRandom(n) {
   return crypto.randomBytes(n).toString('hex');
 }
 
-// codex 可执行文件探测。
-// 旧默认值写死 ~/.npm-global/bin/codex（POSIX 风格），Windows 上这个路径不存在，
-// 于是 codex 通道永远 ENOENT。按平台把可能位置列全，取第一个真实存在的。
-function resolveCodexBin() {
-  if (process.env.CODEX_BIN) return process.env.CODEX_BIN;
-  const home = os.homedir();
-  const cands = process.platform === 'win32'
-    ? [
-        path.join(home, '.npm-global', 'bin', 'codex.cmd'),
-        path.join(process.env.APPDATA || '', 'npm', 'codex.cmd'),
-        path.join(home, '.codex', '.sandbox-bin', 'codex.exe'),
-        path.join(home, '.cargo', 'bin', 'codex.exe'),
-      ]
-    : [
-        path.join(home, '.npm-global', 'bin', 'codex'),
-        '/usr/local/bin/codex',
-        '/opt/homebrew/bin/codex',
-        path.join(home, '.cargo', 'bin', 'codex'),
-      ];
-  for (const p of cands) {
-    try { if (fs.statSync(p).isFile()) return p; } catch {}
-  }
-  return process.platform === 'win32' ? 'codex.cmd' : 'codex';
-}
-
 // 密钥默认只放进内存表，不注入 process.env —— 否则外壳 spawn 的内核、
 // 以及内核再 spawn 的任意 shell 命令都会继承到全部模型 API key。
 // 确实需要全局环境变量时显式设 NOVA_LOAD_ENV_FILE=1。
@@ -95,16 +70,9 @@ const config = {
   // 审批等待上限；不再是写死的 120s 硬拒绝
   approvalTimeoutMs: Number(process.env.NOVA_APPROVAL_TIMEOUT_MS) || 10 * 60 * 1000,
 
-  // agent 二进制
-  codexBin: resolveCodexBin(),
-  hermesBin: process.env.HERMES_BIN || 'hermes',
-  dshBin: process.env.DSH_BIN || 'dsh',
-  // codex 沙箱模式：read-only / workspace-write / danger-full-access / off（off=旧行为，全关沙箱）
-  // 默认 workspace-write：OS 级沙箱把写盘圈禁在工作区内，堵住危险命令闸 SIGSTOP
-  // 滞后窗口（item.started 后命令已启动）期间对宿主的破坏面
-  codexSandbox: process.env.NOVA_CODEX_SANDBOX || 'workspace-write',
-  // codex 沙箱内是否放行网络（workspace-write 默认禁网会挡掉 npm/pip 等，默认放开）
-  codexSandboxNet: process.env.NOVA_CODEX_NET !== '0',
+  // 本机只剩两条执行路径：nova-kernel（本地内核）与 node（远程节点派单）。
+  // codex / hermes / dsh 的 bin、沙箱开关与默认值已随执行器一起删除——
+  // 留着这些字段只会让启动日志和可用性探测继续指向不存在的路。
   // nova-kernel 执行器（仓库自带 Python 内核，ACP stdio）。
   // 入口解析交给 kernel-entry：.venv 的 nova-acp.exe 垫片在部分环境里
   // "存在但执行被拒"，直接用会变成"装好了却一用就 WinError 5"。

@@ -1,15 +1,18 @@
 // ============================================================
 // Nova — 执行器可用性探测
-// 解决的问题：planner 只按关键词判断"该谁干"，从不看那个 agent 到底装没装。
-// 这台机器上 hermes 没安装，凡是命中"查看/检查/运维"的任务都会被派给它，
-// 用户看到的只是一行 `spawn /bin/sh ENOENT`，任务直接死掉，也没有降级。
+// 解决的问题：路由只按关键词判断"该谁干"，从不看那条路到底通不通。
+// 用户看到的只是一行 `spawn ENOENT`，任务直接死掉，也没有降级。
+//
+// 现在只剩两条路要探：nova-kernel（本地内核）与 node（远程节点）。
+// codex / hermes / dsh 的探测分支已随执行器一起删除——探测一个不存在的
+// 执行器，只会让它永远"不可用"，从而把路由逼到别的分支上。
 //
 // 做法：带缓存的轻量握手（--version），路由前把不可用的执行器过滤掉。
 // 缓存 60s，避免每条消息都起子进程；进程退出码/输出只作"存在性"判断。
 // ============================================================
 const fs = require('fs');
 
-module.exports = function createAgentAvailability({ config, utils, nodeService }) {
+module.exports = function createAgentAvailability({ config, nodeService }) {
   const TTL = Number(process.env.NOVA_AGENT_PROBE_TTL_MS) || 60 * 1000;
   const cache = new Map(); // id -> { ok, version, reason, at }
   const inflight = new Map();
@@ -44,16 +47,7 @@ module.exports = function createAgentAvailability({ config, utils, nodeService }
       let res;
       if (id === 'nova-kernel') res = kernelReady();
       else if (id === 'node') res = remoteNodeReady();
-      else if (id === 'dsh') {
-        res = process.env.DSH_AGENT_URL
-          ? { ok: true, version: process.env.DSH_AGENT_URL }
-          : { ok: false, reason: '未配置 DSH_AGENT_URL' };
-      } else {
-        const bin = id === 'codex' ? config.codexBin : id === 'hermes' ? config.hermesBin : '';
-        res = bin
-          ? await utils.probeBin(bin, ['--version'], 8000)
-          : { ok: false, reason: '未知执行器' };
-      }
+      else res = { ok: false, reason: '未知执行器（本机只有 nova-kernel 与 node 两条路）' };
       const out = { ...res, at: Date.now() };
       cache.set(id, out);
       inflight.delete(id);
@@ -74,8 +68,8 @@ module.exports = function createAgentAvailability({ config, utils, nodeService }
   }
 
   // 预热所有已知执行器（启动时调用，不阻塞主流程）
-  // 并行探测：串行的话 5 个执行器各有 8s 超时，最坏会拖 40s 才建好缓存
-  async function warm(ids = ['nova-kernel', 'codex', 'hermes', 'dsh', 'node']) {
+  // 并行探测：串行的话每条路各有 8s 超时，最坏会拖很久才建好缓存
+  async function warm(ids = ['nova-kernel', 'node']) {
     const results = await Promise.all(ids.map(async id => {
       try { return [id, await probe(id)]; }
       catch (e) { return [id, { ok: false, reason: e.message, at: Date.now() }]; }

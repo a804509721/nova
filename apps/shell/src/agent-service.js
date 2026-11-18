@@ -237,7 +237,7 @@ module.exports = function createAgentService({ config, store, models, skills, ut
   1. 消息明确提到了你的名字、或在点你（如"xxx收到请回复"）；
   2. 消息内容只有你能处理（如点名要你执行的编码任务、专属能力）；
   3. 你确实有实质性的补充/看法，值得说一句。
-判断依据：如果用户在消息里点名了其他 agent（如"codex 收到请回复""让 dsh 干这个"），那你不是被点的那个，就不要插话。
+判断依据：如果用户在消息里点名了其他成员（如"XX 收到请回复""让 YY 干这个"），那你不是被点的那个，就不要插话。
 【适合回应】就自然简短地说 1-2 句。
 【不适合回应】只回复这一行：——无需我参与——
 绝对不要复述别人，不要强行凑话。用户消息：${prompt}`;
@@ -286,8 +286,9 @@ module.exports = function createAgentService({ config, store, models, skills, ut
   function findSummarizer(execs, prompt) {
     if (!execs || !execs.length) return null;
     for (const mc of execs) { if (isAddressedTo(mc, prompt)) return mc; }
-    const pref = execs.find(mc => String(mc.id || mc.name || '').toLowerCase().includes('hermes'));
-    return pref || execs[0];
+    // 原来这里优先挑"名字里含 hermes"的成员当汇总者——那个执行器已经删了，
+    // 留着这行只会在用户的模型池里偏心一个已不存在的东西。按顺序取第一个。
+    return execs[0];
   }
 
   // ===== 运行中任务追踪（看板 + 取消） =====
@@ -508,7 +509,7 @@ module.exports = function createAgentService({ config, store, models, skills, ut
       }, APPROVAL_TIMEOUT_MS);
     });
   }
-  // 并发锁：同一会话同时只允许一条任务在跑，避免抢同一 codex 会话导致上下文错乱
+  // 并发锁：同一会话同时只允许一条任务在跑，否则两轮 run 会抢同一份内核会话上下文
   const runningConvs = new Set();
   // 排队语义：同一会话在跑时，新消息入队、等当前 run 收尾后自动接力，不再直接丢弃。
   // 丢弃在手机/微信上尤其致命——用户发完就锁屏，回来只看到"上一条任务还没跑完"，内容永久丢。
@@ -844,7 +845,7 @@ function startRun(ws, modelCfg, prompt, convId, images) {
     }
     // 兜底：任何适配器在**同步阶段**抛错（起进程 EPERM、参数拼错、依赖缺失……）
     // 都只能让这一个 run 失败，不能带走整个工作台进程。
-    // 实测踩到过：沙箱里点一下 codex，spawn 同步抛 EPERM，服务直接退出。
+    // 实测踩到过：受限环境里起子进程，spawn 同步抛 EPERM，服务直接退出。
     let proc;
     try {
       proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler, askHandler, thinkingCb, diffDir, images);
