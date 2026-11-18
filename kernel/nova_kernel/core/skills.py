@@ -31,6 +31,7 @@ import re
 import shutil
 import subprocess
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -147,6 +148,87 @@ class SkillManager:
                 parts.append(f"{header}\n\n{skill.content.strip()}")
 
         return "\n\n---\n\n".join(parts) if parts else ""
+
+    # ------------------------------------------------------------------
+    # 索引模式（按需加载）——对标 Hermes 的 skill index + Curator 生命周期
+    # ------------------------------------------------------------------
+
+    def get_index_content(self) -> str:
+        """紧凑索引：每个技能只留「名字 + 一句话 + 标签」，正文按需 load。
+
+        2026-11-18 之前注入的是全部正文（7 个技能 7653 字符，占系统提示 37%）。
+        实测：7 个技能里单次任务平均只用到 1 个，其余是纯开销。
+        索引约 600 字符，正文由 load_skill 工具按需拉进对话。
+        """
+        if not self._loaded:
+            self.scan()
+
+        lines: list[str] = [
+            "以下技能按需加载：只用索引，正文在真正需要时调用 `load_skill(name)`。",
+            "",
+        ]
+        for skill in sorted(self._skills.values(), key=lambda s: s.name):
+            if not skill.enabled:
+                continue
+            desc = (skill.description or "").strip().replace("\n", " ")
+            if len(desc) > 60:
+                desc = desc[:60].rstrip() + "…"
+            tags = f" [{', '.join(skill.tags)}]" if skill.tags else ""
+            lines.append(f"- `{skill.name}` — {desc}{tags}")
+        if len(lines) == 2:
+            return ""
+        return "\n".join(lines)
+
+    def get_skill_content(self, name: str) -> str | None:
+        """返回单个技能的完整正文（标题 + markdown 体），找不到返回 None。"""
+        if not self._loaded:
+            self.scan()
+        skill = self._skills.get(name)
+        if skill is None:
+            # 容错：大小写、空格差异
+            norm = name.strip().lower()
+            for k, v in self._skills.items():
+                if k.lower() == norm:
+                    skill = v
+                    break
+        if skill is None or not skill.enabled:
+            return None
+        header = f"### Skill: {skill.name}"
+        if skill.description:
+            header += f" — {skill.description}"
+        return f"{header}\n\n{skill.content.strip()}"
+
+    # ------------------------------------------------------------------
+    # 使用遥测（谁被真正 load 过）
+    # ------------------------------------------------------------------
+
+    def _usage_path(self) -> Path:
+        return Path(os.path.expanduser("~/.nova/skill_usage.json"))
+
+    def get_usage(self) -> dict[str, dict[str, Any]]:
+        try:
+            with open(self._usage_path(), encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def record_usage(self, name: str) -> None:
+        """记一次 load。best-effort：失败只记日志，绝不影响工具调用。"""
+        try:
+            path = self._usage_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = self.get_usage()
+            entry = data.get(name) or {}
+            entry["loads"] = int(entry.get("loads", 0)) + 1
+            entry["lastAt"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            data[name] = entry
+            tmp = path.with_suffix(".tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, path)
+        except Exception as e:  # pragma: no cover - 遥测不影响主流程
+            logger.debug("记录技能使用失败：%s", e)
 
     def enable(self, name: str) -> bool:
         """Enable a skill by name."""

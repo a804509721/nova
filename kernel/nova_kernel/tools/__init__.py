@@ -35,6 +35,7 @@ from nova_kernel.tools.checkpoint_tools import CheckpointTool, RollbackTool
 from nova_kernel.tools.memory_tool import RememberTool
 from nova_kernel.tools.ssh_tool import SSHTool
 from nova_kernel.tools.load_tools_tool import LoadToolsTool
+from nova_kernel.tools.skill_tool import LoadSkillTool
 from nova_kernel.tools.image_tool import GenerateImageTool
 
 __all__ = [
@@ -71,6 +72,8 @@ __all__ = [
     "SSHTool",
     # Tool loading (Tool Search 简化版)
     "LoadToolsTool",
+    # Skill loading (Skill Search：索引常驻、正文按需)
+    "LoadSkillTool",
     "GenerateImageTool",
     # Web
     "WebSearchTool",

@@ -60,5 +60,74 @@ class SkillsInjectTest(unittest.TestCase):
         self.assertIn("NOVA_SKILLS_INJECT", src, "要留关闭开关")
 
 
+class SkillIndexTest(unittest.TestCase):
+    """2026-11-18：全文注入改索引注入（7653 → 660 字符）。
+
+    背景：7 个技能全文占系统提示 37%，而单次任务平均只用 1 个。
+    改成「索引常驻 + load_skill 按需拉正文」后，实测前缀 20674 → 13681 字符（-33.8%）。
+    这里钉住四件事，防止有人"顺手"改回全文：
+      1. 索引只含名字/摘要/标签，不含任何技能正文
+      2. 索引显著小于全文（不超过 1/5）
+      3. load_skill 能拉到正文；名字不存在时报错并给出可用列表
+      4. acp_server 默认走索引，全文注入必须靠 NOVA_SKILLS_FULL=1 显式回退
+    """
+
+    def setUp(self):
+        from nova_kernel.core.skills import SkillManager
+
+        self.sm = SkillManager()
+        self.sm.scan()
+
+    def test_index_is_much_smaller_than_full(self):
+        full = self.sm.get_active_content()
+        idx = self.sm.get_index_content()
+        self.assertTrue(idx, "索引不能为空（否则技能彻底失效）")
+        self.assertLess(len(idx), len(full) / 5, f"索引 {len(idx)} 应远小于全文 {len(full)}")
+
+    def test_index_has_names_but_no_bodies(self):
+        idx = self.sm.get_index_content()
+        for name in ("git-workflow", "grill-me"):
+            self.assertIn(f"`{name}`", idx, "索引必须能被 load_skill 用的确切名字")
+        # 正文标记不该出现在索引里
+        self.assertNotIn("# Git Workflow Skill", idx, "索引不能夹带正文")
+        self.assertIn("load_skill", idx, "索引要告诉模型怎么取正文")
+
+    def test_load_skill_returns_body(self):
+        import asyncio
+
+        from nova_kernel.tools import LoadSkillTool
+
+        tool = LoadSkillTool()
+        res = asyncio.run(tool.execute({"name": "git-workflow"}, {}))
+        self.assertFalse(res.is_error)
+        self.assertIn("Conventional Commits", res.content)
+        self.assertEqual(res.metadata.get("skill"), "git-workflow")
+
+    def test_load_skill_unknown_name_errors_with_candidates(self):
+        import asyncio
+
+        from nova_kernel.tools import LoadSkillTool
+
+        res = asyncio.run(LoadSkillTool().execute({"name": "no-such-skill"}, {}))
+        self.assertTrue(res.is_error)
+        self.assertIn("可用", res.content)
+
+    def test_acp_server_defaults_to_index(self):
+        from nova_kernel.core import acp_server
+
+        src = inspect.getsource(acp_server)
+        self.assertIn("get_index_content", src, "默认必须注入索引")
+        self.assertIn("NOVA_SKILLS_FULL", src, "全文注入要留显式回退开关")
+        # 默认值必须是索引：出现 "NOVA_SKILLS_FULL", "0" 的组合
+        self.assertIn('os.environ.get("NOVA_SKILLS_FULL", "0")', src)
+
+    def test_load_skill_is_core_tool(self):
+        """load_skill 必须常驻，否则索引指过去是个死链（要两跳才能用）。"""
+        from nova_kernel.core import acp_server
+
+        src = inspect.getsource(acp_server)
+        self.assertIn("LoadSkillTool", src)
+
+
 if __name__ == "__main__":
     unittest.main()

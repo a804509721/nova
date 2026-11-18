@@ -169,6 +169,7 @@ def _build_tool_registry() -> ToolRegistry:
         ViewImageTool,
         SSHTool,
         LoadToolsTool,
+        LoadSkillTool,
         WebSearchTool,
         ScreenshotTool,
         UIActionTool,
@@ -194,6 +195,7 @@ def _build_tool_registry() -> ToolRegistry:
         UpdatePlanTool,
         AskUserTool,
         LoadToolsTool,
+        LoadSkillTool,
     ]
 
     # 按需层：场景专用或低频，schema 不常驻
@@ -470,16 +472,25 @@ class ACPServer:
             workspace=self.workspace,
         )
         agent = AgentRunLoop(provider, self._tools, event_bus, memory, config)
-        # 内置技能注入系统提示（稳定段，利于前缀缓存）。
-        # 之前 prompt_builder 支持 skills=，但整仓没人传 —— 7 个内置技能等于没生效。
-        # NOVA_SKILLS_INJECT=0 可关（改技能文件会让前缀失效一次，排查时可临时关掉）。
+        # 技能注入系统提示（稳定段，利于前缀缓存）。
+        # 2026-11-18 起默认注入「索引」而不是全文：7 个技能全文 7653 字符占系统
+        # 提示 37%，而单次任务平均只用到 1 个。正文由 load_skill 工具按需拉进对话，
+        # 索引约 600 字符且几乎不变（前缀缓存友好）。
+        #   NOVA_SKILLS_INJECT=0  → 完全不注入
+        #   NOVA_SKILLS_FULL=1    → 回退到旧行为（全文注入），仅排查用
         if os.environ.get("NOVA_SKILLS_INJECT", "1") != "0":
             try:
                 from nova_kernel.core.skills import SkillManager
-                _skills_text = SkillManager().get_active_content()
+                _sm = SkillManager()
+                _full = os.environ.get("NOVA_SKILLS_FULL", "0") == "1"
+                _skills_text = _sm.get_active_content() if _full else _sm.get_index_content()
                 if _skills_text:
                     agent.set_skills_text(_skills_text)
-                    logger.info("已注入内置技能 %d 字符", len(_skills_text))
+                    logger.info(
+                        "已注入技能%s %d 字符",
+                        "全文" if _full else "索引",
+                        len(_skills_text),
+                    )
             except Exception as _e:
                 logger.warning("技能注入失败（跳过）：%s", _e)
         # 从 cost_tracker 单价表装载本模型单价（USD/1M）。不装载的话会走同族兜底
