@@ -353,6 +353,20 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
 
     // ===== 插件管理 API（列表 + 启停）=====
     if (urlPath === '/api/plugins' && method === 'GET') { json(res, 200, plugins ? plugins.list() : []); return; }
+    // 插件状态：加载了哪些、从哪个目录、失败明细（坏插件只在这里留一条，不影响启动）
+    if (urlPath === '/api/plugins/status' && method === 'GET') {
+      json(res, 200, plugins ? plugins.status() : { loaded: [], failures: [] }); return;
+    }
+    // 生成插件骨架到 ~/.nova/plugins/<name>，生成后 POST /api/plugins/reload 即热载
+    if (urlPath === '/api/plugins/scaffold' && method === 'POST') {
+      if (!plugins) { json(res, 500, { error: '插件系统未就绪' }); return; }
+      const b = await readBody(req);
+      try {
+        const r = plugins.scaffold(b && b.name, { overwrite: !!(b && b.overwrite) });
+        json(res, 200, { ok: true, ...r, note: 'POST /api/plugins/reload 后生效' });
+      } catch (e) { json(res, 400, { ok: false, error: e.message }); }
+      return;
+    }
     if (urlPath.startsWith('/api/plugins/') && method === 'POST') {
       const name = urlPath.split('/')[3];
       const b = await readBody(req);

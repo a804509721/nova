@@ -26,6 +26,33 @@
 // ============================================================
 const fs = require('fs');
 const path = require('path');
+const sdk = require('./plugin-sdk');
+
+// 进程级单例护栏：多个 loader 实例共用一套 handler，每个只给自己目录下的事件记账
+const guard = { installed: false, entries: [] };
+function installProcessGuard(dirsFn, record) {
+  if (!guard.entries.some(e => e.dirsFn === dirsFn)) guard.entries.push({ dirsFn, record });
+  if (guard.installed) return;
+  guard.installed = true;
+  const handle = (kind) => (err) => {
+    const stack = (err && err.stack) || String(err);
+    const msg = `${kind}: ${err && err.message ? err.message : err}`;
+    let matched = false;
+    for (const e of guard.entries) {
+      let dirs = [];
+      try { dirs = e.dirsFn() || []; } catch {}
+      if (!sdk.classifyCrash(stack, dirs)) continue;
+      matched = true;
+      e.record(sdk.classifyCrash(stack, dirs).name, 'runtime', msg);
+    }
+    if (!matched) {
+      console.error(`[plugins] ${kind}（非插件代码，保持原行为）:`, err);
+      process.exitCode = 1;
+    }
+  };
+  process.on('uncaughtException', handle('uncaughtException'));
+  process.on('unhandledRejection', handle('unhandledRejection'));
+}
 
 function createPluginLoader(core) {
   const registry = {};      // name -> init 返回的 api
@@ -68,54 +95,141 @@ function createPluginLoader(core) {
     }
   }
 
-  function loadAll() {
-    const dir = path.join(__dirname, '..', 'plugins');
-    let names = [];
-    try { names = fs.readdirSync(dir).filter(n => !n.startsWith('.')); } catch { return; }
+  // ---- 失败账本：坏插件只在这里留一条，不影响其它插件和工作台启动 ----
+  const failures = [];   // { name, stage, error, at }
+  let rootsCache = [];
 
-    const manifests = [];
-    for (const name of names) {
-      const entry = path.join(dir, name, 'index.js');
-      if (!fs.existsSync(entry)) continue;
-      if (!isEnabled(name)) { console.log(`[plugins] ${name} 已禁用，跳过`); continue; }
-      try {
-        const manifest = require(entry);
-        manifest.name = manifest.name || name;
-        manifests.push(manifest);
-      } catch (e) {
-        console.log(`[plugins] ${name} 加载失败: ${e.message}`);
+  function recordFailure(name, stage, err) {
+    const msg = (err && (err.message || String(err))) || '未知错误';
+    failures.push({ name, stage, error: msg, at: new Date().toISOString() });
+    console.log(`[plugins] ✗ ${name} ${stage} 失败: ${msg}`);
+  }
+
+  // ---- 崩溃护栏 ----
+  // 插件在定时器/回调里抛出没人接的异常，Node 默认会杀掉整个进程——那就是"一个坏插件拖垮工作台"。
+  // 只拦"栈里出现插件目录"的错误：记进失败账本，进程继续跑；核心代码的错误照旧标记失败退出（不掩盖 bug）。
+  function installCrashGuard() {
+    return installProcessGuard(() => sdk.pluginRoots(core.config).map(r => r.dir), recordFailure);
+  }
+
+  function status() {
+    return {
+      roots: sdk.pluginRoots(core.config),
+      loaded: plugins.map(p => ({ name: p.name, version: p.version, desc: p.desc, kind: p.kind, dir: p.dir })),
+      routes: routeTable.length,
+      failures: failures.slice(),
+    };
+  }
+
+  function scaffold(name, opts = {}) {
+    return sdk.scaffold(name, { config: core.config, ...opts });
+  }
+
+  // 扫描所有根目录：仓内 → 用户目录（同名时用户目录覆盖仓内，方便改别人的插件）
+  function scan() {
+    const roots = sdk.pluginRoots(core.config);
+    rootsCache = roots;
+    const found = new Map();   // name -> { name, dir, kind, manifestFile }
+    for (const root of roots) {
+      let entries = [];
+      try { entries = fs.readdirSync(root.dir, { withFileTypes: true }); } catch { continue; }
+      for (const ent of entries) {
+        if (!ent.isDirectory() || ent.name.startsWith('.') || ent.name === 'node_modules') continue;
+        if (!sdk.isPluginName(ent.name)) { recordFailure(ent.name, 'manifest', `目录名不合法（要求 ${sdk.NAME_RE}）`); continue; }
+        if (!fs.existsSync(path.join(root.dir, ent.name, 'index.js'))) continue;
+        const prev = found.get(ent.name);
+        if (prev && prev.kind === 'user') continue;
+        if (prev) console.log(`[plugins] ${ent.name} 用户目录版本覆盖仓内版本`);
+        found.set(ent.name, { name: ent.name, dir: path.join(root.dir, ent.name), kind: root.kind });
       }
+    }
+    return [...found.values()];
+  }
+
+  // 读一处插件：manifest 校验 → require → 合并 plugin.json
+  function readManifest(item) {
+    let declared = {};
+    const mf = path.join(item.dir, 'plugin.json');
+    if (fs.existsSync(mf)) {
+      try { declared = JSON.parse(fs.readFileSync(mf, 'utf8')); }
+      catch (e) { throw new sdk.PluginError('manifest', item.name, `plugin.json 不是合法 JSON：${e.message}`); }
+      if (declared.name && declared.name !== item.name) throw new sdk.PluginError('manifest', item.name, `plugin.json 里的 name（${declared.name}）与目录名不一致`);
+    }
+
+    let mod;
+    try { mod = require(path.join(item.dir, 'index.js')); }
+    catch (e) { throw new sdk.PluginError('require', item.name, e.message); }
+    if (mod && mod.__esModule && mod.default) mod = mod.default;
+
+    const merged = { ...declared, ...mod, name: item.name };
+    const v = sdk.validateManifest(merged, item.name);
+    if (!v.ok) throw new sdk.PluginError('validate', item.name, v.errors.join('；'));
+    v.manifest.kind = item.kind;
+    v.manifest.dir = item.dir;
+    return v.manifest;
+  }
+
+  // init 可能是同步，也可能返回 Promise。异步的给 5 秒上限，且绝不 unhandledRejection。
+  function runInit(m, ctx) {
+    let ret;
+    try { ret = m.init ? m.init(ctx) : {}; }
+    catch (e) { recordFailure(m.name, 'init', e); return { pending: false, api: null, failed: true }; }
+    if (!ret || typeof ret.then !== 'function') return { pending: false, api: ret || {} };
+
+    let settled = false;
+    const done = (api, err) => {
+      if (settled) return;
+      settled = true;
+      if (err) { recordFailure(m.name, 'init', err); return; }
+      try { register(m, api || {}); } catch (e) { recordFailure(m.name, 'init', e); }
+    };
+    Promise.race([
+      Promise.resolve(ret),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('init 超时（5s）')), 5000)),
+    ]).then(api => done(api, null), err => done(null, err));
+    return { pending: true };
+  }
+
+  function register(m, api) {
+    registry[m.name] = api;
+    plugins.push({ name: m.name, version: m.version || '', desc: m.desc || '', kind: m.kind, dir: m.dir, api });
+    for (const r of m.routes || []) routeTable.push({ ...r, plugin: m.name });
+    for (const [type, fn] of Object.entries(m.wsTypes || {})) wsTable[type] = fn;
+    if (typeof m.handleRaw === 'function') rawHandlers.push({ plugin: m.name, fn: m.handleRaw });
+    if (typeof m.handleUpgrade === 'function') upgradeHandlers.push({ plugin: m.name, fn: m.handleUpgrade });
+    console.log(`[plugins] ✓ ${m.name}${m.version ? ' v' + m.version : ''}（${m.kind}）${m.desc ? ' — ' + m.desc : ''}`);
+  }
+
+  function loadAll() {
+    failures.length = 0;
+    installCrashGuard();
+    try { sdk.ensureSdkShim(core.config); } catch {}
+
+    const items = scan();
+    const manifests = [];
+    for (const item of items) {
+      if (!isEnabled(item.name)) { console.log(`[plugins] ${item.name} 已禁用，跳过`); continue; }
+      try { manifests.push(readManifest(item)); }
+      catch (e) { recordFailure(item.name, e.stage || 'manifest', e); }
     }
 
     const order = [];
     topoLoad(manifests, new Set(), new Set(), order);
 
     for (const m of order) {
-      if (m.skip) continue;
-      try {
-        const ctx = {
-          ...core,
-          broadcast: core.broadcast,
-          plugins: registry,
-        };
-        const api = m.init ? m.init(ctx) : {};
-        registry[m.name] = api;
-        plugins.push({ name: m.name, version: m.version || '', desc: m.desc || '', api });
-
-        for (const r of m.routes || []) routeTable.push({ ...r, plugin: m.name });
-        for (const [type, fn] of Object.entries(m.wsTypes || {})) wsTable[type] = fn;
-        if (typeof m.handleRaw === 'function') rawHandlers.push({ plugin: m.name, fn: m.handleRaw });
-        if (typeof m.handleUpgrade === 'function') upgradeHandlers.push({ plugin: m.name, fn: m.handleUpgrade });
-
-        console.log(`[plugins] ✓ ${m.name}${m.version ? ' v' + m.version : ''} — ${m.desc || ''}`);
-      } catch (e) {
-        console.log(`[plugins] ✗ ${m.name} init 失败: ${e.message}`);
-      }
+      if (m.skip) { recordFailure(m.name, 'init', '依赖缺失，已跳过'); continue; }
+      const ctx = { ...core, broadcast: core.broadcast, plugins: registry, sdk };
+      const r = runInit(m, ctx);
+      if (r.pending || r.failed) continue;
+      try { register(m, r.api); } catch (e) { recordFailure(m.name, 'init', e); }
     }
-    console.log(`[plugins] 共 ${plugins.length} 个插件，${routeTable.length} 条路由`);
-    // 路由优先级：priority 小者先命中（默认 100；兜底类路由配大值如 999）
+    finish();
+  }
+
+  function finish() {
     routeTable.sort((a, b) => (a.priority || 100) - (b.priority || 100));
-    wsCtx = { ...core, broadcast: core.broadcast, plugins: registry };
+    wsCtx = { ...core, broadcast: core.broadcast, plugins: registry, sdk };
+    console.log(`[plugins] 共 ${plugins.length} 个插件，${routeTable.length} 条路由` + (failures.length ? `，${failures.length} 个失败` : ''));
   }
 
   // 热重载：先 dispose 旧实例，清空路由/WS 表并失效 require 缓存，再 loadAll。
@@ -127,12 +241,12 @@ function createPluginLoader(core) {
     for (const k of Object.keys(registry)) delete registry[k];
     for (const k of Object.keys(wsTable)) delete wsTable[k];
     plugins.length = 0; routeTable.length = 0; rawHandlers.length = 0; upgradeHandlers.length = 0;
-    const pluginDir = path.join(__dirname, '..', 'plugins');
+    const dirs = sdk.pluginRoots(core.config).map(r => r.dir);
     for (const k of Object.keys(require.cache)) {
-      if (k.startsWith(pluginDir)) { try { delete require.cache[k]; } catch {} }
+      if (dirs.some(d => k.startsWith(d))) { try { delete require.cache[k]; } catch {} }
     }
     loadAll();
-    return { enabled: plugins.length, routes: routeTable.length };
+    return { enabled: plugins.length, routes: routeTable.length, failures: failures.slice() };
   }
 
   // 早期 raw 分发：先于核心 API 调用（反代类插件需要在核心路由前拦截，如 novel 的 /api/files/*）
@@ -215,12 +329,12 @@ function createPluginLoader(core) {
   let wsCtx = null; // init 阶段构建好的 ctx，供 WS handler 使用
 
   function list() {
-    return plugins.map(p => ({ name: p.name, version: p.version, desc: p.desc, routes: routeTable.filter(r => r.plugin === p.name).length }));
+    return plugins.map(p => ({ name: p.name, version: p.version, desc: p.desc, kind: p.kind || 'builtin', routes: routeTable.filter(r => r.plugin === p.name).length }));
   }
 
   function get(name) { return registry[name] || null; }
 
-  return { loadAll, reloadAll, handleHttp, handleHttpEarly, handleUpgrade, handleWs, list, get, isEnabled, setEnabled };
+  return { loadAll, reloadAll, handleHttp, handleHttpEarly, handleUpgrade, handleWs, list, get, isEnabled, setEnabled, status, failures: () => failures.slice(), scaffold, sdk };
 }
 
 module.exports = { createPluginLoader };
