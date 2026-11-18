@@ -26,7 +26,7 @@ const LONG_POLL_MS = 40000;
 const API_TIMEOUT_MS = 20000;
 
 // 用量/命中率概览：微信里问一句就能看，不用开网页
-function formatUsageOverview(insights) {
+function formatUsageOverview(insights, recent) {
   const u = (insights && insights.usage) || {};
   const n = (x) => (Number(x) || 0).toLocaleString('en-US');
   const kk = (x) => {
@@ -48,7 +48,12 @@ function formatUsageOverview(insights) {
     '输入 ' + kk(inTok) + ' · 输出 ' + kk(u.outTokens),
     '缓存命中 ' + kk(cached) + '（' + hit + '%）',
     '成本 ' + (Number(u.cost) || 0).toFixed(2) + ' · 平均 ' + avg + 's/次',
-  ].join('\n');
+    // 累计里有 100 多条"还没有 cached 字段"的老记录，会把命中率稀释成假低；
+    // 近期（只算真正报了 cached 的调用）才是当下真实水平。
+    recent && recent.in
+      ? '近 24h：输入 ' + kk(recent.in) + ' · 命中 ' + kk(recent.cached) + '（' + Math.round((recent.cached / recent.in) * 100) + '%）'
+      : '',
+  ].filter(Boolean).join('\n');
 }
 
 module.exports = function createWeixinChannel({ config, store, storeV2, models, agents, log }) {
@@ -182,11 +187,23 @@ module.exports = function createWeixinChannel({ config, store, storeV2, models, 
         // 用 eventBus 的全局汇总（getInsights(null) 不带全局用量，会误报"还没有记录"）
         const t = (storeV2 && storeV2.eventBus && storeV2.eventBus.getUsageSummary
           ? storeV2.eventBus.getUsageSummary().totals : null) || {};
+        let recent = null;
+        try {
+          const evs = storeV2.eventBus.query({ types: ['usage'], since: Date.now() - 86400000 }) || [];
+          let rin = 0, rcached = 0;
+          for (const e of evs) {
+            const d = e.data || {};
+            if (d.cachedTokens == null) continue;   // 只算真正报了命中的调用
+            rin += Number(d.inTokens) || 0;
+            rcached += Number(d.cachedTokens) || 0;
+          }
+          if (rin) recent = { in: rin, cached: rcached };
+        } catch {}
         body = formatUsageOverview({ usage: {
           calls: t.calls, inTokens: t.in, outTokens: t.out,
           cachedTokens: t.cached, cost: t.cost,
           latencyMs: (Number(t.avgLatencyMs) || 0) * (Number(t.calls) || 0),
-        } });
+        } }, recent);
       } catch (e) { body = '用量读取失败：' + e.message; }
       send(from, body, ctxToken);
       return;

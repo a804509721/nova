@@ -116,6 +116,15 @@ test('formatUsageOverview：有数据时给出调用数、命中率、成本', (
   assert.match(text, /平均 63s\/次/);
 });
 
+test('formatUsageOverview：近期只算报了命中的调用，避免被老记录稀释', () => {
+  const { formatUsageOverview } = require('../apps/shell/src/channels/weixin');
+  const text = formatUsageOverview(
+    { usage: { calls: 108, inTokens: 215_640_000, outTokens: 613_000, cachedTokens: 5_603_200, cost: 9.08, latencyMs: 9_800_000 } },
+    { in: 5_665_773, cached: 5_603_200 },
+  );
+  assert.match(text, /近 24h：输入 5\.67M · 命中 5\.60M（99%）/);
+});
+
 test('formatUsageOverview：没数据时给人话，不甩 0', () => {
   const { formatUsageOverview } = require('../apps/shell/src/channels/weixin');
   assert.match(formatUsageOverview({ usage: { calls: 0 } }), /还没有用量记录/);
