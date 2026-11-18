@@ -479,6 +479,24 @@ class AgentRunLoop:
         """Toggle automatic context compression."""
         self._auto_compress_enabled = bool(enabled)
 
+    def _estimate_context_tokens(self) -> int:
+        """粗估当前上下文体量：字符数 / 4，够用来决定折叠力度。"""
+        total = 0
+        for m in self.messages or []:
+            c = getattr(m, "content", "")
+            if isinstance(c, str):
+                total += len(c)
+            elif isinstance(c, list):
+                for part in c:
+                    if isinstance(part, dict) and isinstance(part.get("text"), str):
+                        total += len(part["text"])
+            tc = getattr(m, "tool_calls", None) or []
+            for t in tc:
+                args = getattr(t, "arguments", None)
+                if isinstance(args, str):
+                    total += len(args)
+        return total // 4
+
     # ------------------------------------------------------------------
     # 老工具输出折叠（不调模型，每回合跑）
     # ------------------------------------------------------------------
@@ -496,8 +514,23 @@ class AgentRunLoop:
         try:
             keep_recent = int(os.environ.get("NOVA_TOOL_KEEP_RECENT", "8"))
             keep_chars = int(os.environ.get("NOVA_TOOL_PRUNE_CHARS", "400"))
+            budget = int(os.environ.get("NOVA_TOOL_PRUNE_BUDGET", "60000"))
         except ValueError:
-            keep_recent, keep_chars = 8, 400
+            keep_recent, keep_chars, budget = 8, 400, 60000
+
+        # 预算制：光靠"保留最近 8 条"不够 —— 实测单次调用输入中位 48 万 token、
+        # 输入:输出 = 318:1（健康区间 20–50:1）。上下文越长，每回合越贵，
+        # 20–50 个回合就是 O(n²)。这里按估算 token 再收一档：
+        #   >60000  只留最近 3 条原文，折叠头 200 字
+        #   >150000 只留最近 1 条原文，折叠头 120 字
+        try:
+            est = self._estimate_context_tokens()
+        except Exception:
+            est = 0
+        if est > 150000:
+            keep_recent, keep_chars = min(keep_recent, 1), min(keep_chars, 120)
+        elif est > budget:
+            keep_recent, keep_chars = min(keep_recent, 3), min(keep_chars, 200)
         folded = prune_old_tool_results(self.messages, keep_recent=keep_recent, keep_chars=keep_chars)
         if folded:
             logger.info("折叠 %d 条老工具输出（保留最近 %d 条原文）", folded, keep_recent)

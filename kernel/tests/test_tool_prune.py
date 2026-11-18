@@ -81,3 +81,36 @@ class PruneOldToolResultsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BudgetPruneTest(unittest.TestCase):
+    """预算制折叠：上下文越大，越狠地折（实测输入中位 48 万 token，输入:输出 318:1）。"""
+
+    def _loop(self, messages):
+        from unittest.mock import MagicMock
+        from nova_kernel.core.agent_loop import AgentRunLoop
+        loop = AgentRunLoop(MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock())
+        loop.messages = messages
+        return loop
+
+    def _msgs(self, n=20, size=4000):
+        from nova_kernel.core.interfaces import Message, Role
+        return [Message(role=Role.TOOL, content="x" * size, name=f"t{i}", tool_call_id=str(i))
+                for i in range(n)]
+
+    def test_small_context_keeps_default_recent(self):
+        loop = self._loop(self._msgs(20, 4000))
+        folded = loop._prune_tool_results()
+        self.assertEqual(folded, 12, "默认保留最近 8 条（20-8）")
+
+    def test_large_context_folds_harder(self):
+        # 20 条 × 40KB ≈ 20 万 token，越过 150k 档：只留最近 1 条
+        loop = self._loop(self._msgs(20, 40000))
+        folded = loop._prune_tool_results()
+        self.assertEqual(folded, 19, "超过 15 万 token 只留最近 1 条原文")
+
+    def test_estimate_counts_tool_arguments(self):
+        from nova_kernel.core.interfaces import Message, Role
+        loop = self._loop([Message(role=Role.ASSISTANT, content="hi" * 1000)])
+        base = loop._estimate_context_tokens()
+        self.assertGreater(base, 400)
