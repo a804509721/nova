@@ -226,7 +226,10 @@ export function showRunning(){
 /* ===== 连接 ===== */
 export function connect(){
   if(state.ws){try{state.ws.onclose=null;state.ws.onerror=null;state.ws.close()}catch{}}
-  state.ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?token='+window.NOVA_TOKEN);
+  // 令牌：服务端注入（本机）或配对后存在 localStorage 的设备令牌（手机）
+  let _tok=window.NOVA_TOKEN;
+  if(!_tok){try{_tok=localStorage.getItem('nova.token')||''}catch{}}
+  state.ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?token='+_tok);
   state.ws.onopen=()=>{
     clearConnbarTimer(); // 连上了：撤掉待显示的横幅
     state.lastPongAt=Date.now(); // 新连接重置心跳时基，避免旧时基触发误判

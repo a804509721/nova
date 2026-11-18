@@ -2,9 +2,16 @@
  * 所有请求统一带上启动时注入的令牌；后端 http-routes 对 /api/* 做校验。
  * 对外网关 /v1/* 使用独立的 GATEWAY_TOKEN，不走这里。
  */
+// 令牌来源：① 服务端注入（只有本机访问才注入，见 src/index.js）
+//           ② 手机配对后存在 localStorage 的设备令牌（/m.html 写入）
+function currentToken() {
+  if (window.NOVA_TOKEN) return window.NOVA_TOKEN;
+  try { return localStorage.getItem('nova.token') || ''; } catch { return ''; }
+}
+
 function authHeaders(extra) {
   const h = Object.assign({}, extra || {});
-  const t = window.NOVA_TOKEN;
+  const t = currentToken();
   if (t) h['x-nova-token'] = t;
   return h;
 }
@@ -55,6 +62,9 @@ export const api = {
   approvals: () => getJSON('/api/approvals'),
   putApprovals: (cfg) => sendJSON('/api/approvals', 'PUT', cfg),
   restartShell: () => sendJSON('/api/shell/restart', 'POST', {}),
+  pairNew: () => sendJSON('/api/pair/new', 'POST', {}),
+  pairDevices: () => getJSON('/api/pair/devices'),
+  pairRevoke: (id) => sendJSON('/api/pair/revoke', 'POST', { id }),
   mcp: () => getJSON('/api/mcp'),
   mcpScaffold: (data) => sendJSON('/api/mcp/scaffold', 'POST', data),
   files: (path) => getJSON('/api/files?path=' + encodeURIComponent(path || '')),
@@ -108,4 +118,8 @@ export const api = {
   approvalGrants: () => getJSON('/api/approval-grants'),
   clearApprovalGrants: () => del('/api/approval-grants'),
   reloadPlugins: () => sendJSON('/api/plugins/reload', 'POST'),
+  // 手机配对：桌面生成一次性码 / 查看已配对设备 / 吊销
+  pairNew: () => sendJSON('/api/pair/new', 'POST', {}),
+  pairDevices: () => getJSON('/api/pair/devices'),
+  pairRevoke: (id) => sendJSON('/api/pair/revoke', 'POST', { id }),
 };

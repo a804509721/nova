@@ -17,6 +17,7 @@ import { initApps } from './views/apps.js';
 import { initLang, setLang, getLang, applyI18n } from './i18n.js';
 import { renderShelf } from './views/library.js';
 import { initSkillsView, loadMcpView, bindMemoryBack } from './views/extensions.js';
+import { openPairing } from './views/pair.js';
 
 /* Android 手机返回键：逐级返回 */
 function handleBack(){
@@ -84,6 +85,9 @@ function init(){
   initLang();
   const _langBtn = document.getElementById('nxLangBtn');
   if (_langBtn) _langBtn.onclick = () => setLang(getLang() === 'zh-CN' ? 'en-US' : 'zh-CN');
+  const _pairBtn = document.getElementById('pairBtn');
+  if (_pairBtn) _pairBtn.onclick = () => openPairing();
+  // 配对手机：无 data-v，不走导航代理，单独绑（否则按钮点了没反应）
 
   const _nav = document.querySelector('.cp-nav');
   if (_nav) {

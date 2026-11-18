@@ -13,7 +13,7 @@ const { readIdentityRaw, saveIdentity } = require('./memory-files');
 const ckpt = require('./checkpoint-store');
 const { isResumeContinuing } = require('./restart-resume');
 
-module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, indexHtml, tts, nodes, llm, plugins, availability }) {
+module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, indexHtml, tts, nodes, llm, plugins, availability, pairing }) {
   const { readBody, qp, json, readJson, writeJson } = utils;
   // Webhook 入口：外部系统推消息进会话（自带令牌，见 hooks.js 注释）
   const hooks = require('./hooks').createHooks({ config, store, models, agents, log: console.log });
@@ -43,9 +43,11 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
   const STATIC_PREFIXES = ['/css/', '/js/', '/vendor/', '/uploads/'];
   // persona-plan.html 是纯静态计划页（无数据、无接口），同上。
   // catchup-plan.html 是「追赶与超越计划 · 人格优先」的静态版（带实测状态列），同上。
-  const PUBLIC_PAGES = new Set(['/', '/index.html', '/promo.html', '/report.html', '/preview.html', '/chat-layout.html', '/persona-plan.html', '/catchup-plan.html']);
+  const PUBLIC_PAGES = new Set(['/', '/m.html', '/index.html', '/promo.html', '/report.html', '/preview.html', '/chat-layout.html', '/persona-plan.html', '/catchup-plan.html']);
+  // 手机端要能不加令牌访问的两个接口：领取配对码、以及配对页本身
+  const PUBLIC_API = new Set(['/api/pair/claim']);
   function isPublicPath(p) {
-    return PUBLIC_PAGES.has(p) || STATIC_PREFIXES.some(x => p.startsWith(x));
+    return PUBLIC_PAGES.has(p) || PUBLIC_API.has(p) || STATIC_PREFIXES.some(x => p.startsWith(x));
   }
   function allowedOrigin(origin) {
     if (!origin) return true; // 无 Origin：同源请求或非浏览器客户端
@@ -116,9 +118,53 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
 
     // REST /api/* 统一校验令牌。此前只有 WebSocket 校验，等于把重启、终端、
     // 文件读写、模型配置等接口裸放在本地甚至公网上。
-    if (!isPublicPath(urlPath) && !urlPath.startsWith('/v1/')
-        && requestToken(req) !== config.authToken) {
-      json(res, 401, { error: '未授权：缺少或无效的令牌' });
+    if (!isPublicPath(urlPath) && !urlPath.startsWith('/v1/')) {
+      const tok = requestToken(req);
+      // 主令牌（本机）或已配对设备的令牌（手机）都放行；
+      // 设备令牌单独吊销，泄露一个不用换主令牌。
+      const okMain = tok && tok === config.authToken;
+      const dev = (!okMain && pairing && tok) ? pairing.verify(tok) : null;
+      if (!okMain && !dev) {
+        json(res, 401, { error: '未授权：缺少或无效的令牌' });
+        return;
+      }
+      if (dev) res.setHeader('x-nova-device', dev.id);
+    }
+
+    // ===== 手机配对 =====
+    // 桌面（已鉴权）生成一次性代码；返回局域网可访问的地址
+    if (urlPath === '/api/pair/new' && method === 'POST' && pairing) {
+      const c = pairing.create();
+      const host = req.headers.host || ('127.0.0.1:' + config.listenPort);
+      const proto = (req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim();
+      const list = pairing.list();
+      json(res, 200, {
+        ...c,
+        url: `${proto}://${host}/m.html?code=${c.code}`,
+        expiresAtISO: new Date(c.expiresAt).toISOString(),
+        // devices 返回完整列表（前端直接渲染）；数量单独给 deviceCount
+        devices: list,
+        deviceCount: list.filter(d => !d.revoked).length,
+      });
+      return;
+    }
+    // 手机（无令牌）用代码换设备令牌；一次性
+    if (urlPath === '/api/pair/claim' && method === 'POST' && pairing) {
+      const b = await readBody(req);
+      const ua = String(req.headers['user-agent'] || '');
+      const ip = (req.socket && req.socket.remoteAddress) || '';
+      const r = pairing.claim(b && b.code, { name: b && b.name, ua, ip });
+      json(res, r.ok ? 200 : 400, r);
+      return;
+    }
+    if (urlPath === '/api/pair/devices' && method === 'GET' && pairing) {
+      json(res, 200, { devices: pairing.list(), codes: pairing.activeCodes() });
+      return;
+    }
+    if (urlPath === '/api/pair/revoke' && method === 'POST' && pairing) {
+      const b = await readBody(req);
+      const r = pairing.revoke(b && (b.id || b.token));
+      json(res, r.ok ? 200 : 400, r);
       return;
     }
 

@@ -17,7 +17,7 @@ const path = require('path');
 // 一律在这里被忽略，保证 relay / discuss / 编排 / 群成员都绕不过去。
 const ACTIVE_EXECUTOR = 'nova-kernel';
 
-module.exports = function createWsHandler({ config, store, models, skills, planner, agents, llm, utils, terminal, orchestrator, availability, getBuildVer }) {
+module.exports = function createWsHandler({ config, store, models, skills, planner, agents, llm, utils, terminal, orchestrator, availability, getBuildVer, pairing }) {
   const { safeSend, findDanger, readJson } = utils;
   const findModel = models.findModel;
   let pluginsHub = null; // 插件加载器（index.js 里 setPlugins 注入），WS 消息先给插件试
@@ -107,7 +107,9 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
       if (pluginsHub && pluginsHub.handleUpgrade(req, socket, head, url.pathname)) return;
       if (url.pathname !== '/ws') return; // 非前端 WS（如 /node-ws 节点连接），交给其它处理器
       const token = url.searchParams.get('token');
-      if (token !== config.authToken) { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return; }
+      // 主令牌（本机）或已配对设备令牌（手机）都能连；设备令牌可单独吊销
+      const isDevice = !!(pairing && token && token !== config.authToken && pairing.verify(token));
+      if (token !== config.authToken && !isDevice) { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return; }
       wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req));
     });
   }

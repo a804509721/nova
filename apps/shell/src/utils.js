@@ -153,7 +153,12 @@ module.exports = function createUtils(config) {
   function json(res, code, obj) {
     // charset 显式声明：浏览器本来就按 UTF-8 解 JSON，但不少 HTTP 客户端
     // （如 PowerShell Invoke-RestMethod）没 charset 就按 Latin-1 猜——中文全变乱码
-    res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+    // no-store：接口数据都是实时的，浏览器启发式缓存会把「设备已吊销」「会话已删」
+    // 这类结果缓存住，导致前端拿着旧响应做出错误判断（手机配对吊销后仍显示可进入）。
+    res.writeHead(code, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
     res.end(JSON.stringify(obj));
   }
 

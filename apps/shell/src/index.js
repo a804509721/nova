@@ -96,7 +96,11 @@ const createOrchestrator = require('./orchestrator');
 const planner = createPlanner({ models, llm, isAgentAvailable: id => availability.isAvailable(id) });
 const orchestrator = createOrchestrator({ models, llm, agents, store, utils, safeSend: utils.safeSend });
 
-const wsHandler = createWsHandler({ config, store, models, skills, planner, agents, tasks: null, llm, utils, terminal, orchestrator, availability, getBuildVer: () => buildVer });
+// 注意：本文件在 src/ 内，配对模块同目录，写 './src/pairing' 会解析成 src/src/pairing 而启动即崩
+const { createPairing } = require('./pairing');
+const pairing = createPairing({ dataDir: config.dataDir });
+
+const wsHandler = createWsHandler({ config, store, models, skills, planner, agents, tasks: null, llm, utils, terminal, orchestrator, availability, getBuildVer: () => buildVer, pairing });
 
 // ===== 微信通道（扫码登录后自动启动，没登录就静默不启）=====
 // 放在 wsHandler 之后：通道要用 agents.startRun，而它的事件流走 safeSend，
@@ -131,7 +135,7 @@ const commands = createCommandRegistry({ config, store, storeV2, plugins: plugin
 const mcpScaffold = require('./mcp-scaffold')({ config });
 
 // http-routes 需要 indexHtml + tts + nodes + pluginsHub
-const httpServer = createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, tts: ttsService, nodes, llm, plugins: pluginsHub, availability, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} } });
+const httpServer = createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, tts: ttsService, nodes, llm, plugins: pluginsHub, availability, pairing, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} } });
 wsHandler.setPlugins && wsHandler.setPlugins(pluginsHub);
 
 wsHandler.attachWss(httpServer);

@@ -40,11 +40,28 @@ test('switchView 真的把四个页面接上了（含数据加载）', () => {
   }
 });
 
-test('导航点击真的绑上了（漏绑 = 页加了但点不动，2026-11-18 现场就是这个）', () => {
+test('导航点击真的绑上了（改成容器委托后，用 data-v 全覆盖来验）', () => {
+  const html = read('index.html');
   const main = read('js/main.js');
-  for (const [id, view] of [['tabUsage', 'Usage'], ['tabEvents', 'Events'], ['tabRuntime', 'Runtime'], ['tabChannels', 'Channels']]) {
-    assert.match(main, new RegExp(`_bindTab\\('${id}','${view}'\\)`), `${id} 没绑到 ${view}`);
+  const chat = read('js/views/chat.js');
+
+  // 1) 委托在：一次监听 + closest('.tabitem[data-v]')
+  assert.match(main, /querySelector\(\'\.cp-nav\'\)/, '没找到 .cp-nav 容器');
+  assert.match(main, /\.addEventListener\('click'/, 'nav 上没有 click 委托');
+  assert.match(main, /closest\(\'\.tabitem\[data-v\]\'\)/, '没按 data-v 取视图名');
+
+  // 2) index.html 里每个 data-v 都必须在 switchView 有分支，否则就是「点了没反应」
+  const views = [...html.matchAll(/data-v="([A-Za-z]+)"/g)].map(m => m[1]);
+  assert.ok(views.length >= 13, '导航项只有 ' + views.length + ' 个');
+  for (const v of views) {
+    assert.match(chat, new RegExp(`['"]${v}['"]`), `data-v="${v}" 在 switchView 里没有分支`);
   }
+
+  // 3) 需要额外初始化的视图要登记，新增页面不能再靠逐个 id 绑定
+  for (const v of ['Skills', 'Mcp', 'Library', 'Memory']) {
+    assert.match(main, new RegExp(`\\b${v}:`), `${v} 没登记初始化函数`);
+  }
+  assert.ok(!/_bindTab\(/.test(main), '旧的逐个 _bindTab 绑定应该已经删掉');
 });
 
 test('页面要用的接口在 api.js 里都封装了', () => {

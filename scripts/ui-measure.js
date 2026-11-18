@@ -23,6 +23,7 @@ const ASSERT = arg('assert', '');
 const PROBE = (arg('probeViews', '') || '').split(',').filter(Boolean);
 const LANG = arg('lang', '');           // zh-CN / en-US：先写 localStorage 再加载
 const ASSERT_LANG = arg('assertLang', '');
+const TOKEN = arg('token', '');          // 配对设备令牌：写进 localStorage 模拟手机
 const CHROME = arg('chrome', process.env.CHROME_BIN || '/snap/bin/chromium');
 const TIMEOUT = Number(arg('timeout', 30000));
 
@@ -60,7 +61,7 @@ function cdpConnect(wsUrl) {
 
 async function launch() {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-cdp-'));
-  const port = 9500 + Math.floor(Math.random() * 400);
+  const port = 0;   // 让 chromium 自己挑：并行跑多个测量时不会撞端口
   const proc = spawn(CHROME, [
     '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
     '--hide-scrollbars=false', '--no-first-run', '--no-default-browser-check',
@@ -68,17 +69,28 @@ async function launch() {
     `--window-size=${WIDTH},${HEIGHT}`, 'about:blank',
   ], { stdio: ['ignore', 'pipe', 'pipe'] });
 
-  const deadline = Date.now() + 20000;
+  // 端口从 stderr 的 "DevTools listening on ws://127.0.0.1:<port>/..." 里读
+  let realPort = 0;
+  let buf = '';
+  proc.stderr.on('data', (d) => {
+    buf += d.toString();
+    const m = buf.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/);
+    if (m && !realPort) realPort = Number(m[1]);
+  });
+
+  const deadline = Date.now() + 25000;
   let ver = null;
   while (Date.now() < deadline) {
-    try {
-      const r = await fetch(`http://127.0.0.1:${port}/json/version`);
-      if (r.ok) { ver = await r.json(); break; }
-    } catch {}
-    await sleep(150);
+    if (realPort) {
+      try {
+        const r = await fetch(`http://127.0.0.1:${realPort}/json/version`);
+        if (r.ok) { ver = await r.json(); break; }
+      } catch {}
+    }
+    await sleep(120);
   }
-  if (!ver) { proc.kill('SIGKILL'); throw new Error('chromium 没起来（20s）'); }
-  return { proc, port, userDataDir, cleanup() {
+  if (!ver) { proc.kill('SIGKILL'); throw new Error('chromium 没起来（25s）'); }
+  return { proc, port: realPort, userDataDir, cleanup() {
     try { proc.kill('SIGKILL'); } catch {}
     try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
   } };
@@ -156,6 +168,11 @@ const LANG_JS = `(() => {
     if (LANG) {
       await client.send('Page.addScriptToEvaluateOnNewDocument', {
         source: `try{localStorage.setItem('nova.lang', ${JSON.stringify(LANG)})}catch(e){}`,
+      });
+    }
+    if (TOKEN) {
+      await client.send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `try{localStorage.setItem('nova.token', ${JSON.stringify(TOKEN)})}catch(e){}`,
       });
     }
     await client.send('Emulation.setDeviceMetricsOverride', {
@@ -254,6 +271,40 @@ const LANG_JS = `(() => {
       if ((ASSERT_LANG === 'main') && m.langCheck.cjkCount > 0) {
         fails.push(`主界面还有 ${m.langCheck.cjkCount} 处中文：${m.langCheck.samples.slice(0, 6).join(' | ')}`);
       }
+    }
+
+    // 手机布局：竖向不横向溢出；侧栏抽屉能打开且能点到导航
+    if (ASSERT === 'mobile') {
+      const r5 = await client.send('Runtime.evaluate', {
+        expression: `(async () => {
+          const de = document.documentElement;
+          const chat = document.querySelector('#viewChat');
+          const btn = document.getElementById('btnSide');
+          const before = document.body.classList.contains('panel-hidden');
+          if (btn) btn.click();
+          await new Promise(r => setTimeout(r, 400));
+          const panel = document.querySelector('.convpanel');
+          const pr = panel ? panel.getBoundingClientRect() : null;
+          const navItems = [...document.querySelectorAll('.cp-nav .tabitem')]
+            .filter(el => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0 && b.left < window.innerWidth && b.right > 0; });
+          return {
+            overflowX: de.scrollWidth - de.clientWidth,
+            chatVisible: !!chat && chat.getBoundingClientRect().height > 0,
+            panelHiddenBefore: before,
+            panelShown: !!pr && pr.width > 0 && pr.left >= -1,
+            panelWidth: pr ? Math.round(pr.width) : 0,
+            navVisible: navItems.length,
+            touchTargets: [...document.querySelectorAll('.cp-nav .tabitem')]
+              .filter(el => { const b = el.getBoundingClientRect(); return b.width > 0 && (b.height < 28 || b.width < 28); }).length,
+          };
+        })()`, awaitPromise: true, returnByValue: true,
+      });
+      m.mobile = r5.result.value;
+      if (m.mobile.overflowX > 1) fails.push('手机宽度横向溢出 ' + m.mobile.overflowX + 'px');
+      if (!m.mobile.chatVisible) fails.push('会话视图没显示');
+      if (!m.mobile.panelShown) fails.push('侧栏抽屉打不开');
+      if (m.mobile.navVisible < 10) fails.push('抽屉里只看到 ' + m.mobile.navVisible + ' 个导航项');
+      if (m.mobile.touchTargets > 0) fails.push(m.mobile.touchTargets + ' 个导航项点击区小于 28px');
     }
 
     m.ok = fails.length === 0;
