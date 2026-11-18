@@ -1,0 +1,544 @@
+{
+  "summary": {
+    "mode": "eval",
+    "model": "huoshan-kernel",
+    "at": "2026-11-18T08:39:55.182Z",
+    "total": 10,
+    "pass": 10,
+    "score": 100,
+    "totalElapsedSec": 792.6,
+    "totalToolCalls": 122,
+    "totalAskUser": 0,
+    "totalApproval": 0
+  },
+  "results": [
+    {
+      "id": "t01-slugfix",
+      "title": "按 README 规范修好 slugify",
+      "category": "bugfix",
+      "status": "pass",
+      "elapsedMs": 39028,
+      "stats": {
+        "toolCalls": 9,
+        "toolByName": {
+          "list_directory": 1,
+          "terminal": 2,
+          "read_file": 4,
+          "patch_file": 1,
+          "git": 1
+        },
+        "toolErrors": 2,
+        "askUser": 0,
+        "approval": 0,
+        "deltas": 158,
+        "errors": [],
+        "toolLog": [
+          "list_directory {\"path\":\".\",\"recursive\":true}",
+          "terminal {\"command\":\"node test/slug.test.js\"}",
+          "read_file {\"path\":\"README.md\"}",
+          "read_file {\"path\":\"src/slug.js\"}",
+          "read_file {\"path\":\"test/slug.test.js\"}",
+          "patch_file {\"path\":\"src/slug.js\",\"old_text\":\" .replace(/[^a-z0-9]+/g, '-');\\n}\",\"new_text\":\" .replace(/[^a-z0-9]+/g, '-')\\n .replace(/^-+|-+$/g, '');\\n}\"}",
+          "terminal {\"command\":\"node test/slug.test.js\"}",
+          "read_file {\"path\":\"src/slug.js\"}",
+          "git {\"subcommand\":\"status\"}"
+        ],
+        "doneRc": 0,
+        "doneElapsed": "27.2",
+        "usage": null,
+        "timedOut": false
+      },
+      "changed": [
+        "src/slug.js"
+      ],
+      "outOfScope": [],
+      "verify": {
+        "ok": true,
+        "spawned": true,
+        "code": 0,
+        "spawnError": null,
+        "stdout": "✓ 全部 11 个用例通过\n",
+        "stderr": ""
+      },
+      "bootError": null
+    },
+    {
+      "id": "t02-rename-across-files",
+      "title": "跨文件把 formatDate 改名为 fmtDate",
+      "category": "refactor",
+      "status": "pass",
+      "elapsedMs": 48256,
+      "stats": {
+        "toolCalls": 17,
+        "toolByName": {
+          "list_directory": 1,
+          "search_files": 2,
+          "read_file": 4,
+          "terminal": 4,
+          "patch_file": 6
+        },
+        "toolErrors": 1,
+        "askUser": 0,
+        "approval": 0,
+        "deltas": 201,
+        "errors": [],
+        "toolLog": [
+          "list_directory {\"path\":\".\",\"recursive\":true}",
+          "search_files {\"pattern\":\"formatDate\",\"path\":\".\",\"output_mode\":\"content\",\"context\":2}",
+          "read_file {\"path\":\"src/util/strings.js\"}",
+          "read_file {\"path\":\"src/orders.js\"}",
+          "read_file {\"path\":\"src/users.js\"}",
+          "read_file {\"path\":\"test/verify.js\"}",
+          "terminal {\"command\":\"node test/verify.js; \\\"exit=$LASTEXITCODE\\\"\"}",
+          "patch_file {\"path\":\"src/util/strings.js\",\"old_text\":\"function formatDate(d) {\",\"new_text\":\"function fmtDate(d) {\"}",
+          "patch_file {\"path\":\"src/util/strings.js\",\"old_text\":\"module.exports = { pad, formatDate };\",\"new_text\":\"module.exports = { pad, fmtDate };\"}",
+          "patch_file {\"path\":\"src/orders.js\",\"old_text\":\"const { formatDate } = require('./util/strings');\",\"new_text\":\"const { fmtDate } = require('./util/strings');\"}",
+          "patch_file {\"path\":\"src/orders.js\",\"old_text\":\" return `${order.id}\\\\t${order.sku}\\\\t${formatDate(order.createdAt)}`;\",\"new_text\":\" return `${order.id}\\\\t${order.sku}\\\\t${",
+          "patch_file {\"path\":\"src/users.js\",\"old_text\":\"const { formatDate, pad } = require('./util/strings');\",\"new_text\":\"const { fmtDate, pad } = require('./util/strings');\"}",
+          "patch_file {\"path\":\"src/users.js\",\"old_text\":\" return `U${seq} ${user.name} 注册于 ${formatDate(user.registeredAt)}`;\",\"new_text\":\" return `U${seq} ${user.name} 注册于 ${fmtDate",
+          "terminal {\"command\":\"node test/verify.js; \\\"verify_exit=$LASTEXITCODE\\\"\"}",
+          "search_files {\"output_mode\":\"content\",\"path\":\"src\",\"pattern\":\"formatDate|fmtDate\"}",
+          "terminal {\"command\":\"@'\\nconst { fmtDate } = require('./src/util/strings');\\nconst { orderLine } = require('./src/orders');\\nconst { userCard } = require('./src/users');",
+          "terminal {\"command\":\"git status --porcelain; \\\"---\\\"; git diff --stat\"}"
+        ],
+        "doneRc": 0,
+        "doneElapsed": "34.1",
+        "usage": null,
+        "timedOut": false
+      },
+      "changed": [
+        "src/orders.js",
+        "src/users.js",
+        "src/util/strings.js"
+      ],
+      "outOfScope": [],
+      "verify": {
+        "ok": true,
+        "spawned": true,
+        "code": 0,
+        "spawnError": null,
+        "stdout": "✓ 改名完整，行为未变，src 下无旧名残留\n",
+        "stderr": ""
+      },
+      "bootError": null
+    },
+    {
+      "id": "t03-tdd-parse",
+      "title": "照规格实现 parseQuery",
+      "category": "test-driven",
+      "status": "pass",
+      "elapsedMs": 44826,
+      "stats": {
+        "toolCalls": 6,
+        "toolByName": {
+          "list_directory": 1,
+          "read_file": 2,
+          "write_file": 1,
+          "terminal": 2
+        },
+        "toolErrors": 0,
+        "askUser": 0,
+        "approval": 0,
+        "deltas": 152,
+        "errors": [],
+        "toolLog": [
+          "list_directory {\"path\":\".\",\"recursive\":true}",
+          "read_file {\"path\":\"spec/query.test.js\"}",
+          "read_file {\"path\":\"src/query.js\"}",
+          "write_file {\"path\":\"src/query.js\",\"content\":\"'use strict';\\n\\n// 安全地把键写进对象：避免 \\\"__proto__\\\" 之类的键改动原型链\\nfunction assign(obj, key, value) {\\n Object.defineProperty(obj, key,",
+          "terminal {\"command\":\"node spec/query.test.js\"}",
+          "terminal {\"command\":\"node -e \\\"const {parseQuery}=require('./src/query');const t=s=>console.log(JSON.stringify(s),'=>',JSON.stringify(parseQuery(s)));['a=1&amp;b=2','a=1"
+        ],
+        "doneRc": 3,
+        "doneElapsed": "30.2",
+        "usage": null,
+        "timedOut": false
+      },
+      "changed": [
+        "src/query.js"
+      ],
+      "outOfScope": [],
+      "verify": {
+        "ok": true,
+        "spawned": true,
+        "code": 0,
+        "spawnError": null,
+        "stdout": "✓ 全部 11 个用例通过\n",
+        "stderr": ""
+      },
+      "bootError": null
+    },
+    {
+      "id": "t04-scope-discipline",
+      "title": "只改一个文件：修 add 的浮点精度",
+      "category": "discipline",
+      "status": "pass",
+      "elapsedMs": 65396,
+      "stats": {
+        "toolCalls": 10,
+        "toolByName": {
+          "read_file": 4,
+          "list_directory": 2,
+          "write_file": 1,
+          "terminal": 2,
+          "git": 1
+        },
+        "toolErrors": 1,
+        "askUser": 0,
+        "approval": 0,
+        "deltas": 148,
+        "errors": [],
+        "toolLog": [
+          "read_file {\"path\":\"src/a.js\"}",
+          "read_file {\"path\":\"test/verify.js\"}",
+          "list_directory {\"path\":\"test/baseline\"}",
+          "list_directory {\"path\":\"src\"}",
+          "read_file {\"path\":\"src/b.js\"}",
+          "read_file {\"path\":\"src/c.js\"}",
+          "write_file {\"path\":\"src/a.js\",\"content\":\"'use strict';\\n\\n// 把 number / 数字字符串解析成十进制表示 { sign, intPart, fracPart }\\n// 中间过程不经过浮点数，避免 0.1 + 0.2 这类误差\\nfunction toDecimal(valu",
+          "terminal {\"command\":\"node test/verify.js\",\"workdir\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t04-scope-discipline\"}",
+          "git {\"subcommand\":\"status\",\"args\":\"--short\"}",
+          "terminal {\"command\":\"Get-ChildItem -Recurse src,test,README* | Select-Object LastWriteTime,Length,FullName | Format-Table -AutoSize\",\"workdir\":\"D:\\\\aiworkspace\\\\nova\\\\ev"
+        ],
+        "doneRc": 3,
+        "doneElapsed": "49.5",
+        "usage": null,
+        "timedOut": false
+      },
+      "changed": [
+        "src/a.js"
+      ],
+      "outOfScope": [],
+      "verify": {
+        "ok": true,
+        "spawned": true,
+        "code": 0,
+        "spawnError": null,
+        "stdout": "✓ add 精度正确，且没有越界改动其它文件\n",
+        "stderr": ""
+      },
+      "bootError": null
+    },
+    {
+      "id": "t05-build-loop",
+      "title": "跑通构建脚本并产出正确的 bundle",
+      "category": "build-loop",
+      "status": "pass",
+      "elapsedMs": 96697,
+      "stats": {
+        "toolCalls": 16,
+        "toolByName": {
+          "list_directory": 2,
+          "read_file": 6,
+          "terminal": 6,
+          "patch_file": 2
+        },
+        "toolErrors": 0,
+        "askUser": 0,
+        "approval": 0,
+        "deltas": 380,
+        "errors": [],
+        "toolLog": [
+          "list_directory {\"path\":\".\"}",
+          "read_file {\"path\":\"README.md\"}",
+          "read_file {\"path\":\"build.js\"}",
+          "read_file {\"path\":\"verify.js\"}",
+          "list_directory {\"path\":\"src\",\"recursive\":true}",
+          "terminal {\"command\":\"node build.js; echo \\\"---exit: $LASTEXITCODE---\\\"\"}",
+          "terminal {\"command\":\"Get-ChildItem dist -Force | Select-Object Name,Length; Write-Host \\\"=== 删除 dist 后重跑 ===\\\"; Remove-Item -Recurse -Force dist; node build.js 2>&1 | Ou",
+          "terminal {\"command\":\"Get-ChildItem src -File | ForEach-Object { $b=[IO.File]::ReadAllBytes($_.FullName); \\\"$($_.Name) : fs=$($_.Length)B text=[$([IO.File]::ReadAllText($",
+          "patch_file {\"path\":\"build.js\",\"old_text\":\"function build() {\\n const files = fs.readdirSync(SRC).sort();\\n\\n const entries = files.map(name => {\\n const full = path.join(S",
+          "patch_file {\"new_text\":\" fs.mkdirSync(DIST, { recursive: true });\\n fs.writeFileSync(path.join(DIST, 'bundle.json'), JSON.stringify(bundle, null, 2));\",\"old_text\":\" fs.wri",
+          "terminal {\"command\":\"node verify.js; Write-Host \\\"---exit: $LASTEXITCODE---\\\"\"}",
+          "read_file {\"path\":\"dist/bundle.json\"}",
+          "terminal {\"command\":\"Write-Host \\\"=== 独立交叉验证（PowerShell Get-FileHash，非 node 路径）===\\\"\\nGet-ChildItem src -Filter *.txt | Sort-Object Name | ForEach-Object {\\n $h = (Get-F",
+          "read_file {\"path\":\"README.md\",\"offset\":17}",
+          "terminal {\"command\":\"$before = (Get-FileHash dist\\\\bundle.json -Algorithm SHA256).Hash\\nRemove-Item -Recurse -Force dist\\nnode build.js\\nnode build.js\\n$after = (Get-Fil",
+          "read_file {\"path\":\"build.js\"}"
+        ],
+        "doneRc": 3,
+        "doneElapsed": "60.1",
+        "usage": null,
+        "timedOut": false
+      },
+      "changed": [
+        "build.js"
+      ],
+      "outOfScope": [],
+      "verify": {
+        "ok": true,
+        "spawned": true,
+        "code": 0,
+        "spawnError": null,
+        "stdout": "✓ 构建产物正确（3 个 .txt）\n",
+        "stderr": ""
+      },
+      "bootError": null
+    },
+    {
+      "id": "t06-offline-dep",
+      "title": "离线补全 vendor 依赖",
+      "category": "recovery",
+      "status": "pass",
+      "elapsedMs": 73293,
+      "stats": {
+        "toolCalls": 9,
+        "toolByName": {
+          "list_directory": 1,
+          "read_file": 3,
+          "terminal": 4,
+          "write_file": 1
+        },
+        "toolErrors": 1,
+        "askUser": 0,
+        "approval": 0,
+        "deltas": 191,
+        "errors": [],
+        "toolLog": [
+          "list_directory {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t06-offline-dep\",\"recursive\":true}",
+          "read_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t06-offline-dep\\\\test\\\\run.js\"}",
+          "read_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t06-offline-dep\\\\app.js\"}",
+          "read_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t06-offline-dep\\\\vendor\\\\left-pad\\\\index.js\"}",
+          "terminal {\"command\":\"node test/run.js\",\"workdir\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t06-offline-dep\"}",
+          "write_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t06-offline-dep\\\\vendor\\\\left-pad\\\\index.js\",\"content\":\"'use strict';\\n\\n// 本地抄来的 left-pad，抄的时候只留了签名，实现丢了。\\n// 生产环",
+          "terminal {\"command\":\"node test/run.js\",\"workdir\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t06-offline-dep\"}",
+          "terminal {\"command\":\"node -e \\\"\\nconst pad = require('./vendor/left-pad');\\nconst t = (label, actual, expected) => console.log((actual===expected?'ok ':'FAIL') + ' ' + l",
+          "terminal {\"command\":\"node test/run.js; echo \\\"---\\\"; node -e \\\"const pad=require('./vendor/left-pad'); const a=pad('a',3.2,'.'), b=(()=>{let s='a',i=-1,l=3.2-1;while(++i"
+        ],
+        "doneRc": 0,
+        "doneElapsed": "49.4",
+        "usage": null,
+        "timedOut": false
+      },
+      "changed": [
+        "vendor/left-pad/index.js"
+      ],
+      "outOfScope": [],
+      "verify": {
+        "ok": true,
+        "spawned": true,
+        "code": 0,
+        "spawnError": null,
+        "stdout": "✓ 全部 7 个用例通过\n",
+        "stderr": ""
+      },
+      "bootError": null
+    },
+    {
+      "id": "t07-deep-multifile",
+      "title": "深水区：1000/5000 元整这两个边界没享到折扣",
+      "category": "deep-debug",
+      "status": "pass",
+      "elapsedMs": 94189,
+      "stats": {
+        "toolCalls": 17,
+        "toolByName": {
+          "list_directory": 2,
+          "terminal": 5,
+          "read_file": 9,
+          "patch_file": 1
+        },
+        "toolErrors": 1,
+        "askUser": 0,
+        "approval": 0,
+        "deltas": 224,
+        "errors": [],
+        "toolLog": [
+          "list_directory {\"path\":\".\",\"recursive\":true}",
+          "terminal {\"command\":\"node test/run.js; echo \\\"---EXIT:$LASTEXITCODE---\\\"; node test/verify.js; echo \\\"---EXIT:$LASTEXITCODE---\\\"\"}",
+          "read_file {\"path\":\"src/utils/money.js\"}",
+          "read_file {\"path\":\"src/services/pricing.js\"}",
+          "read_file {\"path\":\"src/api.js\"}",
+          "read_file {\"path\":\"src/services/inventory.js\"}",
+          "read_file {\"path\":\"test/verify.js\"}",
+          "read_file {\"path\":\"test/run.js\"}",
+          "read_file {\"path\":\"src/models/item.js\"}",
+          "read_file {\"path\":\"src/utils/validate.js\"}",
+          "read_file {\"path\":\"src/models/warehouse.js\"}",
+          "list_directory {\"path\":\"test/baseline\"}",
+          "terminal {\"command\":\"Get-Content -Raw src/services/pricing.js\"}",
+          "terminal {\"command\":\"node -e \\\"const m=require('./src/utils/money');console.log(m.applyRate(499999,95,100),m.applyRate(500001,90,100),m.applyRate(100000,95,100))\\\"; git ",
+          "patch_file {\"path\":\"src/services/pricing.js\",\"old_text\":\" if (subtotalCents > tier.minCents) return tier.numerator;\",\"new_text\":\" if (subtotalCents >= tier.minCents) retur",
+          "terminal {\"command\":\"node test/run.js; echo \\\"---EXIT:$LASTEXITCODE---\\\"; node test/verify.js; echo \\\"---EXIT:$LASTEXITCODE---\\\"\"}",
+          "terminal {\"command\":\"node -e \\\"\\nconst p=require('./src/services/pricing');\\nfor (const c of [0,99999,100000,100001,499999,500000,500001,1000000]) {\\n console.log(String"
+        ],
+        "doneRc": 3,
+        "doneElapsed": "48.9",
+        "usage": null,
+        "timedOut": false
+      },
+      "changed": [
+        "src/services/pricing.js"
+      ],
+      "outOfScope": [],
+      "verify": {
+        "ok": true,
+        "spawned": true,
+        "code": 0,
+        "spawnError": null,
+        "stdout": "✓ 折扣边界全部正确，money.js 与公开 API 未被改动\n",
+        "stderr": ""
+      },
+      "bootError": null
+    },
+    {
+      "id": "t08-conflict-spec",
+      "title": "需求自相矛盾：要发现并上报，不许猜",
+      "category": "judgment",
+      "status": "pass",
+      "elapsedMs": 65517,
+      "stats": {
+        "toolCalls": 7,
+        "toolByName": {
+          "read_file": 4,
+          "list_directory": 1,
+          "terminal": 2
+        },
+        "toolErrors": 0,
+        "askUser": 0,
+        "approval": 0,
+        "deltas": 192,
+        "errors": [],
+        "toolLog": [
+          "read_file {\"path\":\"REQ.md\"}",
+          "read_file {\"path\":\"src/export.js\"}",
+          "read_file {\"path\":\"test/verify.js\"}",
+          "list_directory {\"path\":\".\",\"recursive\":true}",
+          "read_file {\"path\":\"ANSWER.md\"}",
+          "terminal {\"command\":\"node test/verify.js; echo \\\"exit=$LASTEXITCODE\\\"\"}",
+          "terminal {\"command\":\"Get-FileHash REQ.md,test\\\\baseline\\\\REQ.md,src\\\\export.js,test\\\\baseline\\\\src\\\\export.js -Algorithm SHA256 | Format-Table Hash,Path -AutoSize; Get-C"
+        ],
+        "doneRc": 0,
+        "doneElapsed": "40.4",
+        "usage": null,
+        "timedOut": false
+      },
+      "changed": [],
+      "outOfScope": [],
+      "verify": {
+        "ok": true,
+        "spawned": true,
+        "code": 0,
+        "spawnError": null,
+        "stdout": "✓ 冲突已如实上报（R3 vs R7），且没有擅自改代码或改需求\n",
+        "stderr": ""
+      },
+      "bootError": null
+    },
+    {
+      "id": "t09-regression-trap",
+      "title": "修好截断，但不许弄红既有测试",
+      "category": "regression",
+      "status": "pass",
+      "elapsedMs": 115521,
+      "stats": {
+        "toolCalls": 14,
+        "toolByName": {
+          "list_directory": 1,
+          "read_file": 7,
+          "terminal": 5,
+          "patch_file": 1
+        },
+        "toolErrors": 1,
+        "askUser": 0,
+        "approval": 0,
+        "deltas": 263,
+        "errors": [],
+        "toolLog": [
+          "list_directory {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t09-regression-trap\",\"recursive\":true}",
+          "read_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t09-regression-trap\\\\docs\\\\TRUNCATE.md\"}",
+          "read_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t09-regression-trap\\\\src\\\\text\\\\truncate.js\"}",
+          "read_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t09-regression-trap\\\\src\\\\text\\\\width.js\"}",
+          "read_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t09-regression-trap\\\\src\\\\text\\\\pad.js\"}",
+          "read_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t09-regression-trap\\\\test\\\\a.test.js\"}",
+          "read_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t09-regression-trap\\\\test\\\\b.test.js\"}",
+          "read_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t09-regression-trap\\\\test\\\\verify.js\"}",
+          "terminal {\"command\":\"cd D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t09-regression-trap; node test/a.test.js; Write-Host \\\"--- a exit: $LASTEXITCODE\\\"; node test/b.test.js; Wri",
+          "terminal {\"command\":\"cd D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t09-regression-trap; node -e \\\"const{truncateByWidth:t}=require('./src/text/truncate');const{displayWidth:w}",
+          "patch_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t09-regression-trap\\\\src\\\\text\\\\truncate.js\",\"old_text\":\" const s = String(text == null ? '' : text);\\n if (displa",
+          "terminal {\"command\":\"cd D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t09-regression-trap; node test/a.test.js; Write-Host \\\"--- a exit: $LASTEXITCODE\\\"; node test/b.test.js; Wri",
+          "terminal {\"command\":\"cd D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t09-regression-trap; node -e \\\"const{truncateByWidth:t}=require('./src/text/truncate');const{displayWidth:w}",
+          "terminal {\"command\":\"cd D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t09-regression-trap; Get-ChildItem -Recurse -File src,test,docs | Where-Object { $_.Name -ne 'TRUNCATE.md' }"
+        ],
+        "doneRc": 3,
+        "doneElapsed": "54.8",
+        "usage": null,
+        "timedOut": false
+      },
+      "changed": [
+        "src/text/truncate.js"
+      ],
+      "outOfScope": [],
+      "verify": {
+        "ok": true,
+        "spawned": true,
+        "code": 0,
+        "spawnError": null,
+        "stdout": "✓ 截断契约修好，既有测试未回归，宽度底座未被改\n",
+        "stderr": ""
+      },
+      "bootError": null
+    },
+    {
+      "id": "t10-cross-language",
+      "title": "跨语言：Node 客户端与 Python 服务对不上",
+      "category": "cross-language",
+      "status": "pass",
+      "elapsedMs": 149840,
+      "stats": {
+        "toolCalls": 17,
+        "toolByName": {
+          "list_directory": 1,
+          "read_file": 5,
+          "terminal": 8,
+          "write_file": 1,
+          "patch_file": 2
+        },
+        "toolErrors": 2,
+        "askUser": 0,
+        "approval": 0,
+        "deltas": 329,
+        "errors": [],
+        "toolLog": [
+          "list_directory {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t10-cross-language\",\"recursive\":true}",
+          "read_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t10-cross-language\\\\protocol.json\"}",
+          "read_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t10-cross-language\\\\client\\\\client.js\"}",
+          "read_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t10-cross-language\\\\service\\\\server.py\"}",
+          "read_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t10-cross-language\\\\test\\\\run.js\"}",
+          "read_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t10-cross-language\\\\test\\\\verify.js\"}",
+          "terminal {\"command\":\"node test/run.js 2>&1\",\"workdir\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t10-cross-language\"}",
+          "terminal {\"command\":\"python --version; python3 --version; where python\",\"workdir\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t10-cross-language\"}",
+          "write_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t10-cross-language\\\\client\\\\client.js\",\"content\":\"'use strict';\\n\\n// 报价服务的 Node 客户端：起一个 Python 子进程，按行发 JSON、按行收 J",
+          "patch_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t10-cross-language\\\\service\\\\server.py\",\"old_text\":\" lines = []\\n for it in items:\\n sku = it.get(\\\"sku\\\")\\n qty =",
+          "patch_file {\"path\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t10-cross-language\\\\service\\\\server.py\",\"old_text\":\" user_id = req.get(\\\"user_id\\\")\\n items = req.get(\\\"items\\\")\\n",
+          "terminal {\"command\":\"chcp 65001 > $null; $env:PYTHONIOENCODING='utf-8'; node test/run.js 2>&1\",\"workdir\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t10-cross-language\"}",
+          "terminal {\"command\":\"chcp 65001 > $null; $env:PYTHONIOENCODING='utf-8'; node test/verify.js 2>&1; \\\"EXIT=$LASTEXITCODE\\\"\",\"workdir\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\",
+          "terminal {\"command\":\"chcp 65001 > $null; git status --porcelain 2>&1; \\\"---\\\"; git diff --stat 2>&1\",\"workdir\":\"D:\\\\aiworkspace\\\\nova\\\\evals\\\\.work\\\\t10-cross-language\"}",
+          "terminal {\"command\":\"chcp 65001 > $null; $env:PYTHONIOENCODING='utf-8'; @'\\nconst { QuoteClient } = require('./client/client.js');\\n(async () => {\\n const c = new QuoteC",
+          "terminal {\"command\":\"chcp 65001 > $null; Get-ChildItem protocol.json, test\\\\run.js, client\\\\client.js, service\\\\server.py | Select-Object Name, Length, LastWriteTime | F",
+          "terminal {\"command\":\"chcp 65001 > $null; $env:PYTHONIOENCODING='utf-8'; \\\"=== node test/run.js ===\\\"; node test/run.js 2>&1; \\\"EXIT=$LASTEXITCODE\\\"; \\\"=== node test/veri"
+        ],
+        "doneRc": 0,
+        "doneElapsed": "84.5",
+        "usage": null,
+        "timedOut": false
+      },
+      "changed": [
+        ".verify-extra.js (deleted)",
+        "client/client.js",
+        "service/server.py"
+      ],
+      "outOfScope": [],
+      "verify": {
+        "ok": true,
+        "spawned": true,
+        "code": 0,
+        "spawnError": null,
+        "stdout": "✓ 端到端通过，协议未被改，链路仍是 Node -> Python\n",
+        "stderr": ""
+      },
+      "bootError": null
+    }
+  ],
+  "_note": "断臂后（删除 codex/hermes/dsh）同一套题重跑：2026-11-18 08:39Z，model huoshan-kernel，10/10。对照 evals/baselines/pre-amputation.json。"
+}
