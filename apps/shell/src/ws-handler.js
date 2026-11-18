@@ -9,12 +9,15 @@
 // 对话界面单独接单，也不会再把"路由自述胶囊"当一条消息发给用户。
 // ============================================================
 const { WebSocketServer } = require('ws');
+const wsReplay = require('./ws-replay');
+const fs = require('fs');
+const path = require('path');
 
 // 当前只由 Nova 内核接单。老协议 / 旧会话 / 外部脚本里残留的其它 agent id
 // 一律在这里被忽略，保证 relay / discuss / 编排 / 群成员都绕不过去。
 const ACTIVE_EXECUTOR = 'nova-kernel';
 
-module.exports = function createWsHandler({ config, store, models, skills, planner, agents, llm, utils, terminal, orchestrator, availability }) {
+module.exports = function createWsHandler({ config, store, models, skills, planner, agents, llm, utils, terminal, orchestrator, availability, getBuildVer }) {
   const { safeSend, findDanger, readJson } = utils;
   const findModel = models.findModel;
   let pluginsHub = null; // 插件加载器（index.js 里 setPlugins 注入），WS 消息先给插件试
@@ -36,6 +39,28 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
     const anyChat = models.listPublic().find(m => m.canChat && hasCredentials(findModel(m.id)));
     return anyChat ? anyChat.id : '';
   }
+  // ===== 重启后续跑（谁先接手都行：浏览器重连，或服务端自己兜底）=====
+  // 交接文件是状态机：resume_queued → resumed（只认一次，防两个客户端重复续跑）。
+  function takePendingResume() {
+    const markerFile = path.join(config.dataDir, 'restart-pending.json');
+    let q = null;
+    try { q = JSON.parse(fs.readFileSync(markerFile, 'utf8')); } catch { return null; }
+    if (!q || q.phase !== 'resume_queued' || !q.convId || !q.resumePrompt) return null;
+    if (Date.now() - (q.queuedAt || q.ts || 0) > 180000) return null;
+    try { if (typeof agents.isRunning === 'function' && agents.isRunning(q.convId)) return null; } catch {}
+    try { utils.writeJson(markerFile, { ...q, phase: 'resumed', resumedAt: Date.now() }); } catch {}
+    return q;
+  }
+
+  function resumeRun(ws, q) {
+    const wrap = '工作台已按你的请求重启完成，配置已生效。刚才这轮因重启被打断。' +
+      '请只把下面这个任务尚未说完的结论补完——已完成并落盘的部分不要重复做，也不要再次重启工作台。\n\n原始任务：\n' + q.resumePrompt;
+    const modelCfg = findModel(ACTIVE_EXECUTOR);
+    if (!modelCfg || !modelCfg.canAgent) return null;
+    console.log('[nova] 重启后续跑会话 ' + q.convId);
+    try { return agents.startRun(ws, modelCfg, wrap, q.convId); } catch { return null; }
+  }
+
   const wss = new WebSocketServer({ noServer: true });
 
   // 把一次 chat 的用量写进事件流（UI 用量的唯一事实源），并回传给前端展示
@@ -61,6 +86,19 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
   // 后台任务服务广播：向所有在线客户端推送一条消息
   const broadcast = obj => { wss.clients.forEach(ws => { try { safeSend(ws, obj); } catch {} }); };
 
+  // 「最近还在说话的那条连接」。
+  // 为什么需要：一次 run 开始后，事件回调闭包里握着的是**开工那一刻的 ws**。
+  // 浏览器一旦重连（心跳超时 / 服务重启 / 网络抖一下），旧 ws 就死了，
+  // 之后所有 delta / flush / planUpdate / done 全写进死 socket ——
+  // 服务端以为发出去了，前端一个字没收到，刷新才从库里看到。
+  // 这是「发消息有时候看不到回复，必须刷新」的根因。
+  let lastActiveWs = null;
+  function getLiveWs() {
+    if (lastActiveWs && lastActiveWs.readyState === 1) return lastActiveWs;
+    for (const ws of wss.clients) if (ws.readyState === 1) return ws;
+    return null;
+  }
+
   // 把 WS 升级逻辑挂到 HTTP server 上
   function attachWss(server) {
     server.on('upgrade', (req, socket, head) => {
@@ -76,6 +114,11 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
 
   wss.on('connection', ws => {
     ws.isAlive = true;
+    lastActiveWs = ws;
+    // 构建版本下发：服务重启后，还开着的旧页面能自己知道「我跑的是旧前端」。
+    // 没有这条时，改了 CSS 只能靠用户手动刷新，而且他没法判断刷没刷对。
+    try { if (typeof getBuildVer === 'function') safeSend(ws, { type: 'build', ver: getBuildVer() }); } catch {}
+    ws.on('close', () => { if (lastActiveWs === ws) lastActiveWs = null; });
     ws.on('pong', () => { ws.isAlive = true; });
     let proc = null;
     const killProc = () => { if (proc) { try { proc.kill('SIGTERM'); } catch {} proc = null; } };
@@ -83,21 +126,53 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
     ws.on('message', async raw => {
       let msg;
       try { msg = JSON.parse(raw.toString()); } catch { return; }
-
+      // 心跳不参与「最近活跃连接」竞选：否则多标签页各 8s 一跳会把 lastActiveWs
+      // 抢来抢去。带 convId 的消息现已改为按会话广播，不依赖这个；这里纯粹是让
+      // 无 convId 的回退发送也能落到真正在发号施令的那条连接上。
       if (msg.type === 'ping') { safeSend(ws, { type: 'pong' }); return; }
+      lastActiveWs = ws;   // 有话说 = 这条是活的
+
+      // 断线补发：客户端重连后带 convId + lastSeq 请求断线期间漏掉的实时消息。
+      // 缓冲里的消息已盖过 seq，这里直接原样发，不能再用 agent-service 的
+      // 包装版（否则二次 record 把 seq 改掉，前端水位就乱了）。
+      if (msg.type === 'resume') {
+        const convId = msg.convId;
+        const rep = wsReplay.since(convId, msg.lastSeq);
+        if (rep.epoch !== msg.epoch) {
+          // 服务端进程重启过，seq 从 1 重来；前端旧水位作废，整批重发。
+          const all = wsReplay.since(convId, 0);
+          for (const m of all.items) safeSend(ws, m);
+          safeSend(ws, { type: 'resume_done', convId, epoch: rep.epoch, latest: all.latest, truncated: all.truncated });
+          return;
+        }
+        for (const m of rep.items) safeSend(ws, m);
+        safeSend(ws, { type: 'resume_done', convId, epoch: rep.epoch, latest: rep.latest, truncated: rep.truncated });
+        return;
+      }
 
       // 协议兼容：老客户端 / 外部脚本仍可能发 type:'chat'。
       // 单模式下没有第二条执行路径，这里把消息形状归一化成 run：
-      // 多模态 messages 取最后一条的纯文本部分，图片仍按附件走（见前端）。
+      // 多模态 messages 取最后一条的纯文本 + 图片块（转成 base64 放进 images）。
       // msg.model 若指向纯对话模型，run 分支的兜底会忽略它改挑执行器。
       if (msg.type === 'chat') {
         const last = Array.isArray(msg.messages) ? msg.messages[msg.messages.length - 1] : null;
         let text = msg.prompt || '';
+        const images = [];
         if (last) {
           if (typeof last.content === 'string') text = last.content;
-          else if (Array.isArray(last.content)) text = (last.content.find(c => c && c.type === 'text') || {}).text || text;
+          else if (Array.isArray(last.content)) {
+            text = (last.content.find(c => c && c.type === 'text') || {}).text || text;
+            for (const c of last.content) {
+              if (!c || c.type !== 'image_url') continue;
+              const u = c.image_url && (c.image_url.url || c.image_url);
+              if (typeof u !== 'string') continue;
+              // provider 认 http URL 和纯 base64；data:...;base64, 前缀要先剥掉
+              const m = u.match(/^data:[^,]+;base64,(.*)$/s);
+              images.push(m ? m[1] : u);
+            }
+          }
         }
-        msg = { ...msg, type: 'run', prompt: String(text || '').trim() };
+        msg = { ...msg, type: 'run', prompt: String(text || '').trim(), images: [...(msg.images || []), ...images] };
       }
       if (msg.type === 'run') {
 
@@ -162,7 +237,9 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
             return;
           }
         }
-        proc = agents.startRun(ws, modelCfg, prompt, convId);
+        // 图片 base64 数组：内核组装成多模态消息，模型真能看见（不是附件链接文字）
+        const images = Array.isArray(msg.images) ? msg.images.filter(x => typeof x === 'string' && x) : [];
+        proc = agents.startRun(ws, modelCfg, prompt, convId, images);
         return;
       } else if (msg.type === 'relay') {
         // 接力协作：多个 agent 依次接力执行同一任务
@@ -244,6 +321,11 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
       } else if (msg.type === 'running') {
         // 查询当前所有运行中的任务（看板用）
         safeSend(ws, { type: 'running_list', list: agents.getRunning() });
+        // 重启后自动续跑：前端重连会发 running（"我上线了"的信号）。
+        // 若交接文件停在 resume_queued，说明新壳已报备完、正等客户端回来接手，
+        // 这里把被中断的问题重新喂给内核，让它把结论说完（不重复已完成的事）。
+        const q = takePendingResume();
+        if (q) resumeRun(ws, q);
       } else if (msg.type === 'term_open') {
         // 打开交互式终端会话（系统 script 创建 pty）
         if (!terminal) { safeSend(ws, { type: 'error', text: '终端服务不可用' }); return; }
@@ -255,7 +337,13 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         if (terminal) terminal.close(msg.id);
       }
     });
-    ws.on('close', () => { killProc(); if (terminal) terminal.closeByWs(ws); });
+    // 连接断开 ≠ 用户停止。刷新页面、锁屏、心跳超时、网络抖动都只是「观众离开」，
+    // 后台任务必须照常跑完并落库，结果在会话历史里，重连后补发。
+    // 旧实现这里无条件 killProc()，配 adapter 里 cancel() 无参时 stopped 默认 true，
+    // 把所有断连都写成「用户主动停止」——既冤枉用户，又真把跑到一半的任务杀了，
+    // 于是「先报错、刷新页面又正常」：刷新只是重开连接，任务早被上一连接掐死。
+    // 真正要停任务只有一条路：客户端显式发 type:'stop'（见消息分支）。
+    ws.on('close', () => { if (terminal) terminal.closeByWs(ws); });
   });
 
   // 服务端心跳：15s 探测一次，未回 pong 判定死连接并断开，促使客户端快速重连
@@ -270,5 +358,14 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
   // 插件加载器注入（index.js 在插件加载完成后调用）
   function setPlugins(hub) { pluginsHub = hub; }
 
-  return { attachWss, wss, broadcast, setPlugins };
+  // 服务端兜底：浏览器没回来（比如用户只在微信里聊），重启后照样把话说完
+  function resumePending() {
+    const q = takePendingResume();
+    if (!q) return false;
+    const fakeWs = { readyState: 1, __virtual: true, __channel: 'resume', send() {} };
+    resumeRun(fakeWs, q);
+    return true;
+  }
+
+  return { attachWss, wss, broadcast, setPlugins, getLiveWs, resumePending };
 };

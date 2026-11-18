@@ -21,12 +21,12 @@ body.panel-hidden .convpanel{display:none}
   background:var(--panel);border:1px solid var(--border);cursor:pointer;transition:.15s}
 .cp-model .sel:hover{border-color:rgba(var(--accentRGB),.45)}
 .cp-model .sel .sec{font-size:10px;font-weight:700;color:var(--accent2);background:rgba(var(--accent2RGB),.12);
-  border-radius:5px;padding:2px 6px;flex-shrink:0}
+  border-radius:6px;padding:2px 6px;flex-shrink:0}
 .cp-model .sel .mname{flex:1;min-width:0;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cp-model .sel .grp{font-size:11px;color:var(--muted);flex-shrink:0}
 .cp-model .sel .caret{color:var(--muted);flex-shrink:0;display:flex}
 .cp-model .sel .caret svg{width:14px;height:14px}
-.cp-model .iconbtn{width:34px;height:34px;border-radius:9px;flex-shrink:0;
+.cp-model .iconbtn{width:34px;height:34px;border-radius:10px;flex-shrink:0;
   background:var(--panel);border:1px solid var(--border)}
 .cp-model .iconbtn svg{width:16px;height:16px}
 .cp-title{font-size:11px;font-weight:700;letter-spacing:.5px;color:var(--muted);padding:6px 16px 4px}
@@ -98,10 +98,10 @@ body.panel-hidden .convpanel{display:none}
   border:1px solid transparent;transition:.15s;margin-bottom:2px}
 .svc-row:hover{background:var(--panel);border-color:var(--border)}
 .svc-name{font-size:13.5px;font-weight:600;display:flex;align-items:center;gap:8px}
-.svc-desc{font-size:11.5px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;
+.svc-desc{font-size:12px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .svc-tag{font-size:10px;font-weight:700;color:var(--accent2);background:rgba(var(--accent2RGB),.12);
-  border-radius:5px;padding:2px 6px;flex-shrink:0}
+  border-radius:6px;padding:2px 6px;flex-shrink:0}
 .svc-tag.custom{color:var(--accent);background:rgba(var(--accentRGB),.12)}
 .svc-go{font-size:11px;font-weight:700;color:var(--accent);flex-shrink:0}
 .sp-cat{font-size:11px;font-weight:800;letter-spacing:.5px;color:var(--muted2);padding:14px 4px 6px;
@@ -110,7 +110,7 @@ body.panel-hidden .convpanel{display:none}
 .mcprow{padding:13px 14px;border-radius:12px;background:var(--panel);border:1px solid var(--border);margin-bottom:8px}
 .mcprow .mcp-top{display:flex;align-items:center;gap:10px;margin-bottom:6px}
 .mcprow .mcp-name{font-size:13.5px;font-weight:700}
-.mcprow code{font-size:11.5px;color:var(--accent2);word-break:break-all}
+.mcprow code{font-size:12px;color:var(--accent2);word-break:break-all}
 
 /* ---- 设置菜单：分组导航（WorkBuddy 式，非表格） ---- */
 .settingsmenu{padding:10px 20px 24px}
@@ -124,7 +124,7 @@ body.panel-hidden .convpanel{display:none}
   justify-content:center;background:rgba(var(--accentRGB),.1);color:var(--accent)}
 .menu-item .mi svg{width:17px;height:17px}
 .menu-item .mt{font-size:13.5px;font-weight:600}
-.menu-item .md{font-size:11.5px;color:var(--muted);margin-top:1px}
+.menu-item .md{font-size:12px;color:var(--muted);margin-top:1px}
 .menu-item .arr{margin-left:auto;color:var(--muted2)}
 
 /* ---- 审批模式选择 ---- */
@@ -148,7 +148,7 @@ body.panel-hidden .convpanel{display:none}
   border:1px solid color-mix(in srgb,var(--appc) 35%,transparent)}
 .ac-body{flex:1;min-width:0}
 .ac-name{font-size:14px;font-weight:700}
-.ac-desc{font-size:11.5px;color:var(--muted);margin-top:3px;display:-webkit-box;
+.ac-desc{font-size:12px;color:var(--muted);margin-top:3px;display:-webkit-box;
   -webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .ac-go{font-size:11px;font-weight:700;color:var(--appc);flex-shrink:0}
 .apphint{grid-column:1/-1;font-size:11px;color:var(--muted2);padding:8px 2px}
@@ -156,7 +156,7 @@ body.panel-hidden .convpanel{display:none}
 .appframe-bar{display:flex;align-items:center;gap:12px;padding:9px 16px;border-bottom:1px solid var(--border);
   background:var(--bg2);flex-shrink:0}
 .appframe-title{font-size:13px;font-weight:700}
-.appframe-open{margin-left:auto;font-size:11.5px;color:var(--accent);text-decoration:none}
+.appframe-open{margin-left:auto;font-size:12px;color:var(--accent);text-decoration:none}
 .appframe .backbtn{font-size:13px;color:var(--muted);background:transparent;border:0;cursor:pointer;padding:4px 8px;border-radius:8px}
 .appframe .backbtn:hover{background:var(--panel2);color:var(--text)}
 

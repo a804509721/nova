@@ -150,6 +150,7 @@ def _build_tool_registry() -> ToolRegistry:
         URLExtractTool,
         DelegateTaskTool,
         DelegateBatchTool,
+        GenerateImageTool,
     )
 
     # 核心层：几乎每个任务都会用到，缺了就得来回加载，反而更慢
@@ -183,6 +184,7 @@ def _build_tool_registry() -> ToolRegistry:
         TaskReportTool,          # 长跑任务汇报
         DelegateTaskTool,        # 派子 agent
         DelegateBatchTool,       # 批量派子 agent
+        GenerateImageTool,       # 出图（写进 uploads，前端直接渲染）
     ]
 
     bus = EventBus()
@@ -623,6 +625,7 @@ class ACPServer:
             sessionId: str (optional) — resume a session
         """
         message = params.get("message", "")
+        images = [x for x in (params.get("images") or []) if isinstance(x, str) and x]
         model = params.get("model", "auto")
         auto_approve = params.get("autoApprove", False)
         session_id = params.get("sessionId")
@@ -643,7 +646,7 @@ class ACPServer:
         response_text = ""
         tool_calls_info: list[dict[str, Any]] = []
 
-        async for chunk in self._agent.run(message):
+        async for chunk in self._agent.run(message, images=images):
             response_text += chunk
 
         # Save session
@@ -679,6 +682,9 @@ class ACPServer:
         "chat/streamChunk" and "chat/streamDone" notifications.
         """
         message = params.get("message", "")
+        # 多模态图片：base64 字符串或 http URL 列表，附到本轮 user 消息。
+        # 外壳（前端附件直传）发来，内核组装成 image_url content 让模型真看见。
+        images = [x for x in (params.get("images") or []) if isinstance(x, str) and x]
         model = params.get("model", "auto")
         auto_approve = params.get("autoApprove", False)
         session_id = params.get("sessionId")
@@ -769,7 +775,7 @@ class ACPServer:
 
                 # Stream chunks as notifications
                 full_text = ""
-                async for chunk in agent.run(message):
+                async for chunk in agent.run(message, images=images):
                     full_text += chunk
                     await self._send_notification(
                         "chat/streamChunk",

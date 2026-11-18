@@ -19,7 +19,7 @@ const {
 const { identityText } = require('./identity-bridge');
 const wsReplay = require('./ws-replay');
 
-module.exports = function createAgentService({ config, store, models, skills, utils, nodeService, broadcast, storeV2 }) {
+module.exports = function createAgentService({ config, store, models, skills, utils, nodeService, broadcast, storeV2, getLiveWs }) {
   const { safeSend: _rawSafeSend, findDanger } = utils;
   const findModel = models.findModel;
 
@@ -28,11 +28,41 @@ module.exports = function createAgentService({ config, store, models, skills, ut
   // 不必刷新页面重拉历史。无 convId 的连接级消息（pong/running_list）不缓冲。
   // 这里在本服务作用域内重定向 safeSend，所有现有调用点自动带上缓冲，零遗漏；
   // 不改动 utils 里的原函数，避免影响 ws-handler 等其它使用者。
+  //
+  // 另外：run 的回调闭包里握着的是开工那一刻的 ws。浏览器重连后那条已经死了，
+  // 不换目标的话输出全写进死 socket（表现就是「看不到回复，刷新才有」）。
+  //
+  // 带 convId 的消息（start/delta/flush/done/tool…）不再投给「最近说话的连接」：
+  // 多标签页时每个标签 8s 一次心跳会互抢 lastActiveWs，把 A 会话的输出投给
+  // 正在看 B 的标签，前端 convId 守卫一比对就把消息吞了 → 看不到、刷新才有。
+  // 改为广播给所有在线连接，前端按 m.convId !== currentConv 自己决定显不显示：
+  // 看 A 的标签收到 A 的增量，看 B 的标签自动丢弃。死 socket 由 safeSend 吞异常跳过。
   const safeSend = (ws, obj) => {
     try {
-      if (obj && obj.convId) return _rawSafeSend(ws, wsReplay.record(obj.convId, obj));
+      if (obj && obj.convId) {
+        const stamped = wsReplay.record(obj.convId, obj); // 只在这里盖一次 seq
+        // 渠道（微信等）虚拟连接发起的 run：给事件盖上来源标记再广播。
+        // 浏览器收到 channel 非 web 的事件就知道"这不是我眼前这段对话在跑"，
+        // 不会再把 currentConv 切到渠道会话、把对方回复画进你的对话里。
+        const out = (ws && ws.__virtual && ws.__channel)
+          ? Object.assign({}, stamped, { channel: ws.__channel })
+          : stamped;
+        if (typeof broadcast === 'function') {
+          broadcast(out);
+          // 虚拟连接（微信等通道塞进来的"假 ws"）不在广播列表里，必须单独投递。
+          // 之前这里直接 return，导致微信通道永远收不到 delta/done，每条消息都只能
+          // 等 8 分钟兜底超时，用户看到的是「（执行失败：超时）」。
+          if (ws && ws.__virtual) _rawSafeSend(ws, stamped);
+          return;
+        }
+        return _rawSafeSend(ws, out); // 兜底：没注入 broadcast 时发原连接
+      }
     } catch {}
-    return _rawSafeSend(ws, obj);
+    let target = ws;
+    try {
+      if (!target || target.readyState !== 1) target = (typeof getLiveWs === 'function' && getLiveWs()) || target;
+    } catch {}
+    return _rawSafeSend(target, obj);
   };
 
   // ===== 工作区初始化（项目目录 + git 仓库）=====
@@ -698,6 +728,9 @@ ${prompt}`;
   function touchTask(convId) { const t = runningTasks.get(convId); if (t) t.info.lastActivity = Date.now(); }
   function untrackTask(convId) { runningTasks.delete(convId); }
   function stopTask(convId) {
+    // 停止 = 连排队的一起取消；否则用户点了停止，队列里的下一条还会自己跑起来
+    const droppedN = clearPendingRuns(convId);
+    if (droppedN) console.log('[agent] stop 一并清掉排队 ' + droppedN + ' 条');
     const t = runningTasks.get(convId);
     if (t) { try { t.cancel('⏹ 已停止'); } catch {} }
     // 兜底解锁：会话锁（runningConvs）只在 doneCb 里释放，执行器一旦没回 done
@@ -805,8 +838,38 @@ ${prompt}`;
       const files = changed.length + deleted.length;
       const text = '📝 **本次改动（未提交）**（' + files + ' 个文件）'
         + (parts.length ? '\n\n' + parts.join('\n') : '\n\n建议 review 后提交');
-      return { text, files };
+      // 结构化清单：右侧「改动」卡片按行渲染用。只有 text 的话右栏只能贴一段 markdown，
+      // 328px 宽放不下表格，等于又变回正文里那张大表。
+      const list = changed.map(e => ({ path: e.path, code: e.code || 'M' }))
+        .concat(deleted.map(p => ({ path: p, code: 'D' })));
+      return { text, files, list };
     } catch (e) { return null; }
+  }
+
+  // 一轮跑完给正文留下一句话。
+  // 过程（命令/改动）搬进右侧面板后，正文只剩模型的自然语言——而这个模型大部分
+  // 时间不写自然语言，结果就是一整轮跑完正文空白，用户看不出"到底做成了没有"。
+  // 这条小结是**机械统计**，不是模型编的结论：数字全部来自 runtime。
+  function buildRunSummary(o) {
+    const {
+      elapsed, ok, reason, changed, changedList, shellCalls, fileWriteCalls, liveText,
+    } = o || {};
+    const bits = [];
+    if (changed) bits.push('改动 ' + changed + ' 个文件');
+    if (shellCalls) bits.push('执行 ' + shellCalls + ' 条命令');
+    if (fileWriteCalls) bits.push('写文件 ' + fileWriteCalls + ' 次');
+    const head = ok
+      ? ('本轮完成' + (elapsed != null ? '（' + elapsed + 's）' : '') + (bits.length ? '：' + bits.join(' · ') : ''))
+      : ('本轮未通过' + (elapsed != null ? '（' + elapsed + 's）' : '') + (reason ? '：' + String(reason).slice(0, 120) : ''));
+    const lines = [head];
+    if (!ok && bits.length) lines.push(bits.join(' · '));
+    const list = Array.isArray(changedList) ? changedList : [];
+    if (list.length) {
+      const show = list.slice(0, 8).map(e => e.path);
+      lines.push('改了：' + show.join('、') + (list.length > show.length ? (' 等 ' + list.length + ' 个') : ''));
+    }
+    if (!String(liveText || '').trim()) lines.push('（该轮没有文字说明，过程见右侧「命令」面板）');
+    return lines.join('\n');
   }
   // ===== 待审批任务：id -> { ws, prompt, model, convId } =====
   const pendingApprovals = new Map();
@@ -878,6 +941,36 @@ ${prompt}`;
   }
   // 并发锁：同一会话同时只允许一条任务在跑，避免抢同一 codex 会话导致上下文错乱
   const runningConvs = new Set();
+  // 排队语义：同一会话在跑时，新消息入队、等当前 run 收尾后自动接力，不再直接丢弃。
+  // 丢弃在手机/微信上尤其致命——用户发完就锁屏，回来只看到"上一条任务还没跑完"，内容永久丢。
+  // 对齐 Hermes(gateway/run_busy.py: busy-session queueing) 与 openclaw(dispatch.ts: queueAdmissionNotice)。
+  const pendingRuns = new Map(); // convId -> [{ ws, modelCfg, prompt, images, enqueuedAt }]
+  const MAX_PENDING_PER_CONV = 3;
+
+  function drainPendingRuns(convId) {
+    try {
+      const q = pendingRuns.get(convId);
+      if (!q || !q.length) { pendingRuns.delete(convId); return; }
+      const next = q.shift();
+      if (q.length) pendingRuns.set(convId, q); else pendingRuns.delete(convId);
+      console.log('[agent] convId=' + convId + ' 接力排队中的下一条，剩余 ' + q.length + ' 条');
+      setImmediate(() => {
+        try { startRun(next.ws, next.modelCfg, next.prompt, convId, next.images); }
+        catch (e) { console.log('[agent] 队列接力失败：' + e.message); }
+      });
+    } catch (e) { console.log('[agent] drainPendingRuns 出错：' + e.message); }
+  }
+  function clearPendingRuns(convId) {
+    const q = pendingRuns.get(convId);
+    if (!q || !q.length) return 0;
+    pendingRuns.delete(convId);
+    for (const item of q) {
+      try {
+        safeSend(item.ws, { type: 'done', mode: 'agent', rc: -2, elapsed: '0', convId, reason: '已取消排队' });
+      } catch {}
+    }
+    return q.length;
+  }
 
   // ===== ask_user 阻塞提问（内核 ask_user 工具 → 前端输入卡片）=====
   const pendingAskUsers = new Map(); // aid -> { ws, resolve }
@@ -907,10 +1000,19 @@ ${prompt}`;
     for (const c of store.listConversations()) {
       if (c.status === 'running' || c.status === 'waiting') {
         store.setConversationStatus(c.id, 'failed');
-        store.appendMessage(c.id, {
-          role: 'assistant', model: 'system', mode: 'system', rc: -1, at: Date.now(),
-          content: '⚠ 工作台重启，上次任务已中断并标记为失败。需要继续请重发消息（内核会从最近检查点续跑）。',
-        });
+        // 主动重启且已排队续跑的会话：马上要自动接着说，别插"中断失败"误导
+        // （否则先红一条失败、再绿一条续跑，用户以为出错刷新又变好）。
+        let willResume = false;
+        try {
+          const m = JSON.parse(fs.readFileSync(path.join(config.dataDir, 'restart-pending.json'), 'utf8'));
+          willResume = !!(m && m.convId === c.id && m.phase === 'resume_queued' && m.resumePrompt);
+        } catch {}
+        if (!willResume) {
+          store.appendMessage(c.id, {
+            role: 'assistant', model: 'system', mode: 'system', rc: -1, at: Date.now(),
+            content: '⚠ 工作台重启，上次任务已中断并标记为失败。需要继续请重发消息（内核会从最近检查点续跑）。',
+          });
+        }
         n++;
       }
     }
@@ -927,11 +1029,33 @@ ${prompt}`;
 
   // ===== 单个 agent 任务执行（发出 start、跑 agent、落库+通知）=====
 function startRun(ws, modelCfg, prompt, convId, images) {
-    // 并发锁：同会话已完成上一条任务前，忽略新消息(避免抢同一 codex 会话)
+    // 并发锁：同一会话上一条还没跑完时，新消息进队列等它收尾接力，不再直接丢弃。
     if (convId && runningConvs.has(convId)) {
-      console.log('[agent] convId=' + convId + ' 正在运行，忽略并发消息');
-      safeSend(ws, { type: 'error', text: '上一条任务还没跑完，请先点 ⏹ 停止它，或等它结束再发。', convId });
-      return { rejected: true, cancel() {} }; // 显式标记被拒，调度方（如 longrun）可识别重试
+      const q = pendingRuns.get(convId) || [];
+      if (q.length >= MAX_PENDING_PER_CONV) {
+        console.log('[agent] convId=' + convId + ' 排队已满（' + MAX_PENDING_PER_CONV + '），拒绝新消息');
+        safeSend(ws, { type: 'error', text: '这条没排队：本会话已有 ' + MAX_PENDING_PER_CONV + ' 条在等，等前面的跑完再发。', convId });
+        return { rejected: true, cancel() {} }; // 显式标记被拒，调度方（如 longrun）可识别重试
+      }
+      const item = { ws, modelCfg, prompt, images, enqueuedAt: Date.now() };
+      q.push(item);
+      pendingRuns.set(convId, q);
+      console.log('[agent] convId=' + convId + ' 正在运行，新消息入队第 ' + q.length + ' 位');
+      emitRun('run.queued', convId, { position: q.length, prompt: String(prompt || '').slice(0, 120) });
+      safeSend(ws, { type: 'queued', convId, position: q.length, model: modelCfg.id });
+      return {
+        queued: true,
+        cancel() {
+          try {
+            const list = pendingRuns.get(convId) || [];
+            const i = list.indexOf(item);
+            if (i >= 0) list.splice(i, 1);
+            if (list.length) pendingRuns.set(convId, list); else pendingRuns.delete(convId);
+            // 给等待方一个明确的结束信号，否则 longrun 之类的调用方会一直等 done
+            safeSend(ws, { type: 'done', mode: 'agent', rc: -2, elapsed: '0', convId, reason: '已取消排队' });
+          } catch {}
+        },
+      };
     }
     runningConvs.add(convId);
     const runId = newRunId();
@@ -1028,9 +1152,25 @@ function startRun(ws, modelCfg, prompt, convId, images) {
           reason: okRun ? null : (gate.ok ? (stopNote || lastErr || ('exit=' + code)) : gate.reason),
         });
         if (dNow) {
-          store.appendMessage(convId, { role: 'assistant', content: dNow.text, at: Date.now(), model: modelCfg.id, mode: 'diff', rc: 0 });
-          safeSend(ws, { type: 'diff', convId });
+          // diffFiles 一起落库：刷新/回放时右侧「改动」卡片要能重建，不能只有一段 markdown
+          store.appendMessage(convId, {
+            role: 'assistant', content: dNow.text, at: Date.now(), model: modelCfg.id,
+            mode: 'diff', rc: 0, diffFiles: dNow.list,
+          });
+          safeSend(ws, { type: 'diff', convId, files: dNow.files, list: dNow.list });
         }
+        try {
+          const summaryText = buildRunSummary({
+            elapsed, ok: okRun, reason: gate.ok ? (stopNote || lastErr) : gate.reason,
+            changed: dNow ? dNow.files : 0, changedList: dNow ? dNow.list : [],
+            shellCalls, fileWriteCalls, liveText,
+          });
+          store.appendMessage(convId, {
+            role: 'assistant', content: summaryText, at: Date.now(), model: modelCfg.id,
+            mode: 'summary', rc: 0,
+          });
+          safeSend(ws, { type: 'summary', convId, text: summaryText });
+        } catch {}
         const notif = store.addNotification('task',
           okRun ? '任务完成' : (stopNote ? '任务已停止' : (gate.ok ? '任务失败' : '任务未通过验收')),
           String(prompt || '').slice(0, 30) + (okRun ? ' ✓' : (stopNote ? ' ⏹' : ' ✗')), convId);
@@ -1043,6 +1183,9 @@ function startRun(ws, modelCfg, prompt, convId, images) {
       } catch (e) {
         console.log('[agent] doneCb ERROR: ' + e.message);
         try { safeSend(ws, { type: 'done', mode: 'agent', rc: code, elapsed, convId }); } catch {}
+      } finally {
+        // 无论成功还是异常收尾，都要把排队中的下一条接力跑起来，否则队列永久卡住
+        drainPendingRuns(convId);
       }
     };
     const toolCb = tool => {
@@ -1050,8 +1193,15 @@ function startRun(ws, modelCfg, prompt, convId, images) {
       lastActivity = Date.now();
       const s = String(tool);
       if (s.startsWith('__plan__')) {
-        // update_plan 清单快照：推前端卡片渲染，不进 runLog / 不显示原始行
-        try { safeSend(ws, { type: 'planUpdate', convId, steps: JSON.parse(s.slice(8)) }); } catch {}
+        // update_plan 清单快照：推前端卡片渲染，不进 runLog / 不显示原始行。
+        // 同时落库到会话元数据：计划是「这段对话做到哪了」，刷新/切回会话都得还在，
+        // 不能只活在这一轮的内存里。
+        let steps = null;
+        try { steps = JSON.parse(s.slice(8)); } catch {}
+        if (Array.isArray(steps)) {
+          try { store.setConversationMeta(convId, { plan: steps }); } catch {}
+          try { safeSend(ws, { type: 'planUpdate', convId, steps }); } catch {}
+        }
         return;
       }
       if (s.startsWith('✗') || s.startsWith('⚠')) lastErr = s.slice(0, 300); // 记录失败原因，run.end / done 消息随行

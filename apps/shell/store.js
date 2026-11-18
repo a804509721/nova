@@ -89,6 +89,9 @@ function listConversations() {
   return read(CONV_FILE).map(c => ({
     id: c.id, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt,
     status: c.status || 'idle',
+    // 来源渠道（weixin 等外部通道建的会话）。前端靠它区分"网页会话"和"渠道会话"：
+    // 首屏选会话、以及收到别处发起的 run 事件时，不能把渠道会话当成当前对话。
+    channel: c.channel || null,
     messageCount: (c.messages || []).length,
     model: c.model || (c.messages && c.messages[0] && c.messages[0].model) || 'chat',
     groupAgents: c.groupAgents || null,

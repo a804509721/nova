@@ -43,6 +43,7 @@ export const api = {
   putModels: (models) => sendJSON('/api/models/config', 'PUT', { models }),
   gatewayUsage: () => getJSON('/api/gateway/usage'),
   gatewayConfig: () => getJSON('/api/gateway/config'),
+  executors: () => getJSON('/api/executors'),
   saveGatewayConfig: (models) => sendJSON('/api/gateway/config', 'PUT', { models }),
   testChannel: (model, channel, chan) => sendJSON('/api/gateway/test', 'POST', { model, channel, chan }),
   notifications: () => getJSON('/api/notifications'),

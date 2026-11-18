@@ -1,0 +1,354 @@
+// ============================================================
+// Nova — 微信（个人号）通道
+// ------------------------------------------------------------
+// 走腾讯 iLink Bot API（不是 hook、不逆向客户端）：
+//   GET/POST  https://ilinkai.weixin.qq.com/ilink/bot/getupdates   长轮询收消息
+//   POST      .../ilink/bot/sendmessage                           发消息（必须回带 context_token）
+// 凭据来自 tools/weixin-login.py 扫码后写入 data/channels/weixin.json。
+//
+// 设计取舍：
+//   - 一条微信消息 = Nova 里的一次 run，复用 agents.startRun；
+//   - 用一个"假 ws"接流：agent 的事件本来就走 safeSend(ws, obj)，只要这个对象有
+//     readyState=1 和 send()，整条链路一个字都不用改；
+//   - 只把「正文 + 机械小结」发回微信：命令行/JSON 过程发到手机上没人看；
+//   - 每个 peer 一条串行队列，避免用户在微信里连发两条把上下文跑乱。
+// ============================================================
+const { toWeixinText } = require('./md-plain');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const BASE_INFO = { channel_version: '2.2.0' };
+const EP_UPDATES = 'ilink/bot/getupdates';
+const EP_SEND = 'ilink/bot/sendmessage';
+const EP_TYPING = 'ilink/bot/sendtyping';
+const LONG_POLL_MS = 40000;
+const API_TIMEOUT_MS = 20000;
+
+module.exports = function createWeixinChannel({ config, store, models, agents, log }) {
+  const dir = path.join(config.dataDir, 'channels');
+  const credPath = path.join(dir, 'weixin.json');
+  const syncPath = path.join(dir, 'weixin-sync.json');
+  const mapPath = path.join(dir, 'weixin-sessions.json');
+  // 在途台账：哪条微信消息正在跑、还没回。进程被杀（重启/崩溃）后
+  // 靠它认出「这条永远不会有回复了」，起来时补一句。
+  // 不能拿会话 status 判断 —— 实测重启后那条会话被记成 failed/done，
+  // 按 status==='running' 去扫根本扫不到（这就是 2026-11-18 那次漏报的原因）。
+  const inflightPath = path.join(dir, 'weixin-inflight.json');
+  // 跨端镜像台账：{ convId: 过期时间戳 }
+  const mirrorPath = path.join(dir, 'weixin-mirror.json');
+  const mirrorBuf = new Map();   // convId -> 已收到的 delta 文本
+  const say = (m) => { try { (log || console.log)('[weixin] ' + m); } catch {} };
+
+  let creds = null;
+  let running = false;
+  let stopped = false;
+  let syncBuf = '';
+  let sessions = {};          // weixin user_id -> nova convId
+  const seen = new Map();     // 去重：msg key -> ts
+  const queues = new Map();   // peer -> Promise chain
+
+  function loadJson(p, dflt) {
+    try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return dflt; }
+  }
+  function saveJson(p, v, mode) {
+    try {
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, JSON.stringify(v, null, 2), { encoding: 'utf8', ...(mode ? { mode } : {}) });
+    } catch (e) { say('写盘失败 ' + p + ': ' + e.message); }
+  }
+
+  function headers(body) {
+    const uin = Buffer.from(String(crypto.randomBytes(4).readUInt32BE(0)), 'utf8').toString('base64');
+    const h = {
+      'Content-Type': 'application/json',
+      AuthorizationType: 'ilink_bot_token',
+      'X-WECHAT-UIN': uin,
+      'iLink-App-Id': 'bot',
+      'iLink-App-ClientVersion': String((2 << 16) | (2 << 8)),
+    };
+    if (body != null) h['Content-Length'] = String(Buffer.byteLength(body, 'utf8'));
+    if (creds && creds.token) h.Authorization = 'Bearer ' + creds.token;
+    return h;
+  }
+
+  async function api(endpoint, payload, timeoutMs) {
+    const body = payload == null ? null
+      : JSON.stringify({ ...payload, base_info: BASE_INFO });
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), timeoutMs || API_TIMEOUT_MS);
+    try {
+      const r = await fetch(creds.base_url.replace(/\/$/, '') + '/' + endpoint, {
+        method: body == null ? 'GET' : 'POST',
+        headers: headers(body),
+        body: body == null ? undefined : body,
+        signal: ctl.signal,
+      });
+      const text = await r.text();
+      if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + text.slice(0, 160));
+      return text ? JSON.parse(text) : {};
+    } finally { clearTimeout(t); }
+  }
+
+  /* ---------------- 收 ---------------- */
+
+  async function pollOnce() {
+    let resp;
+    try {
+      resp = await api(EP_UPDATES, { get_updates_buf: syncBuf }, LONG_POLL_MS);
+    } catch (e) {
+      // 长轮询超时是正常的：iLink 在没消息时不回，abort 掉当空转
+      if (e.name !== 'AbortError') say('getupdates 失败：' + e.message);
+      return;
+    }
+    if (resp && resp.get_updates_buf && resp.get_updates_buf !== syncBuf) {
+      syncBuf = String(resp.get_updates_buf);
+      saveJson(syncPath, { get_updates_buf: syncBuf });
+    }
+    const msgs = Array.isArray(resp && resp.msgs) ? resp.msgs : [];
+    for (const m of msgs) {
+      try { await onMessage(m); } catch (e) { say('处理入站出错：' + e.message); }
+    }
+  }
+
+  function extractText(itemList) {
+    for (const it of itemList || []) {
+      if (it && it.type === 1 && it.text_item && it.text_item.text) return String(it.text_item.text);
+      if (it && it.voice_item && it.voice_item.text) return String(it.voice_item.text);
+    }
+    return '';
+  }
+
+  function convFor(userId) {
+    const key = String(userId || '').trim();
+    if (sessions[key] && store.getConversation(sessions[key])) return sessions[key];
+    const c = store.createConversation('微信 · ' + key.slice(0, 10));
+    // 渠道标记：会话列表/侧栏靠它区分来源（网页发起的会话没有这个字段）。
+    // 对齐 Hermes 的 SessionSource(platform/chat_id) 与 openclaw 的 sessionKey：跨端共享记忆，
+    // 但对话流各自一份，不互相串。
+    try { store.setConversationMeta(c.id, { channel: 'weixin', channelPeer: key }); } catch {}
+    sessions[key] = c.id;
+    saveJson(mapPath, sessions, 0o600);
+    say('新会话 ' + c.id + ' ← ' + key);
+    return c.id;
+  }
+
+  async function onMessage(msg) {
+    const from = String((msg && msg.from_user_id) || '').trim();
+    if (!from || !creds) return;
+    if (from === creds.account_id) return;              // 自己发的，回环丢弃
+    const key = String(msg.msg_id || (msg.context_token || '') + ':' + (msg.create_time || ''));
+    const now = Date.now();
+    for (const [k, ts] of seen) if (now - ts > 300000) seen.delete(k);
+    if (key && seen.has(key)) return;
+    if (key) seen.set(key, now);
+
+    const text = extractText(msg.item_list);
+    if (!text.trim()) { say('非文本消息，本轮先不处理 from=' + from); return; }
+    const ctxToken = String(msg.context_token || '');
+
+    say('收到 ' + from.slice(0, 12) + '：' + text.slice(0, 40));
+    const prev = queues.get(from) || Promise.resolve();
+    const task = prev.then(() => runOne(from, text, ctxToken)).catch((e) => say('run 失败：' + e.message));
+    queues.set(from, task);
+  }
+
+  /* ---------------- 跑一轮 + 回 ---------------- */
+
+  function runOne(peer, prompt, ctxToken) {
+    return new Promise((resolve) => {
+      const convId = convFor(peer);
+      const modelCfg = models.findModel('nova-kernel') || models.listPublic()[0];
+      if (!modelCfg) { say('没有可用执行器'); resolve(); return; }
+
+      let text = '';
+      let finished = false;
+      const finish = (why) => {
+        if (finished) return;
+        finished = true;
+        const body = (text || '').trim() || (why === 'ok' ? '（这一轮没有文字输出）' : ('（执行失败：' + why + '）'));
+        // 先把回复发出去，再销台账：send 失败也销——重发提示比一直挂着重复提醒更好
+        send(peer, body, ctxToken).finally(() => { clearInflight(peer); resolve(); });
+      };
+
+      // 记账：这条消息从此刻起「在途」，进程若在回复前被杀，起来时补一句提示
+      markInflight(peer, convId, prompt);
+
+      // 假 ws：agent 的 safeSend(ws, obj) 只要求 readyState 和 send()
+      // __virtual 标记很关键：带 convId 的事件在 agent-service 里默认走 broadcast
+      // （只发给浏览器连接），没有这个标记就永远收不到 delta/done，只能等 8 分钟超时。
+      const fakeWs = {
+        readyState: 1,
+        __virtual: true,
+        // 渠道名会随事件一起广播给浏览器（agent-service 的 safeSend），
+        // 前端据此判定"这不是网页里眼前这段对话在跑"，不去接管 currentConv。
+        __channel: 'weixin',
+        send(raw) {
+          let ev; try { ev = JSON.parse(raw); } catch { return; }
+          // 广播流里混着别的会话（同一时间用户在网页里聊天），按 convId 过滤
+          if (ev.convId && ev.convId !== convId) return;
+          if (ev.type === 'delta' && ev.text) text += ev.text;
+          else if (ev.type === 'summary' && ev.text) text = (text ? text + '\n\n' : '') + ev.text;
+          else if (ev.type === 'error' && ev.text) say('run error: ' + ev.text);
+          else if (ev.type === 'done') finish(ev.rc === 0 || ev.rc == null ? 'ok' : String(ev.reason || ev.rc));
+        },
+      };
+
+      store.appendMessage(convId, { role: 'user', content: prompt, at: Date.now(), model: modelCfg.id, mode: 'weixin' });
+      try {
+        agents.startRun(fakeWs, modelCfg, prompt, convId, []);
+        say('run 已启动 conv=' + convId);
+      } catch (e) {
+        say('startRun 抛错：' + e.message);
+        clearInflight(peer);
+        resolve();
+        return;
+      }
+      // 兜底：8 分钟还没 done 就别让 peer 的队列堵死
+      setTimeout(() => finish('超时'), 480000);
+    });
+  }
+
+  async function send(to, text, ctxToken) {
+    // 微信客户端不渲染 markdown，也收不到 image_item（实测只显示文字），
+    // 所以发出去之前统一洗成纯文本：图片 → 「[图片] 描述」+ 公网链接。
+    const body = toWeixinText(String(text)).slice(0, 3500);
+    const clientId = 'nova-' + crypto.randomBytes(8).toString('hex');
+    const msg = {
+      from_user_id: '', to_user_id: to, client_id: clientId,
+      message_type: 2, message_state: 2,
+      item_list: [{ type: 1, text_item: { text: body } }],
+    };
+    if (ctxToken) msg.context_token = ctxToken;
+    try {
+      const r = await api(EP_SEND, { msg });
+      say('已回复 ' + to.slice(0, 12) + '（' + body.length + ' 字）ret=' + (r && r.ret));
+    } catch (e) {
+      say('发送失败：' + e.message);
+    }
+  }
+
+  /* ---------------- 跨端镜像：把网页里跑的这轮结果推回微信 ---------------- */
+  // 场景（2026-11-18 实测）：陛下只在微信里聊，工作台重启后续跑发生在网页，
+  // 微信这头一声不响 —— 他看到的就只有「重启」发出去、然后没有下文。
+  // 机制：标注某个会话为"需要镜像"，通道订阅广播事件，收满 delta 后整段发过去，用完即删。
+
+  function peerByConv(convId) {
+    for (const [p, c] of Object.entries(sessions || {})) if (c === convId) return p;
+    return null;
+  }
+
+  function mirrorConv(convId, ttlMs) {
+    if (!convId) return;
+    const all = readMirror();
+    all[convId] = Date.now() + (ttlMs || 10 * 60 * 1000);
+    saveJson(mirrorPath, all, 0o600);
+  }
+
+  // 直接给某个会话对应的微信用户发一条（重启报备用）
+  function notifyPeer(convId, text) {
+    const peer = peerByConv(convId);
+    if (!peer || !text) return false;
+    send(peer, text, '');
+    return true;
+  }
+
+  // 广播回调：只认被标注的会话，一次用完即删
+  function onBroadcast(ev) {
+    try {
+      if (!ev || !ev.convId) return;
+      const all = readMirror();
+      const until = all[ev.convId];
+      if (!until) return;
+      if (Date.now() > until) { delete all[ev.convId]; saveJson(mirrorPath, all, 0o600); return; }
+      if (ev.type === 'delta' && typeof ev.text === 'string') {
+        mirrorBuf.set(ev.convId, (mirrorBuf.get(ev.convId) || '') + ev.text);
+        return;
+      }
+      if (ev.type === 'done') {
+        const text = (mirrorBuf.get(ev.convId) || '').trim();
+        mirrorBuf.delete(ev.convId);
+        delete all[ev.convId];
+        saveJson(mirrorPath, all, 0o600);
+        const peer = peerByConv(ev.convId);
+        if (peer && text) send(peer, text, '');
+      }
+    } catch (e) { say('镜像失败：' + e.message); }
+  }
+
+  /* ---------------- 生命周期 ---------------- */
+
+  // ===== 在途台账 =====
+  function readInflight() {
+    const v = loadJson(inflightPath, {});
+    return v && typeof v === 'object' ? v : {};
+  }
+  function readMirror() {
+    const v = loadJson(mirrorPath, {});
+    return v && typeof v === 'object' ? v : {};
+  }
+
+  function markInflight(peer, convId, prompt) {
+    const all = readInflight();
+    all[peer] = { convId, at: Date.now(), prompt: String(prompt || '').slice(0, 200) };
+    saveJson(inflightPath, all, 0o600);
+  }
+  function clearInflight(peer) {
+    const all = readInflight();
+    if (!all[peer]) return;
+    delete all[peer];
+    if (Object.keys(all).length) saveJson(inflightPath, all, 0o600);
+    else { try { fs.unlinkSync(inflightPath); } catch {} }
+  }
+
+  // 上次退出时还有消息在途（重启 / 崩溃）：那条永远等不到回复了——
+  // 进程一死，run 的回调、fakeWs、这轮的 context_token 全没了，send() 根本没机会执行。
+  // 真实事故：重启正好落在「详细介绍你自己」这轮中途，微信那头一个字都没收到，
+  // 正文只流进了网页（续跑走广播），用户只能问「为什么这个回复微信没有收到」。
+  // 起来时补一句，别让人在手机那头干等。
+  function noticeInterrupted() {
+    let all = {};
+    try { all = readInflight(); } catch { return; }
+    const peers = Object.keys(all);
+    if (!peers.length) return;
+    for (const peer of peers) {
+      const rec = all[peer] || {};
+      say('上次退出时 ' + peer.slice(0, 12) + ' 的消息在途被打断（conv=' + (rec.convId || '?') + '），补一句提示');
+      send(peer, '（上一条被工作台重启打断，没来得及回你——重发一次那句，我接着答）', '');
+      clearInflight(peer);
+    }
+  }
+
+  function start() {
+    creds = loadJson(credPath, null);
+    if (!creds || !creds.token || !creds.account_id) { say('未登录，通道不启动（先跑 tools/weixin-login.py）'); return false; }
+    syncBuf = String((loadJson(syncPath, {}) || {}).get_updates_buf || '');
+    sessions = loadJson(mapPath, {}) || {};
+    if (running) return true;
+    running = true;
+    stopped = false;
+    say('通道启动 account=' + creds.account_id);
+    (async () => {
+      noticeInterrupted();
+      while (!stopped) {
+        try { await pollOnce(); } catch (e) { say('轮询异常：' + e.message); }
+        await new Promise((r) => setTimeout(r, stopped ? 0 : 800));
+      }
+      say('通道停止');
+    })();
+    return true;
+  }
+
+  function stop() { stopped = true; running = false; }
+  function status() {
+    if (!creds) creds = loadJson(credPath, null);
+    return {
+      bound: !!(creds && creds.token),
+      account: creds && creds.account_id,
+      running,
+      peers: Object.keys(sessions || {}).length,
+    };
+  }
+
+  return { start, stop, status, send, notifyPeer, mirrorConv, onBroadcast, peerByConv };
+};

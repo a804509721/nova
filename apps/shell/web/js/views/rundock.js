@@ -24,9 +24,126 @@ let _cards = [];             // 结构化工具调用（原地更新，不重排
 let _cardSeq = 0;            // 没有 id 的调用的稳定键
 let _plan = [];              // 最近一次计划
 let _planConv = null;
+let _diffs = [];               // 本轮改动清单（结构化：{path, code}）
 
 const PLAN_ICON = { pending: '○', in_progress: '◐', completed: '✓' };
 const PLAN_CLS = { pending: 'ps-pend', in_progress: 'ps-run', completed: 'ps-done' };
+
+/* 参数里「哪一栏才是人想看的那一句」。模型吐的 arguments 是完整 JSON，
+   原样贴出来就是 `{"command":"cd /work && pyt…` —— 前缀占掉一半宽度，
+   截断后既看不出是什么命令，也看不出在哪个路径。取一个字段就够了。 */
+const ARG_KEY = {
+  terminal: 'command', shell: 'command', run_command: 'command', bash: 'command',
+  read_file: 'path', write_file: 'path', patch_file: 'path', list_directory: 'path',
+  view_image: 'path', screenshot: 'path', open_file: 'path',
+  search_files: 'pattern', grep: 'pattern',
+  web_fetch: 'url', extract_urls: 'url', web_search: 'query',
+  delegate_task: 'task', chat_search: 'query', remember: 'fact',
+};
+
+/* 参数里的长绝对路径（形如 /a/b/c/shots/x.png）
+   在 328px 里会折成两三行，而真正有信息量的是最后的文件名。
+   中间省略保尾部：…/shots/x.png。只处理明显是路径的片段，命令本身不动。 */
+function tidyArgs(text) {
+  // 家目录前缀折叠成 ~：同一条命令里 5 次出现同一个根路径，纯占宽度
+  const s0 = String(text || '')
+    .replace(/\/home\/[^\s\/]+/g, '~')
+    .replace(/[A-Za-z]:\\Users\\[^\\\s]+/g, '~');
+  return s0.replace(/(?:~|\/|\b[A-Za-z]:[\\/])[^\s"'|;]+/g, (m) => {
+    if (m.length <= 28) return m;
+    const parts = m.split(/[\\/]/).filter(Boolean);
+    if (parts.length < 3) return m;
+    return '…/' + parts.slice(-2).join('/');
+  });
+}
+
+function prettyArgs(tool, raw) {
+  if (raw == null) return '';
+  let obj = raw;
+  // 有的路径把 arguments 存成了「JSON 的 JSON」（历史回放里见过），剥壳剥到底
+  for (let i = 0; i < 4 && typeof obj === 'string'; i++) {
+    const s = obj.replace(/\s+/g, ' ').trim();
+    if (!s) return '';
+    if (s[0] !== '{' && s[0] !== '[' && s[0] !== '"') return s;   // 不是 JSON 就原样
+    try {
+      obj = JSON.parse(s);
+    } catch {
+      // 历史回放里的 arguments 会被截断成 `{"command":"cd /… && pyt`，
+      // JSON.parse 必然失败。这时候把首字段的值抠出来，比贴原始 JSON 强。
+      const m = s.match(/^\{\s*"[^"]+"\s*:\s*"([\s\S]*)$/);
+      if (!m) return s;
+      return m[1].replace(/\\n/g, ' ').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+    }
+  }
+  if (!obj || typeof obj !== 'object') return String(obj);
+  if (Array.isArray(obj.steps)) return obj.steps.length + ' 步';   // update_plan
+  const key = ARG_KEY[tool];
+  if (key && typeof obj[key] === 'string' && obj[key].trim()) return obj[key];
+  // 兜底：第一个非空字符串值，比整串 JSON 有用
+  const first = Object.values(obj).find(v => typeof v === 'string' && v.trim());
+  return first || JSON.stringify(obj);
+}
+
+/** 空态只留卡头：一块什么都没有的白板比没有面板更碍眼 */
+function markCards() {
+  const plan = document.querySelector('.rd-card-plan');
+  if (plan) plan.classList.toggle('is-empty', !(_plan && _plan.length));
+  const cmd = document.querySelector('.rd-card-cmd');
+  if (cmd) cmd.classList.toggle('is-empty', _lines.length === 0 && _cards.length === 0);
+  const diff = document.querySelector('.rd-card-diff');
+  if (diff) diff.classList.toggle('is-empty', _diffs.length === 0);
+}
+
+/* ---------------- 改动区 ---------------- */
+
+/* 「改了哪些文件」是结论，不是过程——但它是一张几十行的表格，塞进正文一屏就没了。
+   右栏按行列：一行一个文件，状态用 M/A/D 单字符标。
+
+   路径太长：328px 放不下一整条深层路径，
+   中间截断会丢掉最有信息量的尾部文件名，所以保留末尾两段（目录名/文件名）。 */
+function shortPath(p) {
+  const parts = String(p || '').split('/').filter(Boolean);
+  if (parts.length <= 2) return parts.join('/');
+  return '…/' + parts.slice(-2).join('/');
+}
+
+export function dockDiff(list, files) {
+  _diffs = Array.isArray(list) ? list.slice() : [];
+  const box = el('rdDiff');
+  const cnt = el('rdDiffCount');
+  if (cnt) cnt.textContent = String(_diffs.length || files || 0);
+  if (!box) return;
+  box.innerHTML = '';
+  if (!_diffs.length) {
+    const d = document.createElement('div');
+    d.className = 'rd-empty';
+    d.textContent = '这一轮没有改动文件';
+    box.appendChild(d);
+    markCards();
+    return;
+  }
+  for (const f of _diffs) {
+    const row = document.createElement('div');
+    row.className = 'rd-file';
+    const code = String(f.code || 'M').toUpperCase();
+    row.innerHTML = '<span class="rf-code c-' + code + '"></span><span class="rf-p"></span>';
+    row.querySelector('.rf-code').textContent = code;
+    row.querySelector('.rf-p').textContent = shortPath(f.path);
+    row.title = f.path;
+    box.appendChild(row);
+  }
+  markCards();
+}
+
+export function dockClearDiff() {
+  _diffs = [];
+  const box = el('rdDiff');
+  if (box) box.innerHTML = '<div class="rd-empty">这一轮没有改动文件</div>';
+  const cnt = el('rdDiffCount');
+  if (cnt) cnt.textContent = '0';
+  markCards();
+}
+
 
 function el(id) { return document.getElementById(id); }
 
@@ -85,11 +202,13 @@ function renderCmds() {
     d.textContent = '还没有命令';
     box.appendChild(d);
     syncCount();
+    markCards();
     return;
   }
   for (const line of _lines) box.appendChild(line.node);
   for (const card of _cards) box.appendChild(card.node);
   syncCount();
+  markCards();
   scrollCmdsToEnd();
 }
 
@@ -111,6 +230,7 @@ export function dockAddLine(text) {
   if (box && box.querySelector('.rd-empty')) box.innerHTML = '';
   if (box) box.appendChild(node);
   syncCount();
+  markCards();
   scrollCmdsToEnd();
 }
 
@@ -154,15 +274,20 @@ export function dockToolCall(tc) {
   if (name) name.textContent = tc.tool || 'tool';
   const args = card.node.querySelector('.rc-args');
   if (args) {
-    const a = String(tc.args || '').replace(/\s+/g, ' ').trim();
+    const a = tidyArgs(prettyArgs(tc.tool, tc.args)).replace(/\s+/g, ' ').trim();
     args.textContent = a || (running ? '执行中…' : '');
-    args.title = a.slice(0, 400);
+    args.title = String(tc.args == null ? '' : tc.args).slice(0, 400);
   }
   const st = card.node.querySelector('.rc-st');
-  if (st) st.textContent = running ? '运行中' : (err ? '失败' : '完成');
+  if (st) {
+    // 完成态只留一个 ✓：药丸留给「运行中 / 失败」两种需要被注意的状态
+    st.className = 'rc-st' + (running || err ? '' : ' ok');
+    st.textContent = running ? '运行中' : (err ? '失败' : '✓');
+  }
   const out = card.node.querySelector('.rc-out');
   if (out && (tc.output || err)) out.textContent = String(tc.output || '').slice(0, 4000);
   syncCount();
+  markCards();
   scrollCmdsToEnd();
 }
 
@@ -181,6 +306,7 @@ function renderPlan() {
     d.className = 'rd-empty';
     d.textContent = '这一轮还没有计划';
     box.appendChild(d);
+    markCards();
     return;
   }
   for (const s of steps) {
@@ -191,6 +317,7 @@ function renderPlan() {
     row.querySelector('.rs-t').textContent = s.title || '';
     box.appendChild(row);
   }
+  markCards();
 }
 
 /** update_plan 的清单：只显示当前会话的最新一份 */
@@ -207,10 +334,21 @@ export function dockResetPlan(convId) {
   renderPlan();
 }
 
-/** 换会话时清空面板：上一个会话的命令不该出现在新会话里 */
+/** 只清命令区：换轮次时用。计划属于「这段对话的进度」，不跟着轮次清。 */
+export function dockClearCmds() {
+  _lines = [];
+  _cards = [];
+  const b = el('rdCmds');
+  if (b) b.innerHTML = '<div class="rd-empty">还没有命令</div>';
+  syncCount();
+  markCards();
+}
+
+/** 换会话时清空面板：上一个会话的命令/计划不该出现在新会话里 */
 export function dockClear(convId) {
   _lines = [];
   _cards = [];
+  dockClearDiff();
   for (const box of ['rdCmds']) {
     const b = el(box);
     if (b) b.innerHTML = '<div class="rd-empty">还没有命令</div>';

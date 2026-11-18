@@ -115,13 +115,15 @@ test('外壳兜底：执行器不回 done 时，停止也要把会话锁放开',
     getSessionId: () => null,
   };
   const utils = { shellQuote: (s) => JSON.stringify(s), safeSend: (ws, o) => ws.sent.push(o), findDanger: () => null };
+  const wsRef = { ws: null };
   const svc = createAgentService({
     config: { dataDir: tmpRoot, defaultProject: tmpRoot, listenPort: 0 },
     store,
     models: { findModel: () => null },
     skills: { getApprovals: () => ({ mode: 'none' }) },
     utils,
-    broadcast: () => {},
+    // 带 convId 的消息走 broadcast，测试里落到同一个 ws.sent 才能断言
+    broadcast: (m) => { if (wsRef.ws) wsRef.ws.sent.push(m); },
   });
 
   // 一个"cancel 什么也不做"的执行器：最坏情况，永远不回 done
@@ -129,15 +131,18 @@ test('外壳兜底：执行器不回 done 时，停止也要把会话锁放开',
 
   const mc = { id: 'hang', type: 'never-done', model: 'stub' };
   const ws = { sent: [] };
+  wsRef.ws = ws;
 
   const r1 = svc.startRun(ws, mc, '第一条', 'conv-x');
   assert.ok(!r1.rejected, '第一次提交应该被接受');
 
   const r2 = svc.startRun(ws, mc, '第二条', 'conv-x');
-  assert.equal(r2.rejected, true, '同会话并发要被挡住');
-  assert.ok(ws.sent.some((m) => m.type === 'error' && /上一条任务还没跑完/.test(m.text)));
+  assert.equal(r2.queued, true, '同会话并发应排队，不再直接丢弃');
+  assert.ok(ws.sent.some((m) => m.type === 'queued' && m.position === 1), '要告诉用户排在第几位');
 
   svc.stopTask('conv-x');
+  assert.ok(ws.sent.some((m) => m.type === 'done' && /已取消排队/.test(String(m.reason || ''))),
+    '停止要连排队的一起取消，不能让队列里那条自己跑起来');
   assert.equal(svc.isRunning('conv-x'), true, 'cancel 没生效前仍占着锁（这是允许的宽限期）');
 
   // 兜底定时器 2.5s

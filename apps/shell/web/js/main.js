@@ -76,6 +76,13 @@ function init(){
   document.getElementById('tabChat').onclick=()=>switchView('Chat');
   document.getElementById('tabSkills').onclick=()=>{switchView('Skills');initSkillsView();};
   document.getElementById('tabMcp').onclick=()=>{switchView('Mcp');loadMcpView();};
+  // 四个新页面（用量 / 事件 / 执行器 / 渠道）：tab 点击是逐个按 id 绑的，
+  // 漏绑就等于「页加了但点不动」——2026-11-18 现场就是这个症状（用户：「页面没啥变化」）。
+  const _bindTab=(id,view)=>{const el=document.getElementById(id);if(el)el.onclick=()=>switchView(view);};
+  _bindTab('tabUsage','Usage');
+  _bindTab('tabEvents','Events');
+  _bindTab('tabRuntime','Runtime');
+  _bindTab('tabChannels','Channels');
   document.getElementById('btnRunning').onclick=()=>showRunning();
   bindTerm();
   bindDock(); // 运行面板：宽屏默认打开，窄屏默认收起（见 rundock.js）

@@ -43,6 +43,8 @@ _KNOWN_MODELS: dict[str, dict[str, Any]] = {
     "o3":                {"ctx": 200_000, "vision": True,  "reasoning": True,  "cost_in": 10.00, "cost_out": 40.00},
     "o3-mini":           {"ctx": 200_000, "vision": False, "reasoning": True,  "cost_in": 1.10,  "cost_out": 4.40},
     "o4-mini":           {"ctx": 200_000, "vision": True,  "reasoning": True,  "cost_in": 1.10,  "cost_out": 4.40},
+    # 线上内核实际用的模型：实测支持图片理解（image_url 多模态），1M 上下文、带推理。
+    "deepseek-v4.1-flash": {"ctx": 1_000_000, "vision": True, "reasoning": True, "cost_in": 0.0, "cost_out": 0.0},
     "deepseek-chat":     {"ctx": 64_000,  "vision": False, "reasoning": False, "cost_in": 0.14,  "cost_out": 0.28},
     "deepseek-coder":    {"ctx": 128_000, "vision": False, "reasoning": False, "cost_in": 0.14,  "cost_out": 0.28},
     "deepseek-reasoner": {"ctx": 64_000,  "vision": False, "reasoning": True,  "cost_in": 0.55,  "cost_out": 2.19},
@@ -238,17 +240,20 @@ class OpenAIProvider(Provider):
         if msg.images:
             parts: list[dict] = [{"type": "text", "text": text}]
             for img in msg.images:
-                if img.startswith(("http://", "https://")):
-                    parts.append({
-                        "type": "image_url",
-                        "image_url": {"url": img},
-                    })
+                # 三种形态都要认，且绝不能重复加前缀：
+                #   1. http(s)://  → 原样给
+                #   2. data:image/…;base64,…  → 原样给（view_image / screenshot 注入的就是这种）
+                #   3. 裸 base64   → 补上 png 前缀
+                # 之前只判 http(s)，于是 data URL 又被套了一层
+                # "data:image/png;base64,data:image/png;base64,…"，LiteLLM 报
+                # 400 Invalid base64 image_url，整个回合直接死。
+                if not isinstance(img, str) or not img:
+                    continue
+                if img.startswith(("http://", "https://", "data:")):
+                    url = img
                 else:
-                    # Assume base64
-                    parts.append({
-                        "type": "image_url",
-                        "image_url": {"url": f"data:image/png;base64,{img}"},
-                    })
+                    url = f"data:image/png;base64,{img}"
+                parts.append({"type": "image_url", "image_url": {"url": url}})
             return parts
 
         return text

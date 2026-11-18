@@ -288,7 +288,7 @@ select { cursor: pointer; }
 }
 .nx-ch-title { font-size: var(--fs-4); font-weight: 650; letter-spacing: -.01em; }
 .nx-ch-id {
-  font-size: 9.5px; letter-spacing: .04em;
+  font-size: 10px; letter-spacing: .04em;
   color: var(--muted2);
   background: var(--bg3);
   border: 1px solid var(--border-soft);
@@ -783,7 +783,7 @@ select { cursor: pointer; }
 .projitem .pi-name { font-size: var(--fs-3); font-weight: 600; }
 .projitem .pi-meta { font-size: var(--fs-1); color: var(--muted2); }
 .pi-tag {
-  font-size: 9.5px; font-weight: 700; letter-spacing: .04em;
+  font-size: 10px; font-weight: 700; letter-spacing: .04em;
   padding: 1px 6px; border-radius: var(--r-xs);
   background: rgba(var(--accentRGB), .12);
   color: var(--accent);

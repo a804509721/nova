@@ -2,9 +2,11 @@
 import { state, els } from '../state.js';
 import { esc, statusBadge, fmtTime, modelName, agentAvatar, agentAvatarClass } from '../utils.js';
 import { api } from '../api.js';
-import { switchView, addAsst, addUser, addToolCall, addErr, setStat, contentToParts, updateImgBtnState, renderMarkdown, showEmptyState } from './chat.js';
+import { switchView, addAsst, addUser, addToolCall, addErr, setStat, contentToParts, updateImgBtnState, renderMarkdown, showEmptyState, renderRunFail, showPlan, resetPlanCard } from './chat.js';
+import { dockClearCmds, dockDiff } from './rundock.js';
 import { icon } from '../icons.js';
 import { sendGroupMembers } from '../ws.js';
+import { pickInitialConv } from '../conv-route.js';
 
 /* ===== 会话列表 ===== */
 /* 列表一行只有 ~190px，模型全名（"Nova 内核 (DeepSeek V4.1 Flash)"）会把标题挤成 5 个字。
@@ -29,10 +31,15 @@ export async function loadConvs(){
     const ico = c.status==='running'
       ? '<span class="ci-live"></span>'
       : (isGroup?icon('network'):icon('chat'));
+    // 默认执行器不写进每一行：一列十行全是「NOVA」，等于十份一样的噪音。
+    // 只有群聊、以及非默认模型（历史会话里残留的 codex/hermes）才需要这一格。
+    const isKernel = /nova|kernel|内核/i.test(String(c.model || mlabel || ''));
+    const mtag = isGroup ? '<span class="cgroup">群聊</span>'
+      : (isKernel ? '' : '<span class="cmodel">' + esc(shortModelLabel(mlabel)) + '</span>');
     return `<div class="convitem ${isGroup?'group':''} ${c.id===state.currentConv?'active':''}" data-id="${c.id}">
       <span class="ci-ico ${c.status==='running'?'is-run':''}">${ico}</span>
       <div class="ct"><div class="ctitle"><span class="ct-t">${esc(c.title)}</span></div>
-      <div class="cmeta">${statusBadge(c.status)}${isGroup?'<span class="cgroup">群聊</span>':'<span class="cmodel">'+esc(shortModelLabel(mlabel))+'</span>'}<span class="cm-dot">·</span>${c.messageCount} 条<span class="cm-dot">·</span>${time}</div></div>
+      <div class="cmeta">${statusBadge(c.status)}${mtag}${(mtag)?'<span class="cm-dot">·</span>':''}${c.messageCount} 条<span class="cm-time">${time}</span></div></div>
       <button class="fork" data-fork="${c.id}" title="分支：把这个会话复制成新会话">${icon('git')}</button>
       <button class="del" data-del="${c.id}" title="删除会话">${icon('close')}</button></div>`;
   }).join('');
@@ -63,9 +70,18 @@ export async function loadConvs(){
 export async function openConv(id){
   state.currentConv=id;
   state.msgSeq=0;
+  // 记住这次打开的会话：刷新后回到原地，而不是被「更新更频繁」的会话顶走
+  try{localStorage.setItem('nova_last_conv',id)}catch{}
   const r=await api.conversation(id);const c=await r;
   if(!c||!c.id){addErr('会话不存在或已删除');return}
   els.msgs.innerHTML='';
+  // 运行面板跟会话走：命令区清空（那是上一段对话在跑什么），
+  // 计划从会话元数据恢复 —— 刷新页面 / 切走再回来，进度都还在。
+  try{ dockClearCmds(); }catch{}
+  try{
+    if(Array.isArray(c.plan)&&c.plan.length) showPlan(c.plan,c.id);
+    else resetPlanCard();
+  }catch{}
   if(c.model&&state.models.some(mm=>mm.id===c.model)){
     const mm=state.models.find(x=>x.id===c.model);
     // 单执行器阶段：旧会话里记下的 codex / hermes 一律忽略，只认内核
@@ -92,6 +108,17 @@ export async function openConv(id){
     else if(m.role==='tool'){
       if(!(m.tool||m.args||m.output))return;
       addToolCall({ id: m.tcId || m.id, tool: m.tool, args: m.args, output: m.output, status: m.status || 'done' });
+    }
+    else if(m.role==='assistant'&&Number(m.rc)===3){
+      // 完成度校验失败的消息：历史回放也要画成失败条，和实时结束时长一个样，
+      // 别让它伪装成 Nova 又发了一段正文（刷新前后「内容不一样」的根因）。
+      // 原因优先取落库时短的 failReason（= done.reason），没有再退回 content。
+      // retry:false —— 刷新后 lastAgentPrompt 已丢，不放点了没反应的假重试按钮。
+      renderRunFail({reason:m.failReason||m.content||'',elapsed:m.elapsed,retry:false});
+    }
+    else if(m.role==='assistant'&&m.mode==='diff'&&Array.isArray(m.diffFiles)&&m.diffFiles.length){
+      // 有结构化清单的改动进右栏；老消息没有 diffFiles，就按原样留在正文里（历史不能被吞掉）
+      try{ dockDiff(m.diffFiles, m.diffFiles.length); }catch{}
     }
     else if(m.role==='assistant'&&m.mode!=='skip'&&m.content!=='（无文本输出）'){
       const p=contentToParts(m.content);
@@ -362,7 +389,11 @@ export async function newConvDirect(){
 export async function loadLastConv(){
   try{
     const list=await api.conversations();
-    if(list&&list.length)openConv(list[0].id);
+    // 首屏不能直接取 list[0]：微信会话一有来消息就排到第一，刷新页面就被扔进「微信 · xxx」。
+    // 优先续上次打开的，其次最近一个网页会话。
+    const saved=(()=>{try{return localStorage.getItem('nova_last_conv')||''}catch{return ''}})();
+    const id=pickInitialConv(list,saved);
+    if(id)openConv(id);
   }catch(e){}
 }
 

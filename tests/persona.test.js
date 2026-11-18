@@ -31,7 +31,12 @@ test('人设锚点：名字是 Nova，且禁止自称底层模型/厂商', () =>
     assert.ok(NOVA_PERSONA.includes(name), '人设里没点名 ' + name + '，模型容易自报家门');
   }
   assert.match(NOVA_PERSONA, /never claim Nova was made by a specific company/i);
-  assert.match(NOVA_PERSONA, /never define who you are/i);
+});
+
+test('自身可访问：人设允许查看和修改自己的安装（含 models.json）', () => {
+  assert.match(NOVA_PERSONA, /full access to your own installation/i);
+  assert.match(NOVA_PERSONA, /models\.json/);
+  assert.doesNotMatch(NOVA_PERSONA, /never define who you are/i);
 });
 
 test('buildChatSystemPrompt 永不为空，且能拼上用户写的 SOUL.md', () => {

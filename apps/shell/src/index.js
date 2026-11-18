@@ -29,7 +29,27 @@ const createCommandRegistry = require('./command-registry');
 // 读取前端单页，注入运行时鉴权令牌（模板标记 __NOVA_TOKEN__）
 // 每次启动生成一个版本号，注入到 CSS/JS 引用（?v=...）强制刷新 WebView 缓存。
 // 模板按请求实时读盘：改前端 HTML 即时生效，不必重启服务；读失败时沿用上一份可用模板。
-const buildVer = Date.now().toString(36);
+// 版本号 = 前端目录里最新的 mtime（每次请求现算）。
+// 原来是启动时算一次：改了 CSS/JS 不重启服务，?v= 就不变 —— 浏览器拿着旧缓存，
+// 用户看到的就是「改了跟没改一样」。现在只要盘上文件动过，引用就换，刷新即生效。
+function computeBuildVer() {
+  try {
+    let max = 0;
+    const walk = (dir, depth) => {
+      if (depth > 3) return;
+      for (const name of fs.readdirSync(dir)) {
+        if (name === 'vendor') continue;
+        const full = path.join(dir, name);
+        const st = fs.statSync(full);
+        if (st.isDirectory()) walk(full, depth + 1);
+        else if (/\.(css|js|html)$/.test(name)) max = Math.max(max, st.mtimeMs);
+      }
+    };
+    walk(config.webDir, 0);
+    return max ? Math.floor(max).toString(36) : Date.now().toString(36);
+  } catch { return Date.now().toString(36); }
+}
+let buildVer = computeBuildVer();
 let cachedIndexHtml = '';
 // 只有本机请求才把令牌写进页面。监听 0.0.0.0 给手机/局域网用时，
 // 若对任何来源都注入令牌，等于「谁能连上端口谁就拿到终端和文件读写权限」——
@@ -41,6 +61,7 @@ function isLoopback(req) {
 
 function getIndexHtml(req) {
   try {
+    buildVer = computeBuildVer();
     cachedIndexHtml = fs.readFileSync(config.webDir + '/index.html', 'utf8')
       .replace('__NOVA_TOKEN__', isLoopback(req) ? config.authToken : '')
       .replace(/__NOVA_VER__/g, buildVer);
@@ -59,7 +80,7 @@ const skills = createSkillService({ config, utils });
 const llm = createLlm(config);
 const nodes = createNodeService({ config, store, models, utils });
 const storeV2 = createStoreV2({ store, config, models });
-const agents = createAgentService({ config, store, storeV2, models, skills, utils, nodeService: nodes, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} } });
+const agents = createAgentService({ config, store, storeV2, models, skills, utils, nodeService: nodes, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} }, getLiveWs: () => { try { return wsHandler.getLiveWs(); } catch { return null; } } });
 const terminal = terminalService(config);
 
 // 执行器可用性探测：路由前过滤掉没装的 agent。
@@ -76,7 +97,26 @@ const createOrchestrator = require('./orchestrator');
 const planner = createPlanner({ models, llm, isAgentAvailable: id => availability.isAvailable(id) });
 const orchestrator = createOrchestrator({ models, llm, agents, store, utils, safeSend: utils.safeSend });
 
-const wsHandler = createWsHandler({ config, store, models, skills, planner, agents, tasks: null, llm, utils, terminal, orchestrator, availability });
+const wsHandler = createWsHandler({ config, store, models, skills, planner, agents, tasks: null, llm, utils, terminal, orchestrator, availability, getBuildVer: () => buildVer });
+
+// ===== 微信通道（扫码登录后自动启动，没登录就静默不启）=====
+// 放在 wsHandler 之后：通道要用 agents.startRun，而它的事件流走 safeSend，
+// 与网页端共用同一条链路，不需要第二套执行代码。
+let weixinChannel = null;
+try {
+  const createWeixinChannel = require('./channels/weixin');
+  weixinChannel = createWeixinChannel({ config, store, models, agents, log: console.log });
+  weixinChannel.start();
+  // 让通道也能看见广播：重启后网页里跑完的那轮，要能推回微信
+  // （agent-service 的 broadcast 是 obj => wsHandler.broadcast(obj) 的闭包，这里包一层即可）
+  const _broadcastRaw = wsHandler.broadcast.bind(wsHandler);
+  wsHandler.broadcast = (obj) => {
+    try { weixinChannel.onBroadcast && weixinChannel.onBroadcast(obj); } catch {}
+    return _broadcastRaw(obj);
+  };
+} catch (e) {
+  console.log('[weixin] 通道初始化失败:', e.message);
+}
 
 // ===== 插件加载 =====
 const pluginsHub = createPluginLoader({
@@ -116,35 +156,63 @@ httpServer.listen(config.listenPort, config.listenHost, () => {
   } catch {}
 });
 
-// ===== 重启完成报备：交接式重启后，新壳检查 pending 标记，在原会话里补一条"重启完成" =====
+// ===== 重启完成报备 + 自动续跑排队 =====
+// 交接文件是一个小状态机：
+//   pending        —— 旧壳重启前写入（含被中断的 resumePrompt）
+//   resume_queued  —— 本壳报备完成后写回，等前端重连发 running 时由 ws-handler 触发续跑
+//   resumed        —— 续跑已发出；若续跑轮又重启，新壳读到 attempt>=1 便不再排队，防死循环
 (function reportRestartDone() {
   const markerFile = path.join(config.dataDir, 'restart-pending.json');
   try {
     const m = JSON.parse(fs.readFileSync(markerFile, 'utf8'));
-    fs.unlinkSync(markerFile);
     if (!m || !m.convId || Date.now() - (m.ts || 0) > 180000) { // 不是 3 分钟内的重启，忽略
-      // 计划任务拉的壳若错过窗口，也要清掉一次性任务，避免下次误触发
-      // 仅在显式启用计划任务方案时才清理；否则不碰 schtasks.exe（受限环境会连进程一起终止）
+      try { fs.unlinkSync(markerFile); } catch {}
       if (process.platform === 'win32' && process.env.NOVA_USE_SCHTASKS === '1') { try { require('child_process').exec('schtasks /Delete /F /TN NovaRespawn', { stdio: 'ignore' }); } catch {} }
       return;
     }
+    const attempt = Number(m.resumeAttempt) || 0;
+    const canResume = !!m.resumePrompt && attempt < 1;
+    // 排队续跑：写回 phase=resume_queued，ws-handler 在前端 running 消息里接手。
+    // 没有可续内容（如手动重启、重试上限）则删掉 marker，只报备。
+    try {
+      if (canResume) utils.writeJson(markerFile, { ...m, phase: 'resume_queued', queuedAt: Date.now() });
+      else fs.unlinkSync(markerFile);
+    } catch {}
+
+    const doneText = canResume
+      ? '✅ 工作台已重启完成，配置已生效。正在自动接着把刚才的话说完…'
+      : '✅ 工作台已重启完成，配置已生效。';
     store.appendMessage(m.convId, {
-      role: 'assistant',
-      content: '✅ 工作台已重启完成，配置已生效。本轮对话因重启中断，如需继续直接说。',
+      role: 'assistant', content: doneText,
       at: Date.now(), model: (models.listPublic()[0] || {}).id || 'system', mode: 'system', rc: 0,
     });
     const notif = store.addNotification('system', '重启完成', '工作台已重启，配置已生效', m.convId);
     try { wsHandler.broadcast({ type: 'notify', notif }); } catch {}
-    // 消息本体也推给前端，当前会话视图实时可见（不只是通知角标）
     try {
       wsHandler.broadcast({
         type: 'chat_msg', convId: m.convId, role: 'assistant',
-        text: '✅ 工作台已重启完成，配置已生效。本轮对话因重启中断，如需继续直接说。',
-        model: 'system', mode: 'system',
+        text: doneText, model: 'system', mode: 'system',
       });
     } catch {}
-    console.log('[nova] 重启完成已报备到会话 ' + m.convId);
-    // 清理一次性计划任务（报备完成，NovaRespawn 的使命结束）；未启用该方案时不调用
+    console.log('[nova] 重启完成已报备到会话 ' + m.convId + (canResume ? '（续跑已排队）' : ''));
+    // 只在微信里聊的用户：报备与续跑结果都得推到微信，否则他那边就是一片安静
+    try {
+      if (weixinChannel && weixinChannel.notifyPeer) {
+        weixinChannel.notifyPeer(m.convId, doneText);
+        if (canResume && weixinChannel.mirrorConv) weixinChannel.mirrorConv(m.convId);
+      }
+    } catch {}
+    // 浏览器不回来（或用户根本只开着微信）时，6 秒后服务端自己接手续跑。
+    // takePendingResume 是幂等的（只认 phase==='resume_queued' 一次），不会和前端重复跑。
+    if (canResume) {
+      setTimeout(() => {
+        try {
+          if (typeof wsHandler.resumePending === 'function' && wsHandler.resumePending()) {
+            console.log('[nova] 没有客户端接手，服务端自己续跑会话 ' + m.convId);
+          }
+        } catch {}
+      }, 6000);
+    }
     if (process.platform === 'win32' && process.env.NOVA_USE_SCHTASKS === '1') { try { require('child_process').exec('schtasks /Delete /F /TN NovaRespawn', { stdio: 'ignore' }); } catch {} }
   } catch {}
 })();

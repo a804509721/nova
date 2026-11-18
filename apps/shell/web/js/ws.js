@@ -2,11 +2,25 @@
 import { state, els } from './state.js';
 import { openModal, closeModal } from './modal.js';
 import { addPlan, addAsst, addTool, addToolCall, addErr, showThinking, hideThinking, endRun, renderMarkdown, setStat, scroll, showPlan, resetPlanCard, streamRender } from './views/chat.js';
-import { dockClear } from './views/rundock.js';
+import { dockClearCmds, dockResetPlan, dockDiff } from './views/rundock.js';
 import { renderNotifs } from './views/notif.js';
 import { loadTasks, renderTasks } from './views/tasks.js';
 import { esc, modelName } from './utils.js';
 import { renderGroupAvatars } from './views/conv.js';
+import { isForeignRun } from './conv-route.js';
+
+/* ===== 连接横幅：延迟显示，避免短暂抖动闪红条 ===== */
+let connbarTimer = null;
+function showConnbarSoon(delay){
+  if (connbarTimer) return;
+  connbarTimer = setTimeout(() => {
+    connbarTimer = null;
+    setStat('重连中','err');els.connbar.classList.add('show');
+  }, delay || 1500);
+}
+function clearConnbarTimer(){
+  if (connbarTimer) { clearTimeout(connbarTimer); connbarTimer = null; }
+}
 
 /* ===== 重连 ===== */
 function scheduleReconnect(delay){
@@ -46,6 +60,7 @@ export function saveQueue(){try{localStorage.setItem('nova_pq',JSON.stringify(st
 export function enqueue(payload){
   state.pendingQueue.push(payload);saveQueue();
   setStat('离线，已加入待发队列','err');els.connbar.classList.add('show');
+  clearConnbarTimer(); // 真离线要立刻显示，取消延迟计时器
   scheduleReconnect(300);
 }
 
@@ -128,6 +143,8 @@ function ensureAssistant(model){
 /* ===== 编排模式：把 phase 事件接入聊天进度与完成状态 ===== */
 function handleOrchestrate(m){
   if(m.phase==='start'){
+    // 同 start：不是当前会话的编排不接管界面（只在运行角标里留个记录）
+    if(isForeignRun(m,state.currentConv))return;
     if(m.convId)state.currentConv=m.convId;
     state.running=true;state.multiMode=false;state.openBubbles={};
     state.cur=null;state.asstBuf='';
@@ -211,6 +228,8 @@ export function connect(){
   if(state.ws){try{state.ws.onclose=null;state.ws.onerror=null;state.ws.close()}catch{}}
   state.ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?token='+window.NOVA_TOKEN);
   state.ws.onopen=()=>{
+    clearConnbarTimer(); // 连上了：撤掉待显示的横幅
+    state.lastPongAt=Date.now(); // 新连接重置心跳时基，避免旧时基触发误判
     setStat('已连接','live');els.connbar.classList.remove('show');flushQueue();
     try{state.ws.send(JSON.stringify({type:'running'}));}catch{};
     // 断线重连：带水位请求补发。拿到 resume_done 后决定「续上」还是「补不齐 → 提示刷新」。
@@ -229,7 +248,9 @@ export function connect(){
     // 把关闭原因留在控制台：1006=握手失败/网络断，1008=鉴权被拒，1012=服务重启。
     // 之前这里静默重连，出问题只能靠刷新——原因一个字都看不到。
     try{console.warn('[nova] ws 关闭', e&&e.code, e&&e.reason||'(无 reason)', 'wasClean='+(e&&e.wasClean));}catch{}
-    setStat('重连中','err');els.connbar.classList.add('show');
+    // 短暂断连通常 800ms 内就重连上：横幅延迟 1.5s 显示，连上了在 onopen 撤销，
+    // 不再满屏闪红条。service 重启(1012)/网络抖动都不再吓人。
+    showConnbarSoon(1500);
     // 断线 ≠ 任务失败：等重连补发后再决定。任务在服务端继续跑落库。
     if(state.running)state.reconnecting=true;
     else{ state.cur=null; state.asstBuf=''; }
@@ -239,6 +260,17 @@ export function connect(){
   state.ws.onmessage=e=>{
     const m=JSON.parse(e.data);
     if(m.type==='pong'){state.lastPongAt=Date.now();return;}
+    // 服务端构建版本变了 = 你手里这份前端是旧的（改了样式却不生效的经典原因）。
+    // 空闲时直接自刷新；正在跑就等这一轮结束再刷，别把流式输出打断。
+    if(m.type==='build'){
+      const mine=(document.querySelector('meta[name="nova-build"]')||{}).content||'';
+      if(mine&&m.ver&&mine!==m.ver){
+        console.warn('[nova] 前端构建版本过期',mine,'→',m.ver, state.running?'（等本轮结束再刷新）':'（自动刷新）');
+        if(!state.running){try{location.reload();}catch{}}
+        else{state.reloadPending=true;}
+      }
+      return;
+    }
     // 断线重放水位：所有带 seq 的消息（含补发）都推进本会话水位与 epoch。
     if(m.seq!=null&&m.convId){
       if(!(m.convId in state.seqByConv)||m.seq>state.seqByConv[m.convId])state.seqByConv[m.convId]=m.seq;
@@ -255,28 +287,49 @@ export function connect(){
       return;
     }
     if(m.type==='orchestrate'){handleOrchestrate(m);return;}
-    if(m.type==='plan'){addPlan(m.text);return;}
+    if(m.type==='plan'){
+      // 右栏「计划」跟着会话走：别处发起的 run 的计划别写进眼前这段对话
+      if(isForeignRun(m,state.currentConv))return;
+      addPlan(m.text);return;
+    }
     if(m.type==='approval'){showApproval(m);return;}
     if(m.type==='askUser'){showAskUser(m);return;}
     if(m.type==='planUpdate'){showPlan(m.steps,m.convId);return;}
     if(m.type && m.type.startsWith('term_')){ if(window.__novaTermHandler) window.__novaTermHandler(m); return; }
     if(m.type==='start'){
+      // 不是眼前这段对话在跑（微信通道 / 别的标签页 / 后台任务）：只更新运行角标，不接管 UI。
+      // 之前这里无条件 state.currentConv=m.convId —— 微信发一句，网页里正看的对话就被
+      // 切走，随后的 delta 校验通过，对方的回复直接流进你眼前的对话。
+      if(isForeignRun(m,state.currentConv)){
+        if(!state.runningTasks.find(t=>t.convId===m.convId)){
+          state.runningTasks.push({convId:m.convId,model:m.model||m.agents||'codex',type:m.mode,prompt:'',startedAt:Date.now()});
+          updateRunBadge();
+        }
+        return;
+      }
       state.running=true;
       state.multiMode=(m.mode==='discuss'||m.mode==='relay');
       state.openBubbles={};
       if(!state.multiMode){
         state.asstBuf='';state.cur=null;
       }
+      const prevConv=state.currentConv;
       if(m.convId)state.currentConv=m.convId;
-      // 新的一轮开始：运行面板清空。上一轮的命令留在面板里只会误导——
-      // 用户看面板是为了知道「现在在跑什么」，不是翻历史。
-      try{ dockClear(m.convId); }catch{}
+      // 新的一轮开始：命令清空——面板讲的是「现在在跑什么」，上一轮的命令留着只会误导。
+      // 计划**不**清：计划是这段对话的进度，做到第几步属于会话状态，不随轮次归零。
+      // 只有换了会话才重置计划。
+      try{
+        dockClearCmds();
+        dockDiff([], 0);                     // 改动跟轮次走：新一轮从空开始
+        if(m.convId&&m.convId!==prevConv)dockResetPlan(m.convId);
+      }catch{}
       if(m.convId&&!state.runningTasks.find(t=>t.convId===m.convId)){
         state.runningTasks.push({convId:m.convId,model:m.model||m.agents||'codex',type:m.mode,prompt:'',startedAt:Date.now()});
         updateRunBadge();
       }
       els.send.innerHTML='…';setStat(state.multiMode?'群聊进行中':'运行中','busy');
     }else if(m.type==='delta'){
+      if(m.convId&&m.convId!==state.currentConv)return;  // 别的会话在跑，别把它的输出画到这里
       if(m.taskId){
         // 后台任务实时进度：更新内存并在任务视图即时显示（不碰当前聊天气泡）
         const t=state.tasks.find(x=>x.id===m.taskId);
@@ -303,6 +356,7 @@ export function connect(){
         const at=state.cur.querySelector('.at');streamRender(at,state.asstBuf);scroll();
       }
     }else if(m.type==='assistant_flush'){
+      if(m.convId&&m.convId!==state.currentConv)return;
       if(state.cur){
         state.cur.querySelectorAll('.cursor').forEach(x=>x.remove());
         const at=state.cur.querySelector('.at');
@@ -336,16 +390,29 @@ export function connect(){
       }
       setStat(m.waiting?'等待模型':'思考中','busy');
     }else if(m.type==='tool'){
+      if(m.convId&&m.convId!==state.currentConv)return;
       if(m.taskId)return; // 后台任务的工具消息，不污染当前聊天
       hideThinking();
       addTool(m.text);
     }else if(m.type==='tool_call'){
+      if(m.convId&&m.convId!==state.currentConv)return;
       if(m.taskId)return;
       hideThinking();
       addToolCall(m);
     }else if(m.type==='error'){
       hideThinking();
       addErr(m.text);
+    }else if(m.type==='diff'){
+      // 改动清单进右栏：正文不再插一张几十行的表（一屏就被它塞满，结论反而看不见）
+      if(m.convId&&m.convId!==state.currentConv)return;
+      try{ dockDiff(m.list||[], m.files||0); }catch{}
+    }else if(m.type==='summary'){
+      // 服务端生成的本轮机械小结：过程搬进右栏后，正文靠它收尾
+      if(m.convId&&m.convId!==state.currentConv)return;
+      hideThinking();
+      const el=addAsst(m.text||'',{model:m.model||'nova-kernel',mode:'summary'});
+      const at=el&&el.querySelector('.at');if(at)renderMarkdown(at);
+      scroll();
     }else if(m.type==='notify'){
       state.notifs.unshift(m.notif);renderNotifs();
     }else if(m.type==='chat_msg'){
@@ -369,6 +436,9 @@ export function connect(){
       }
     }else if(m.type==='done'){
       if(m.convId){state.runningTasks=state.runningTasks.filter(t=>t.convId!==m.convId);updateRunBadge();}
+      // 别的会话收尾：角标清了就完事，别把眼前这轮也 endRun 掉（会把流式气泡提前收口）
+      if(isForeignRun(m,state.currentConv))return;
+      if(state.reloadPending){state.reloadPending=false;setTimeout(()=>{try{location.reload();}catch{}},800);}
       if(state.approvalId){state.approvalId=null;closeModal();}
       endRun(true,m);
     }
@@ -376,17 +446,26 @@ export function connect(){
 }
 
 /* ===== 心跳 + 前台恢复 ===== */
+// 20s 阈值太敏感：Nova 跑任务时后端 execSync(git diff/status) 会短暂卡住事件循环，
+// 浏览器切后台还会把 setInterval 节流拖慢 —— pong 一迟到就误判死链、主动断开，
+// 于是频繁弹「已断开，重连中」。放宽到 45s，正常 8s 一跳足够，只在真死链时才介入。
+const PONG_TIMEOUT = 45000;
+const PING_INTERVAL = 8000;
 export function initHeartbeat(){
   setInterval(()=>{
     if(!state.ws||state.ws.readyState!==1)return;
-    if(Date.now()-state.lastPongAt>20000){try{state.ws.close()}catch{};return;}
+    if(Date.now()-state.lastPongAt>PONG_TIMEOUT){try{state.ws.close()}catch{};return;}
     try{state.ws.send(JSON.stringify({type:'ping'}))}catch{}
-  },8000);
+  },PING_INTERVAL);
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden)return;
-    if(!state.ws||state.ws.readyState!==1){scheduleReconnect(300);return;}
+    if(!state.ws||state.ws.readyState!==1){state.lastPongAt=Date.now();scheduleReconnect(300);return;}
+    // 回前台先把时基拉到当前：后台节流期间定时器不跑，恢复后第一帧拿旧时间戳
+    // 会立刻触发 45s 误判。用 t0 同时作时基和探测基准，pong 回来(lastPongAt>t0)即放行。
     const t0=Date.now();
+    state.lastPongAt=t0;
     try{state.ws.send(JSON.stringify({type:'ping'}))}catch{try{state.ws.close()}catch{};return;}
-    setTimeout(()=>{if(state.lastPongAt>=t0)return;try{state.ws.close()}catch{}},1500);
+    // 探测窗口 1.5s → 5s：后端忙时 pong 会迟到，1.5s 太激进。
+    setTimeout(()=>{try{if(state.lastPongAt<t0)state.ws.close()}catch{}},5000);
   });
 }

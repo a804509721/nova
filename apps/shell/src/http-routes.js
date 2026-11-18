@@ -11,9 +11,12 @@ const { execFileSync } = require('child_process');
 const { resolveInside } = require('./path-guard');
 const { readIdentityRaw, saveIdentity } = require('./memory-files');
 const ckpt = require('./checkpoint-store');
+const { isResumeContinuing } = require('./restart-resume');
 
 module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, indexHtml, tts, nodes, llm, plugins, availability }) {
   const { readBody, qp, json, readJson, writeJson } = utils;
+  // Webhook 入口：外部系统推消息进会话（自带令牌，见 hooks.js 注释）
+  const hooks = require('./hooks').createHooks({ config, store, models, agents, log: console.log });
   // 对外 LLM 网关（octopus 协议端点 /v1/chat/completions + /v1/messages）
   const createGatewayEndpoints = require('./gateway-endpoints');
   let gw = null;
@@ -80,12 +83,32 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
     const urlPath = req.url.split('?')[0];
     const method = req.method;
 
+    // ===== Webhook 入口（自带令牌，先于外壳鉴权）=====
+    // 外部系统不该持有工作台主令牌：漏一个就等于把重启/终端/文件接口交出去。
+    if (urlPath.startsWith('/api/hooks/') && method === 'POST') {
+      const given = urlPath.slice('/api/hooks/'.length);
+      if (!hooks.checkToken(given)) { json(res, 401, { error: 'webhook 令牌无效' }); return; }
+      const b = await readBody(req);
+      const r = hooks.deliver({
+        prompt: b && (b.prompt || b.text || b.message),
+        convId: b && b.convId,
+        title: b && b.title,
+      });
+      json(res, r.ok ? 200 : 400, r); return;
+    }
+
     // REST /api/* 统一校验令牌。此前只有 WebSocket 校验，等于把重启、终端、
     // 文件读写、模型配置等接口裸放在本地甚至公网上。
     if (!isPublicPath(urlPath) && !urlPath.startsWith('/v1/')
         && requestToken(req) !== config.authToken) {
       json(res, 401, { error: '未授权：缺少或无效的令牌' });
       return;
+    }
+
+    // 给前端/自己看：webhook 地址与令牌（要鉴权，别裸奔）
+    if (urlPath === '/api/hooks' && method === 'GET') {
+      const t = hooks.token();
+      json(res, 200, { url: '/api/hooks/' + t, token: t }); return;
     }
 
     // ===== 插件早期分发（raw 反代类：先于核心 API 命中，如 novel 的 /api/files/*）=====
@@ -798,15 +821,39 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
         const convs = store.listConversations();
         convId = ((convs.find(c => c.status === 'running')) || convs[0] || {}).id || null;
       }
+      // 重启续跑：把「被中断那轮的用户问题」一起写进交接文件。
+      // 只存 convId 的话，新壳起来手里没东西可续，只能发一句"如需继续直接说"把用户晾着。
+      // 续跑次数用于防死循环：自动续跑那一轮若又触发重启，不再续第二次。
+      let resumePrompt = '';
+      let resumeAttempt = 0;
+      let prev = null;
       try {
-        writeJson(path.join(config.dataDir, 'restart-pending.json'), { convId, ts: Date.now() });
+        prev = JSON.parse(fs.readFileSync(path.join(config.dataDir, 'restart-pending.json'), 'utf8'));
+      } catch {}
+      try {
+        const c = convId && store.getConversation(convId);
+        const msgs = (c && c.messages) || [];
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          if (msgs[i] && msgs[i].role === 'user') { resumePrompt = String(msgs[i].content || '').trim(); break; }
+        }
+      } catch {}
+      // 只有「当前这轮本身就是上次的自动续跑轮」才算续跑轮又重启（attempt+1，不再续）。
+      // 之前只看 prev.phase==='resumed'：交接文件停在 resumed 后无人清理，
+      // 于是下一次重启永远被当成续跑轮 → 不排队续跑 → 「重启完了不回复」。
+      if (isResumeContinuing(prev, resumePrompt)) {
+        resumeAttempt = (Number(prev.resumeAttempt) || 0) + 1;
+      }
+      try {
+        writeJson(path.join(config.dataDir, 'restart-pending.json'), {
+          convId, ts: Date.now(), resumePrompt, resumeAttempt, phase: 'pending',
+        });
       } catch {}
       // 即时反馈：往会话落一条"重启中"，并把消息本体推给前端（只推通知看不到）
       if (convId) {
         try {
           const sysMsg = {
             role: 'assistant',
-            content: '⟳ 工作台正在重启，服务将在一分钟内恢复并在此报备。当前任务已按设计中断。',
+            content: '⟳ 工作台正在重启，服务将在一分钟内恢复并自动接着把话说完。',
             at: Date.now(), model: 'system', mode: 'system', rc: 0,
           };
           store.appendMessage(convId, sysMsg);

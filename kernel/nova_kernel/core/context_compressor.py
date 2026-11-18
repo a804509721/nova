@@ -59,6 +59,54 @@ from nova_kernel.core.token_counter import count_tokens, count_message_tokens
 
 # Placeholder when pruning old tool results
 _PRUNED_TOOL_PLACEHOLDER = "[Old tool output cleared to save context space]"
+# 折叠标记：幂等的判据（已折叠过的工具消息不再折叠第二次）
+PRUNED_MARK = "[已折叠]"
+
+
+def prune_old_tool_results(
+    messages: "list[Message]",
+    keep_recent: int = 8,
+    keep_chars: int = 400,
+) -> int:
+    """把老工具输出折叠成一行回执（不调模型，纯字符串处理）。
+
+    为什么需要它：工具结果（grep 输出、整段文件、测试日志）进了上下文就一直躺着，
+    每回合都要重发、重算前缀缓存。实测同一会话里每回合等待从 2.7s 涨到 5.5s，
+    就是被这些再也用不到的输出顶上去的。
+
+    参照 hermes 的做法（`agent/context_compressor.py:_TOOL_RESULT_SUMMARIZERS`）：
+    按工具名把老结果换成摘要，而不是傻等窗口满了再整体压缩。差别在于这里不调模型，
+    只是保留「工具名 + 开头 keep_chars 字 + 原长度」，成本为零、每回合都能跑。
+
+    只折叠最近 keep_recent 条之外的工具消息，且只折叠长于 keep_chars 的。
+    返回折叠了多少条（幂等：已折叠过的不会被再折一次）。
+    """
+    if keep_recent < 0:
+        keep_recent = 0
+    tool_idx = [
+        i for i, m in enumerate(messages)
+        if m.role == Role.TOOL and isinstance(m.content, str)
+        and m.content and not m.content.startswith(PRUNED_MARK)
+    ]
+    if len(tool_idx) <= keep_recent:
+        return 0
+    foldable = tool_idx[: len(tool_idx) - keep_recent]
+    folded = 0
+    for i in foldable:
+        m = messages[i]
+        text = m.content
+        if len(text) <= keep_chars:
+            continue
+        head = text[:keep_chars].replace("\n", " ⏎ ").strip()
+        name = m.name or "tool"
+        m.content = (
+            f"{PRUNED_MARK} {name} 输出已折叠：{head}…"
+            f"（原文 {len(text):,} 字；需要细节就重新调用工具）"
+        )
+        m.metadata["pruned_chars"] = len(text)
+        folded += 1
+    return folded
+
 
 # Cooldown after summary failure
 _SUMMARY_FAILURE_COOLDOWN_SECONDS = 600

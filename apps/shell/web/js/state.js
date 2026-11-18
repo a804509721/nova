@@ -30,6 +30,10 @@ export const state = {
   approvalId: null,
   rcTimer: null,
   lastPongAt: Date.now(),
+  seqByConv: {},         // convId -> 已收到的最大 seq（断线重放水位）
+  replayEpoch: null,     // 服务端重放缓冲的进程 epoch，变了就重置水位
+  reconnecting: false,   // 断线重连中：此时不把「连接中断」当成任务失败
+  resumeTimer: null,     // 补发超时降级计时器
   multiMode: false,
   openBubbles: {},       // 多 agent 讨论：按 agent 分流气泡
   runningTasks: [],      // 运行中任务看板：[{convId, model, type, prompt, elapsed}]

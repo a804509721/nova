@@ -37,7 +37,9 @@ _WRITE_TOOLS = {"write_file", "patch_file", "terminal", "git"}
 from nova_kernel.core.event_bus import EventBus
 from nova_kernel.core.memory import MemoryManager
 from nova_kernel.core.prompt_builder import PromptBuilder
-from nova_kernel.core.context_compressor import ContextCompressor, CompressionStrategy, CompressionStats
+from nova_kernel.core.context_compressor import (
+    ContextCompressor, CompressionStrategy, CompressionStats, prune_old_tool_results,
+)
 from nova_kernel.core.self_healer import SelfHealer, get_healer
 
 # === Soul modules ===
@@ -462,6 +464,30 @@ class AgentRunLoop:
         """Toggle automatic context compression."""
         self._auto_compress_enabled = bool(enabled)
 
+    # ------------------------------------------------------------------
+    # 老工具输出折叠（不调模型，每回合跑）
+    # ------------------------------------------------------------------
+
+    def _prune_tool_results(self) -> int:
+        """Fold old tool outputs into one-line receipts; returns how many folded.
+
+        开关走环境变量，方便出问题时一键关掉：
+          NOVA_TOOL_PRUNE=0            关掉
+          NOVA_TOOL_KEEP_RECENT=8      最近 8 条工具结果保留原文
+          NOVA_TOOL_PRUNE_CHARS=400    折叠时保留开头多少字
+        """
+        if os.environ.get("NOVA_TOOL_PRUNE", "1") == "0":
+            return 0
+        try:
+            keep_recent = int(os.environ.get("NOVA_TOOL_KEEP_RECENT", "8"))
+            keep_chars = int(os.environ.get("NOVA_TOOL_PRUNE_CHARS", "400"))
+        except ValueError:
+            keep_recent, keep_chars = 8, 400
+        folded = prune_old_tool_results(self.messages, keep_recent=keep_recent, keep_chars=keep_chars)
+        if folded:
+            logger.info("折叠 %d 条老工具输出（保留最近 %d 条原文）", folded, keep_recent)
+        return folded
+
     def set_sub_agent_manager(self, manager: Any) -> None:
         """Attach the sub-agent manager used by delegation tools."""
         self._sub_agent_manager = manager
@@ -571,11 +597,13 @@ class AgentRunLoop:
     # Main Loop
     # ------------------------------------------------------------------
 
-    async def run(self, user_input: str) -> AsyncIterator[str]:
+    async def run(self, user_input: str, images: list[str] | None = None) -> AsyncIterator[str]:
         """Run the agent loop, yielding output chunks.
 
         Args:
             user_input: The user's message.
+            images: Optional base64 data or http URLs attached to this user turn;
+                    provider assembles them into image_url content blocks.
 
         Yields:
             Text chunks as they stream from the model.
@@ -637,8 +665,8 @@ class AgentRunLoop:
         if self._current_task_context:
             self.prompt_builder.set_soul_context(self._current_task_context)
 
-        # Add user message
-        self.messages.append(Message(role=Role.USER, content=user_input))
+        # Add user message（图片随本轮消息附上，provider 组装成 image_url）
+        self.messages.append(Message(role=Role.USER, content=user_input, images=list(images or [])))
 
         # Context compression if needed
         await self._maybe_compress()
@@ -1023,6 +1051,12 @@ class AgentRunLoop:
 
     async def _maybe_compress(self) -> None:
         """Compress context if approaching threshold."""
+        # 先折老工具输出（每回合都跑，不调模型）：折叠跟"窗口满没满"无关——
+        # 实测同一会话每回合等待 2.7s → 5.5s，涨的全是这些再也用不到的工具输出。
+        # 放在阈值判断之前，是因为 NOVA_CONTEXT_WINDOW=1e6 时阈值要 80 万 token 才触发，
+        # 等于永远不压缩（压缩器在，但轮不到它干活）。
+        self._prune_tool_results()
+
         if not self._auto_compress_enabled:
             return
 

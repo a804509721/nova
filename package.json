@@ -8,6 +8,7 @@
     "dev": "node start.js --no-open",
     "kernel:install": "node start.js --reinstall --no-open",
     "check": "node scripts/check-syntax.js",
+    "check:ui": "node scripts/check-web-ui.js",
     "ci": "node scripts/ci.js",
     "test": "node scripts/run-tests.js",
     "eval": "node evals/run.js",

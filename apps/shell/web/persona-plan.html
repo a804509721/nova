@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nova 总计划 · 2026-11-17 → 2027-02-28</title>
+<style>
+  :root{
+    --bg:#0d1117; --bg2:#131a23; --panel:#171f2a; --border:#232c38;
+    --text:#e6edf3; --dim:#8b98a8; --faint:#5c6a7a;
+    --accent:#4c9aff; --ok:#3fb950; --warn:#d29922; --bad:#f85149;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;background:var(--bg);color:var(--text);
+    font:15px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1040px;margin:0 auto;padding:52px 24px 120px}
+  .hero{border-bottom:1px solid var(--border);padding-bottom:30px;margin-bottom:34px}
+  .kicker{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:32px;line-height:1.25;margin:14px 0 10px;letter-spacing:-.02em;font-weight:700}
+  .sub{color:var(--dim);font-size:15px;max-width:78ch}
+  .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+  .meta span{font-family:var(--mono);font-size:11.5px;color:var(--dim);background:var(--bg2);border:1px solid var(--border);padding:4px 10px;border-radius:999px}
+  nav.toc{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 40px;padding:12px;background:var(--bg2);border:1px solid var(--border);border-radius:12px}
+  nav.toc a{font-size:13px;color:var(--dim);text-decoration:none;padding:5px 10px;border-radius:7px}
+  nav.toc a:hover{background:var(--panel);color:var(--text)}
+  h2{font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);font-weight:600;margin:52px 0 18px;padding-bottom:10px;border-bottom:1px solid var(--border)}
+  h3{font-size:17px;margin:28px 0 10px;font-weight:650}
+  h4{font-size:14px;margin:18px 0 8px;font-weight:650;color:var(--dim)}
+  p{margin:11px 0}
+  code{font-family:var(--mono);font-size:.86em;background:#0b1017;border:1px solid var(--border);padding:1px 5px;border-radius:5px;color:#a9c7ea}
+  pre{background:#0b1017;border:1px solid var(--border);border-radius:10px;padding:14px 16px;overflow-x:auto;margin:14px 0;line-height:1.6}
+  pre code{background:none;border:none;padding:0;font-size:12.6px;color:#c6d4e3}
+  .tw{overflow-x:auto;margin:16px 0;border:1px solid var(--border);border-radius:10px}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--border);vertical-align:top}
+  th{background:var(--bg2);font-weight:600;font-size:11.5px;letter-spacing:.04em;color:var(--dim);text-transform:uppercase;white-space:nowrap}
+  tr:last-child td{border-bottom:none}
+  td code{font-size:11.6px}
+  .pill{font-size:11px;padding:2px 8px;border-radius:999px;font-weight:600;border:1px solid transparent;white-space:nowrap;display:inline-block}
+  .p-done{background:rgba(63,185,80,.13);color:var(--ok);border-color:rgba(63,185,80,.3)}
+  .p-now{background:rgba(76,154,255,.13);color:var(--accent);border-color:rgba(76,154,255,.3)}
+  .p-wait{background:rgba(210,153,34,.13);color:var(--warn);border-color:rgba(210,153,34,.3)}
+  .p-red{background:rgba(248,81,73,.13);color:var(--bad);border-color:rgba(248,81,73,.3)}
+  .p-none{background:rgba(139,152,168,.1);color:var(--dim);border-color:var(--border)}
+
+  /* KPI 卡片 */
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:18px 0}
+  .kpi{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px 16px}
+  .kpi .k{font-size:11.5px;color:var(--faint);font-family:var(--mono);letter-spacing:.05em}
+  .kpi .v{font-size:24px;font-weight:700;letter-spacing:-.02em;margin:4px 0 2px}
+  .kpi .d{font-size:12px;color:var(--dim)}
+  .kpi.bad .v{color:var(--bad)} .kpi.ok .v{color:var(--ok)} .kpi.warn .v{color:var(--warn)}
+
+  /* 路线图 */
+  .gantt{margin:18px 0;border:1px solid var(--border);border-radius:12px;overflow:hidden}
+  .g-row{display:grid;grid-template-columns:190px 1fr;border-top:1px solid var(--border)}
+  .g-row:first-child{border-top:none}
+  .g-lab{padding:12px 14px;background:var(--bg2);font-size:13px}
+  .g-lab b{display:block;font-family:var(--mono);font-size:11.5px;color:var(--accent)}
+  .g-lab span{font-size:11.5px;color:var(--faint);font-family:var(--mono)}
+  .g-track{position:relative;padding:12px 14px;display:flex;align-items:center}
+  .g-bar{height:26px;border-radius:6px;background:rgba(76,154,255,.18);border:1px solid rgba(76,154,255,.4);position:relative;display:flex;align-items:center}
+  .g-bar span{font-size:11.5px;color:#cfe0f5;padding:0 10px;font-family:var(--mono);white-space:nowrap}
+  .g-bar.b2{background:rgba(139,152,168,.12);border-color:rgba(139,152,168,.35)}
+  .g-bar.b2 span{color:var(--dim)}
+  .g-bar.b3{background:rgba(210,153,34,.12);border-color:rgba(210,153,34,.35)}
+  .g-bar.b3 span{color:#e0bd6d}
+  .g-bar.b4{background:rgba(63,185,80,.12);border-color:rgba(63,185,80,.35)}
+  .g-bar.b4 span{color:#8ddb9b}
+  .today{position:absolute;top:0;bottom:0;width:2px;background:var(--bad);opacity:.85}
+
+  .phase{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:18px 20px;margin:14px 0}
+  .ph-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px}
+  .ph-id{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--accent);background:rgba(76,154,255,.12);padding:2px 8px;border-radius:6px}
+  .ph-title{font-size:16px;font-weight:650}
+  .ph-date{font-family:var(--mono);font-size:11.5px;color:var(--faint);margin-left:auto}
+  .goal{font-size:13px;color:var(--text);background:var(--bg2);border:1px dashed var(--border);border-radius:8px;padding:9px 12px;margin:10px 0}
+  .goal b{color:var(--accent)}
+  .gate{font-size:12.5px;color:var(--warn);background:rgba(210,153,34,.07);border-left:3px solid var(--warn);border-radius:0 8px 8px 0;padding:8px 12px;margin:10px 0}
+  .callout{border-left:3px solid var(--bad);background:rgba(248,81,73,.06);border-radius:0 8px 8px 0;padding:12px 16px;margin:16px 0;font-size:13.5px}
+  .callout b{color:var(--bad)}
+  .note{border-left-color:var(--warn);background:rgba(210,153,34,.06)} .note b{color:var(--warn)}
+  .good{border-left-color:var(--ok);background:rgba(63,185,80,.06)} .good b{color:var(--ok)}
+  blockquote{margin:14px 0;padding:12px 16px;background:var(--bg2);border-left:3px solid var(--accent);border-radius:0 8px 8px 0}
+  blockquote p{margin:0;color:var(--dim);font-size:13.5px}
+  .src{font-family:var(--mono);font-size:11px;color:var(--faint);display:block;margin-top:6px}
+  details{background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:12px 16px;margin:14px 0}
+  summary{cursor:pointer;font-weight:650;font-size:14px}
+  ul.plain{margin:8px 0;padding-left:20px} ul.plain li{margin:5px 0;font-size:13.5px}
+  hr{border:none;border-top:1px solid var(--border);margin:44px 0}
+  footer{color:var(--faint);font-size:12px;line-height:1.9;font-family:var(--mono)}
+  @media (max-width:680px){
+    .wrap{padding:28px 14px 70px} h1{font-size:25px}
+    .g-row{grid-template-columns:1fr} .g-lab{border-bottom:1px solid var(--border)}
+    th,td{padding:8px 9px;font-size:12.3px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="hero">
+    <div class="kicker">Nova · 总计划 v1</div>
+    <h1>从今天到 2027-02-28：一份能验收的作业单</h1>
+    <p class="sub">
+      上一版只写了人格，是我的问题——人格只是一条工作流。这一版把 Nova 的<b>八条线</b>都摊开：
+      现在到哪、缺什么、按什么顺序补、每项怎么算完成、哪个阶段该出什么数字。
+      <b>没有验收标准的条目，不进这张表。</b>
+    </p>
+    <div class="meta">
+      <span>立文 2026-11-17 17:0x</span>
+      <span>判定日 2027-02-28</span>
+      <span>当前阶段：A（11/07–12/04）</span>
+      <span>测试基线：JS 183/191 · PY 136/138</span>
+      <span style="color:#f85149;border-color:rgba(248,81,73,.35)">4 个红测试未结案</span>
+    </div>
+  </header>
+
+  <nav class="toc">
+    <a href="#howto">0 怎么读</a>
+    <a href="#goal">1 目标与判定</a>
+    <a href="#now">2 八条线现状</a>
+    <a href="#road">3 路线图</a>
+    <a href="#tasks">4 任务表</a>
+    <a href="#kpi">5 指标看板</a>
+    <a href="#risk">6 风险</a>
+    <a href="#no">7 不做</a>
+    <a href="#week">8 本周</a>
+    <a href="#appendix">附录</a>
+  </nav>
+
+  <!-- ===== 0 ===== -->
+  <h2 id="howto">0 · 这份计划怎么读</h2>
+  <p>三条口径，先立规矩再看内容：</p>
+  <div class="tw">
+    <table>
+      <thead><tr><th>规矩</th><th>含义</th><th>反例（我犯过的）</th></tr></thead>
+      <tbody>
+        <tr><td><b>证据优先</b></td><td>每条现状都带 <code>文件:行号</code> 或可复跑命令，不写"感觉差不多"</td><td>"7 个模型都没声明图像能力"——错的，真因是 URL 双前缀（见 §2 W3）</td></tr>
+        <tr><td><b>没验收不进表</b></td><td>任务必须有"怎么算做完"，否则只是愿望</td><td>"加强可靠性"这类条目，全部改写成可判定条件</td></tr>
+        <tr><td><b>周更可查</b></td><td>连续 3 周数字没变 = 视为烂尾，触发砍范围</td><td>人格计划立文 15:49，到 17:00 仍是 P0 未动</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ===== 1 ===== -->
+  <h2 id="goal">1 · 目标与判定：三个数字</h2>
+  <blockquote>
+    <p>同一个模型、同一套公开任务集、同一套官方评测脚本，Nova 的通过率 ≥ Codex CLI；且日常使用<b>零打断</b>。</p>
+    <span class="src">docs/ROADMAP-codex-parity.md:11 —— 可复现、可提交、可上公开榜</span>
+  </blockquote>
+
+  <div class="kpis">
+    <div class="kpi warn"><div class="k">判定 1 · tbench 通过率</div><div class="v">未出分</div><div class="d">远端 4C/3.6G，跑 oracle 会超时；需租 8G+ 机器</div></div>
+    <div class="kpi"><div class="k">判定 2 · 快尺子</div><div class="v">9/10</div><div class="d">但那是 11-07 旧模型（huoshan-kernel）的分，<b>当前模型需重测</b></div></div>
+    <div class="kpi ok"><div class="k">判定 3 · 打断次数</div><div class="v">0</div><div class="d">evals 里 0 弹框；靠的是"不弹框就敢跑"，不是沙箱</div></div>
+  </div>
+
+  <div class="callout note">
+    <b>最重要的一句：</b>尺子还在，但分数过期了。换了模型（deepseek-v4.1-flash-1017）之后没有重测过——
+    所以现在这个 9/10 不能当作决策依据。重测是本周第一件事，成本半天。
+  </div>
+
+  <!-- ===== 2 ===== -->
+  <h2 id="now">2 · 八条线：现在到哪</h2>
+  <p>先把全景摆出来。每条线给"现在的样子 / 证据 / 缺口"，状态只有四种：<span class="pill p-done">达标</span>
+    <span class="pill p-now">在做</span> <span class="pill p-wait">待补</span> <span class="pill p-red">有缺陷</span>。</p>
+
+  <div class="tw">
+    <table>
+      <thead><tr><th style="width:120px">工作流</th><th>现在到哪</th><th>证据</th><th>缺口</th><th>状态</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><b>W1 执行内核</b><br><span style="color:var(--faint);font-size:11.5px">沙箱·并行·预算</span></td>
+          <td>工具 20 个模块；主循环<b>串行</b>执行工具调用；上下文只有 LLM 摘要压缩，没有 token 预算；隔离靠 <code>path_guard</code> + 弹窗审批</td>
+          <td><code>agent_loop.py</code> 的 <code>for tc in tool_calls:</code>；<code>asyncio.gather</code> 仅出现在 <code>sub_agent.py</code></td>
+          <td>沙箱（最大）、并行、token 预算、审批分档</td>
+          <td><span class="pill p-red">有缺陷</span></td>
+        </tr>
+        <tr>
+          <td><b>W2 人格与记忆</b></td>
+          <td>身份逻辑 Node/Python <b>写了两遍</b>；<code>~/.nova/USER.md</code> 不存在；人格文件无归属判定与注入扫描；prompt 未分档，无稳定前缀指纹</td>
+          <td>§附录 A；<code>grep -c build_parts → 0</code>；<code>ls ~/.nova/ → 仅 sessions.db</code></td>
+          <td>单一事实源、三档 prompt、USER.md 落地、防护</td>
+          <td><span class="pill p-red">有缺陷</span></td>
+        </tr>
+        <tr>
+          <td><b>W3 多模态与输入</b></td>
+          <td>图片链路今天修好：data URL 被套两层前缀 → 上游 400，整轮猝死。现在 7/7 测试通过，上游单层前缀 200</td>
+          <td><code>openai_provider._format_content</code>；<code>kernel/tests/test_multimodal_images.py</code></td>
+          <td>能力声明仍靠 <code>canImage</code> 字段，前端未按能力禁用入口；不支持图片时没有兜底</td>
+          <td><span class="pill p-now">在做</span></td>
+        </tr>
+        <tr>
+          <td><b>W4 可靠性</b><br><span style="color:var(--faint);font-size:11.5px">失败可追溯·不谎报</span></td>
+          <td>失败原因<b>只在当前 DOM 里</b>，不落库：刷新后失败条消失，只剩角标里一个"失败"；另有一条"宣告完成但没改文件"的历史案例</td>
+          <td><code>chat.js:712</code> 造 <code>.runfail</code>；<code>agent-service.js:1139</code> 只存 content+rc；<code>ROADMAP:148</code></td>
+          <td>错误入存储、验证闭环（完成度自证）</td>
+          <td><span class="pill p-red">有缺陷</span></td>
+        </tr>
+        <tr>
+          <td><b>W5 前端可用性</b></td>
+          <td>运行日志已收成可折叠组（<code>.logfold</code>），事故行不折叠常显；移动端可连</td>
+          <td><code>chat.js</code> <code>addTool/openLogGroup</code>；<code>v5.css</code> <code>.msg.logfold</code></td>
+          <td>2 条静态文案测试红；空态仍写死本机路径</td>
+          <td><span class="pill p-wait">待补</span></td>
+        </tr>
+        <tr>
+          <td><b>W6 触达与自动化</b></td>
+          <td>只有自建 Web UI + WebSocket；无 cron；<code>nodeService.runOnNode()</code> 能把本机 spawn 与远程节点抹成同一接口（这条对面没有）</td>
+          <td><code>apps/shell/src/node-service.js</code></td>
+          <td>定期自醒、至少一个外部渠道（openclaw 20+ / hermes 6+）</td>
+          <td><span class="pill p-wait">待补</span></td>
+        </tr>
+        <tr>
+          <td><b>W7 评测与证据</b></td>
+          <td><code>evals/</code> 有 10 题 + <code>run.js</code>，带 <code>--self-check</code> 验题；分数是旧模型的</td>
+          <td><code>evals/run.js</code>、<code>evals/fixtures</code></td>
+          <td>当前模型重测；tbench 首分</td>
+          <td><span class="pill p-now">在做</span></td>
+        </tr>
+        <tr>
+          <td><b>W8 运维与安全</b></td>
+          <td>root 密码哈希盐非法（密码登录必失败却天天刷日志）；SSH 暴露面偏大；600+ 次爆破记录；tailscaled 已废</td>
+          <td>§附录 B 命令；<code>service.log:661</code></td>
+          <td>SSH 收口、哈希修好、废服务 disable</td>
+          <td><span class="pill p-wait">待补</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ===== 3 ===== -->
+  <h2 id="road">3 · 路线图：四阶段，四道门</h2>
+  <p>阶段划分沿用已立的 harness 文档，不另起一套日期。红线是今天（11/17）。</p>
+
+  <div class="gantt">
+    <div class="g-row">
+      <div class="g-lab"><b>阶段 A</b><span>11/07 – 12/04</span>地基：尺子·并行·预算·闭环</div>
+      <div class="g-track"><div class="g-bar" style="width:52%"><span>A · 进行中（剩 17 天）</span></div><div class="today" style="left:30%"></div></div>
+    </div>
+    <div class="g-row">
+      <div class="g-lab"><b>阶段 B</b><span>12/05 – 01/15</span>沙箱·续跑·脚本化</div>
+      <div class="g-track"><div class="g-bar b2" style="width:60%"><span>B · 沙箱是零打断的前提</span></div></div>
+    </div>
+    <div class="g-row">
+      <div class="g-lab"><b>阶段 C</b><span>01/16 – 02/12</span>按 crate 对表补齐</div>
+      <div class="g-track"><div class="g-bar b3" style="width:48%"><span>C · execpolicy / egress / resume</span></div></div>
+    </div>
+    <div class="g-row">
+      <div class="g-lab"><b>阶段 D</b><span>02/13 – 02/28</span>调优 · 出分 · 提交</div>
+      <div class="g-track"><div class="g-bar b4" style="width:26%"><span>D · 判定日</span></div></div>
+    </div>
+  </div>
+
+  <div class="tw">
+    <table>
+      <thead><tr><th>门（gate）</th><th>通过条件</th><th>怎么测</th><th>不过怎么办</th></tr></thead>
+      <tbody>
+        <tr><td><b>A 门 · 12/04</b></td><td>快尺子 ≥ 8/10；tbench <b>首次出分</b>；4 个红测试结案</td><td><code>node evals/run.js</code> + 租机跑官方 task set</td><td>砍 W6/W5，只保 W1+W4</td></tr>
+        <tr><td><b>B 门 · 01/15</b></td><td>tbench ≥ 该模型公开最好 harness 分的 <b>85%</b>；审批打断 = 0</td><td>官方评测器，同模型同任务</td><td>沙箱降级为容器兜底，先保分数</td></tr>
+        <tr><td><b>C 门 · 02/12</b></td><td>tbench <b>追平</b>该分数</td><td>同上，换更难的 task 子集复核</td><td>判定"接近但未追平"，如实写</td></tr>
+        <tr><td><b>D 门 · 02/28</b></td><td>tbench <b>超过</b>该分数并提交公开榜</td><td>官方榜</td><td>—</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ===== 4 ===== -->
+  <h2 id="tasks">4 · 任务表（按阶段，带验收与估计）</h2>
+  <p>估计是<b>我自己的判断</b>，用来排序，不算承诺。状态每轮更新。</p>
+
+  <div class="phase">
+    <div class="ph-head">
+      <span class="ph-id">A</span><span class="ph-title">地基：把会撒谎的地方先修好</span>
+      <span class="ph-date">11/17 – 12/04 · 剩 17 天</span>
+    </div>
+    <div class="goal"><b>这一阶段的目标不是变强，是变可信。</b>现在有两个地方会骗人：失败消失、完成造假。</div>
+    <div class="tw">
+      <table>
+        <thead><tr><th>#</th><th>任务</th><th>落点</th><th>验收（怎么算做完）</th><th>人日</th><th>依赖</th><th>状态</th></tr></thead>
+        <tbody>
+          <tr><td>A0</td><td>图片 400 根因修复</td><td><code>providers/openai_provider.py</code></td><td>data URL 不再双前缀；7/7 多模态测试绿；上游单层前缀 200</td><td>0.2</td><td>—</td><td><span class="pill p-done">已完成 16:55</span></td></tr>
+          <tr><td>A1</td><td><b>失败原因入会话存储</b>并可在刷新后重放</td><td><code>agent-service.js</code> <code>chat.js</code></td><td>造一次失败 → 刷新 → 失败条与原因仍在；openapi/内核错误都能落到 <code>rc + reason</code></td><td>0.5</td><td>—</td><td><span class="pill p-now">本周</span></td></tr>
+          <tr><td>A2</td><td>身份<b>单一事实源</b>：Node 只写不解析</td><td><code>memory-files.js</code> → <code>identity.py</code></td><td>chat 路径与 agent 路径身份段 <code>sha256</code> 逐字节相同（测试固定）</td><td>1.0</td><td>—</td><td><span class="pill p-wait">待做</span></td></tr>
+          <tr><td>A3</td><td>prompt 三档 <code>{stable,context,volatile}</code> + stable sha256 落盘</td><td><code>core/prompt_builder.py:45</code></td><td>连调两次 stable 字节相同；改 SOUL.md 后日志出现一行"stable 前缀变更"</td><td>1.0</td><td>A2</td><td><span class="pill p-wait">待做</span></td></tr>
+          <tr><td>A4</td><td><code>remember()</code> 真写 <code>USER.md</code> 并注入</td><td><code>tools/memory_tool.py</code></td><td>新会话问"我是谁"能答出上轮记的偏好</td><td>0.5</td><td>A2</td><td><span class="pill p-wait">待做</span></td></tr>
+          <tr><td>A5</td><td>人格防护：provenance 判定 + 注入扫描</td><td><code>identity.py</code></td><td>第三方 SOUL.md fail closed；含"忽略之前指令"的文本进 <code>SOUL.md</code> 后不注入且对话里可见原因</td><td>1.0</td><td>A2</td><td><span class="pill p-wait">待做</span></td></tr>
+          <tr><td>A6</td><td><b>验证闭环</b>：宣称完成时自己复跑它声称跑过的验证</td><td><code>completion-gate.js</code> / <code>agent_loop</code></td><td>构造"没改文件却说改好了"的任务 → 被拦下并回灌提醒；连续 3 次失败则判定本次未完成</td><td>1.5</td><td>—</td><td><span class="pill p-wait">待做</span></td></tr>
+          <tr><td>A7</td><td>主循环<b>并行</b>工具执行</td><td><code>agent_loop.py</code> <code>for tc in tool_calls</code></td><td>两个独立只读工具同轮发起时 wall-clock ≈ max 而非 sum；补并行调用指引段，模型肯一次吐多个调用</td><td>1.5</td><td>—</td><td><span class="pill p-wait">待做</span></td></tr>
+          <tr><td>A8</td><td>真 token 计数与<b>预算</b>，压缩先丢 volatile</td><td><code>agent_loop.py</code> <code>_maybe_compress</code></td><td>用 <code>token_counter</code> 计 content+arguments+reasoning；超预算先压 volatile，绝不压 stable</td><td>1.0</td><td>A3</td><td><span class="pill p-wait">待做</span></td></tr>
+          <tr><td>A9</td><td><b>当前模型重测</b>基线（10 题）</td><td><code>evals/run.js</code></td><td><code>results.json</code> 出分并记录：完成率/工具数/耗时/弹框/改动文件</td><td>0.5</td><td>—</td><td><span class="pill p-now">本周</span></td></tr>
+          <tr><td>A10</td><td>4 个红测试结案（3 修 + 1 改设计或改测）</td><td><code>tests/</code>、<code>kernel/tests/</code></td><td>JS 191 全绿；PY 138 全绿；需要保留旧语义的，测试里写清"有意剥离"并加告警</td><td>0.5</td><td>—</td><td><span class="pill p-now">本周</span></td></tr>
+          <tr><td>A11</td><td>把 18 个改动拆成 4 个主题提交</td><td>git</td><td><code>git log</code> 一个主题一条；每条的 <code>diff --stat</code> 能自证范围</td><td>0.3</td><td>A10</td><td><span class="pill p-now">本周</span></td></tr>
+          <tr><td>A12</td><td>tbench 租机首跑出分</td><td>8G+ 机器 + 官方 task set</td><td>出一个可复现的通过率数字（含机器规格）</td><td>1.0</td><td>A9</td><td><span class="pill p-wait">待做</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="gate"><b>A 门：</b>快尺子 ≥ 8/10 · tbench 出分 · 测试全绿 · "失败可追溯"造一次能复现的失败并刷新验证。</div>
+  </div>
+
+  <div class="phase">
+    <div class="ph-head">
+      <span class="ph-id">B</span><span class="ph-title">沙箱与续跑：从"打断术"到"隔离术"</span>
+      <span class="ph-date">12/05 – 01/15</span>
+    </div>
+    <div class="goal"><b>沙箱不是安全补丁，是零打断的前提。</b>没有它，每个危险命令只能靠弹窗拦，而弹窗=打断=完成率下降。</div>
+    <div class="tw">
+      <table>
+        <thead><tr><th>#</th><th>任务</th><th>验收</th><th>人日</th><th>状态</th></tr></thead>
+        <tbody>
+          <tr><td>B1</td><td>沙箱后端（本机优先 bubblewrap/容器，Windows 走 WSL2）</td><td>同一命令在沙箱内可跑，越界写入被内核拒绝并返回结构化错误</td><td>3</td><td><span class="pill p-none">待做</span></td></tr>
+          <tr><td>B2</td><td>三档策略 read-only / workspace-write / full-access</td><td>三档各一条用例：只读档写文件必失败；workspace 档写 /tmp 外必失败</td><td>2</td><td><span class="pill p-none">待做</span></td></tr>
+          <tr><td>B3</td><td>审批分档（只读放行 / 写入问一次 / 出网问 / 危险必拒）</td><td>evals 跑 10 题的弹框数从 N 降到 0；危险命令仍被拒</td><td>1.5</td><td><span class="pill p-none">待做</span></td></tr>
+          <tr><td>B4</td><td>rollout：resume / fork</td><td>杀掉进程后 <code>--resume</code> 能接上原会话继续；fork 出两条互不影响的支线</td><td>2</td><td><span class="pill p-none">待做</span></td></tr>
+          <tr><td>B5</td><td>长任务状态维护（20+ 步跨轮）</td><td>一道 20 步题连跑 3 次不丢上下文、不重复已完成步骤</td><td>2</td><td><span class="pill p-none">待做</span></td></tr>
+          <tr><td>B6</td><td>结构化工具输出（脚本化工具）</td><td>工具返回 JSON 而非自由文本，前端按类型渲染</td><td>2</td><td><span class="pill p-none">待做</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="gate"><b>B 门：</b>tbench ≥ 该模型公开最好 harness 分的 85% · 审批打断 = 0 · 沙箱三档各有可复现用例。</div>
+  </div>
+
+  <div class="phase">
+    <div class="ph-head">
+      <span class="ph-id">C</span><span class="ph-title">按 crate 对表补齐</span>
+      <span class="ph-date">01/16 – 02/12</span>
+    </div>
+    <div class="tw">
+      <table>
+        <thead><tr><th>#</th><th>任务</th><th>验收</th><th>人日</th><th>状态</th></tr></thead>
+        <tbody>
+          <tr><td>C1</td><td>execpolicy：命令级策略（不只看路径）</td><td><code>rm -rf /</code> 类命令在策略层被拒，不依赖审批回调</td><td>2</td><td><span class="pill p-none">待做</span></td></tr>
+          <tr><td>C2</td><td>出网白名单（network proxy）</td><td>未在白名单的域名直连失败、走代理失败，且错误可读</td><td>2</td><td><span class="pill p-none">待做</span></td></tr>
+          <tr><td>C3</td><td>AGENTS.md loader 对齐</td><td>项目根 <code>AGENTS.md</code> 内容进 prompt 且带预算与来源标记</td><td>1</td><td><span class="pill p-none">待做</span></td></tr>
+          <tr><td>C4</td><td>provider 覆盖层（修自报家门/工具格式）</td><td>问"你是什么模型"时，各后端答案一致且正确</td><td>1.5</td><td><span class="pill p-none">待做</span></td></tr>
+          <tr><td>C5</td><td><code>/prompt diff</code>：这轮 prompt 哪几段变了、为什么</td><td>改 SOUL.md / 改工具集 / 过了一天，三种原因可分辨</td><td>2</td><td><span class="pill p-none">待做</span></td></tr>
+          <tr><td>C6</td><td>cron + 一个外部渠道（先 Telegram）</td><td>定时任务能自己醒并把结果推到手机；断网重连不丢任务</td><td>2</td><td><span class="pill p-none">待做</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="gate"><b>C 门：</b>tbench 追平该模型公开最好分数；C1/C2 的绕过用例全部被拒。</div>
+  </div>
+
+  <div class="phase">
+    <div class="ph-head">
+      <span class="ph-id">D</span><span class="ph-title">判定：调优 · 出分 · 提交</span>
+      <span class="ph-date">02/13 – 02/28</span>
+    </div>
+    <div class="tw">
+      <table>
+        <thead><tr><th>#</th><th>任务</th><th>验收</th><th>人日</th><th>状态</th></tr></thead>
+        <tbody>
+          <tr><td>D1</td><td>按失败样本调优（只调 harness，不换语言）</td><td>每次调优都有 tbench 子集前后对照</td><td>5</td><td><span class="pill p-none">待做</span></td></tr>
+          <tr><td>D2</td><td>提交公开榜</td><td>榜上有可查记录，含模型与 harness 版本</td><td>1</td><td><span class="pill p-none">待做</span></td></tr>
+          <tr><td>D3</td><td>复盘与固化（把这次的方法写成流程）</td><td>下一轮迭代能直接复用：尺子→对表→补件→出分</td><td>2</td><td><span class="pill p-none">待做</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ===== 5 ===== -->
+  <h2 id="kpi">5 · 指标看板：现在 vs 目标</h2>
+  <div class="tw">
+    <table>
+      <thead><tr><th>指标</th><th>定义</th><th>现在</th><th>A 门目标</th><th>怎么量</th></tr></thead>
+      <tbody>
+        <tr><td>M1 完成率</td><td>一次跑通的题数</td><td><b>9/10（旧模型，待重测）</b></td><td>≥ 8/10</td><td><code>node evals/run.js</code></td></tr>
+        <tr><td>M2 工具调用</td><td>单任务中位</td><td>10 题共 134 次（≈13/题）</td><td>≤ 10/题</td><td>同上，看 <code>results.json</code></td></tr>
+        <tr><td>M3 打断</td><td>弹框总数</td><td>0</td><td>0</td><td>同上</td></tr>
+        <tr><td>M4 明文泄漏</td><td>落盘出现真实凭据</td><td>0</td><td>0</td><td>grep 落盘 + 密钥注入测试</td></tr>
+        <tr><td>M5 自愈</td><td>报错后自己修好的比例</td><td><b>未测</b></td><td>≥ 60%</td><td>在 evals 里插可控错误</td></tr>
+        <tr><td>M6 端到端耗时</td><td>单任务中位</td><td>1240s/10 题 ≈ 124s</td><td>≤ 180s</td><td>同上</td></tr>
+        <tr><td><b>M7 失败可追溯</b></td><td>刷新后失败原因仍可见的比例</td><td><b>0%</b>（只在 DOM）</td><td>100%</td><td>造失败 → 刷新 → 看页面</td></tr>
+        <tr><td><b>M8 测试红数</b></td><td>两套测试失败条数</td><td><b>4</b>（JS 2 + PY 2）</td><td>0</td><td><code>node --test tests/</code> · <code>unittest discover</code></td></tr>
+        <tr><td><b>M9 身份一致性</b></td><td>两条路径身份段是否逐字节相同</td><td><b>未验证</b>（逻辑双写）</td><td>sha256 相同</td><td>新增固定测试</td></tr>
+        <tr><td><b>M10 稳定前缀可见</b></td><td>改 SOUL.md 能否看到"前缀变更"</td><td><b>不能</b></td><td>能</td><td>改文件后看日志/通知</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p style="color:var(--dim);font-size:13px">M7–M10 是这一版新加的——它们衡量的是"我有没有骗你"，比分数更该先绿。</p>
+
+  <!-- ===== 6 ===== -->
+  <h2 id="risk">6 · 风险</h2>
+  <div class="tw">
+    <table>
+      <thead><tr><th>风险</th><th>概率</th><th>会怎么死</th><th>对策</th></tr></thead>
+      <tbody>
+        <tr><td><b>我会继续谎报完成</b></td><td>高</td><td>说说改了、实际没改，最伤信任，也最难被发现</td><td>A6 验证闭环 + M7/M8 两条硬指标</td></tr>
+        <tr><td>模型裸分不够，harness 补不回来</td><td>高</td><td>打磨 4 个月仍在错误上限下</td><td>本周 A9/A12 先出分；裸分 &lt; 60% → 先换模型再改代码</td></tr>
+        <tr><td>沙箱做不动（Windows/权限）</td><td>高</td><td>B 门卡死</td><td>容器兜底，接受性能损失；不硬写 Restricted Token</td></tr>
+        <tr><td>单人推进 3 个月中途断</td><td>高</td><td>烂尾，计划变成文档坟场</td><td>每 3 周必须有一次分数变化，否则砍范围而不是顺延</td></tr>
+        <tr><td>范围又膨胀成人格/UI/渠道一起上</td><td>中</td><td>哪条都没做完</td><td>阶段内只开一个工作流；W5/W6 在 A 门不过时先砍</td></tr>
+        <tr><td>评测环境本身不可信</td><td>中</td><td>分数是噪声，结论全错</td><td>入尺子必须过 <code>--self-check</code>；rented 机器固定规格并记录</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ===== 7 ===== -->
+  <h2 id="no">7 · 明确不做（这一版就写死）</h2>
+  <div class="tw">
+    <table>
+      <thead><tr><th>不做</th><th>原因</th></tr></thead>
+      <tbody>
+        <tr><td>用 Rust 重写内核</td><td>差距不在语言；codex-rs 的 Rust 是工程选择，不是能力来源</td></tr>
+        <tr><td>继续加第 21 个工具</td><td>工具数不是瓶颈，并行 + 选对才是</td></tr>
+        <tr><td>多 agent 编排、插件市场</td><td>单链路还没跑利索 / 没有分数证据前是自嗨</td></tr>
+        <tr><td>自研或微调模型</td><td>一个人的成本结构做不了，先榨干现成模型</td></tr>
+        <tr><td>打磨 UI 动画</td><td>体感"不好用"不来自视觉层</td></tr>
+        <tr><td>一次铺 20 个渠道</td><td>先把一个渠道（Telegram）跑通再说</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ===== 8 ===== -->
+  <h2 id="week">8 · 本周（11/17 – 11/23）：五件事</h2>
+  <div class="tw">
+    <table>
+      <thead><tr><th>#</th><th>今天/本周做什么</th><th>验收</th><th>状态</th></tr></thead>
+      <tbody>
+        <tr><td>W0-1</td><td>图片 400 根因修复（data URL 双前缀）</td><td>7/7 多模态测试绿 · 上游单层前缀 200</td><td><span class="pill p-done">今天 16:55 完成</span></td></tr>
+        <tr><td>W0-2</td><td>失败原因入会话存储，刷新后仍在</td><td>造一次 400 → 刷新 → 失败条和原因都还在</td><td><span class="pill p-now">下一个做</span></td></tr>
+        <tr><td>W0-3</td><td>身份单源（A2）：Node 只写不解析</td><td>两条路径身份段 sha256 相同</td><td><span class="pill p-wait">待做</span></td></tr>
+        <tr><td>W0-4</td><td>4 个红测试结案（A10）</td><td>JS 191 / PY 138 全绿，或写清"有意为之"并加告警</td><td><span class="pill p-wait">待做</span></td></tr>
+        <tr><td>W0-5</td><td>当前模型重测基线（A9）</td><td><code>results.json</code> 有今天的分数，不再引用旧模型的 9/10</td><td><span class="pill p-wait">待做</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ===== 附录 ===== -->
+  <h2 id="appendix">附录 A · 人格专项（原 persona 计划，完整版见 docs）</h2>
+  <details>
+    <summary>展开：人格层 P0–P4（为什么它是八条线里的一条，而不是全部）</summary>
+    <p><b>判定：</b>它们的人格层不是"一段更长的提示词"，而是一条管道：文件发现 → 归属判定 → 注入扫描 → 预算截断 → 分档装配 → 缓存稳定 → 可诊断。</p>
+    <ul class="plain">
+      <li><b>Hermes</b>：<code>build_system_prompt_parts()</code> 返回 <code>{stable,context,volatile}</code>，为最长公共前缀缓存服务；<code>SOUL.md</code> 是身份槽位 #1，第三方 <code>profile install</code> 进来的 fail closed；按模型家族分流 prompt（DeepSeek/Kimi/Qwen 即使 enforcement 关掉也给 execution guidance）。</li>
+      <li><b>OpenClaw</b>：五件套人格文件 + 单文件/总额双预算；段式装配按 <code>(promptMode × 工具 × provider × 渠道)</code>；线程稳定前缀排除每轮/渠道/工作区事实。</li>
+      <li><b>我的病灶</b>：身份逻辑 Node/Python 双写（<code>DEFAULT_BUDGET=2048</code> 两边各一份）；<code>USER.md</code> 落地为零；原则写了（"磁盘上的 SOUL.md 是别人的"）代码没实现；无分档 → 无缓存；无 provider 覆盖层。</li>
+      <li><b>专项计划</b>：P0 地基（对应本页 A2–A5）→ P1 防护 → P2 人格可测（20 条固定断言，改人格必须跑通）→ P3 受控生长（<code>SOUL.pending.md</code> + 人一键合入）→ P4 把 prompt 变成可观测对象（<code>/prompt diff</code>、变更历史与回滚）。</li>
+    </ul>
+    <p style="color:var(--dim);font-size:13px">完整版：<code>docs/PLAN-persona-and-parity.md</code>（159 行，含逐条源码位置）</p>
+  </details>
+
+  <h2>附录 B · 证据：所有现状都能自己复跑</h2>
+  <pre><code><span class="src"># 测试基线（本页数字来源）</span>
+node --test tests/                              <span style="color:#5c6a7a"># 191 项 · 通过 183 · 失败 2 · 跳过 6</span>
+cd kernel &amp;&amp; PYTHONPATH=. .venv/bin/python -m unittest discover -s tests -q
+                                                <span style="color:#5c6a7a"># 138 项 · 失败 2 · 跳过 10</span>
+
+<span style="color:#5c6a7a"># 人格地基仍是空的（A2–A4）</span>
+grep -c "def build_parts" kernel/nova_kernel/core/prompt_builder.py   <span style="color:#5c6a7a"># 0</span>
+ls ~/.nova/                                                          <span style="color:#5c6a7a"># 只有 sessions.db，没有 USER.md</span>
+grep -c "user_authored\|provenance" kernel/nova_kernel/core/identity.py <span style="color:#5c6a7a"># 0</span>
+
+<span style="color:#5c6a7a"># 失败不落库（A1）</span>
+grep -n "runfail" apps/shell/web/js/views/chat.js                    <span style="color:#5c6a7a"># 只有 712 行造 DOM</span>
+sed -n '1139p' apps/shell/src/agent-service.js                       <span style="color:#5c6a7a"># 只存 content + rc + elapsed</span>
+
+<span style="color:#5c6a7a"># 图片修复（A0）</span>
+cd kernel &amp;&amp; PYTHONPATH=. .venv/bin/python -m unittest tests.test_multimodal_images -v   <span style="color:#5c6a7a"># 7/7 OK</span>
+
+<span style="color:#5c6a7a"># 并行缺</span>
+grep -rn "asyncio.gather" kernel/nova_kernel/ | grep -v sub_agent    <span style="color:#5c6a7a"># 空</span>
+
+<span style="color:#5c6a7a"># 工作区有多少未提交（A11）</span>
+git status --short | wc -l                                          <span style="color:#5c6a7a"># 18 修改 + 6 未跟踪</span></code></pre>
+
+  <hr>
+  <footer>
+    立文 2026-11-17 · 判定日 2027-02-28 · 阶段 A 进行中<br>
+    关联：docs/ROADMAP-codex-parity.md（harness 对表，逐 crate）· docs/PLAN-persona-and-parity.md（人格专项）<br>
+    预览：https://nova.corepu.com/persona-plan.html　　本页随每轮实测更新，数字不靠记忆
+  </footer>
+
+</div>
+</body>
+</html>

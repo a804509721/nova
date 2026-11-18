@@ -30,7 +30,7 @@ function fakeBin(dir, name) {
   return p;
 }
 
-function makeService({ config = {}, models = [], nodeOnline = false } = {}) {
+function makeService({ config = {}, models = [], nodeOnline = false, ws = null } = {}) {
   const statuses = [];
   const appended = [];
   const store = {
@@ -64,7 +64,9 @@ function makeService({ config = {}, models = [], nodeOnline = false } = {}) {
     skills: { getApprovals: () => ({ mode: 'none' }) },
     utils,
     nodeService: { isOnline: () => nodeOnline },
-    broadcast: () => {},
+    // 带 convId 的消息在 agent-service 里走 broadcast（真实环境里就是广播给所有在线连接），
+    // 测试要把它们收进同一个 ws.sent，否则只看得到不带 convId 的 notify。
+    broadcast: (m) => { if (ws) ws.sent.push(m); },
   });
   return { svc, statuses, appended };
 }
@@ -173,13 +175,14 @@ test('firstAvailableAgent：全不可用 → null（调用方自己兜底，不�
 /* ---------------- 3. startRun 预检 ---------------- */
 
 test('startRun：不可用的执行器不去 dispatch，一次收尾且原因随行', () => {
+  const ws = { sent: [] };
   const { svc, statuses, appended } = makeService({
     config: { codexBin: path.join(tmpRoot, 'missing', 'codex') },
+    ws,
   });
   let dispatched = false;
   svc.registerAgent('codex', () => { dispatched = true; throw new Error('不该走到这'); });
 
-  const ws = { sent: [] };
   const r = svc.startRun(ws, { id: 'codex', type: 'codex', canAgent: true, name: 'Codex' }, '写个函数', 'conv-avail');
 
   assert.strictEqual(dispatched, false, '预检拦下后绝不能再起进程');

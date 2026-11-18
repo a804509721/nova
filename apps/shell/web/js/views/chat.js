@@ -12,6 +12,10 @@ import { loadNotifs, renderNotifs } from './notif.js';
 import { loadSkills, loadHermesSkills, openSkillPicker, syncSkillPicker, closeSkillPicker } from './skills.js';
 import { loadTasks } from './tasks.js';
 import { loadMemory } from './memory.js';
+import { loadUsage } from './usage.js';
+import { loadEvents } from './events.js';
+import { loadRuntime } from './runtime.js';
+import { loadChannels } from './channels.js';
 import { connect, enqueue, sendStop } from '../ws.js';
 
 /* ===== 视图切换 ===== */
@@ -19,13 +23,20 @@ export function switchView(name){
   // 终端是聊天内的抽屉，不属于主视图切换；任何主视图切换都收起它
   const vt=document.getElementById('viewTerm');
   if(vt)vt.classList.remove('active');
-  ['Chat','Settings','Files','Library','Apps','Tasks','Memory','Skills','Mcp'].forEach(v=>document.getElementById('view'+v).classList.toggle('active',v===name));
-  const _tm={Chat:'Chat',Tasks:'Tasks',Files:'Files',Library:'Library',Apps:'Apps',Settings:'Settings',Memory:'Memory',Skills:'Skills',Mcp:'Mcp'};
+  const VIEWS=['Chat','Settings','Files','Library','Apps','Tasks','Memory','Skills','Mcp','Usage','Events','Runtime','Channels'];
+  VIEWS.forEach(v=>{const el=document.getElementById('view'+v); if(el)el.classList.toggle('active',v===name);});
+  const _tm={Chat:'Chat',Tasks:'Tasks',Files:'Files',Library:'Library',Apps:'Apps',Settings:'Settings',Memory:'Memory',Skills:'Skills',Mcp:'Mcp',
+    Usage:'Usage',Events:'Events',Runtime:'Runtime',Channels:'Channels'};
   document.querySelectorAll('.tabitem').forEach(t=>t.classList.toggle('on', _tm[name]===t.dataset.v));
   if(name==='Files')loadFiles(els.fileHead.dataset.cwd||'');
   if(name==='Settings')showSettingsMenu();
   if(name==='Tasks')loadTasks();
   if(name==='Memory')loadMemory();
+  // 四个新页：数据都来自已有 /api/*，进页面才拉
+  if(name==='Usage')loadUsage();
+  if(name==='Events')loadEvents();
+  if(name==='Runtime')loadRuntime();
+  if(name==='Channels')loadChannels();
 }
 
 /* ===== 聊天渲染 ===== */
@@ -108,13 +119,13 @@ export function addUser(content){
 
 export function addAsst(t,meta){
   clearEmptyState();
-  const d=document.createElement('div');d.className='msg asst'+(meta&&meta.mode==='diff'?' diffmsg':'');
+  const d=document.createElement('div');d.className='msg asst'+(meta&&meta.mode==='diff'?' diffmsg':'')+(meta&&meta.mode==='summary'?' mode-summary':'');
   d.dataset.i = state.msgSeq++;
   const mid=meta&&meta.model?meta.model:(state.currentModel||'');
   const mname=meta&&meta.model?((state.models.find(mm=>mm.id===meta.model)||{}).name||''):((state.models.find(mm=>mm.id===state.currentModel)||{}).name||'');
   // 模式徽章：原来是一个裸 emoji（🔗/💬/干/📝/📋）跟在模型名后面，
   // emoji 在不同字体里基线乱飘，深色下还发白。改成「线性图标 + 小字」的实体徽章。
-  const MODE_TAG={relay:['network','接力'],discuss:['chat','讨论'],agent:['zap','执行'],diff:['edit','改动'],task:['report','任务']};
+  const MODE_TAG={relay:['network','接力'],discuss:['chat','讨论'],agent:['zap','执行'],diff:['edit','改动'],task:['report','任务'],summary:['check','小结']};
   const mt=MODE_TAG[meta&&meta.mode]||null;
   const tag=mt?' <span class="mtag mt-'+(meta&&meta.mode)+'">'+icon(mt[0])+mt[1]+'</span>':'';
   const ttsBtnHTML = '<button class="ttsbtn" type="button" title="朗读/停止" aria-label="朗读">'+icon('volume')+'</button>';
@@ -123,6 +134,15 @@ export function addAsst(t,meta){
   const atEl0=d.querySelector('.at');atEl0.textContent=t||'';atEl0.style.whiteSpace='pre-wrap';
   if(meta&&meta.elapsed){const mm=d.querySelector('.at');mm.textContent+=(mm.textContent?'\n':'')+'─ 完成 ('+meta.elapsed+'s,'+(meta.rc===0?'成功':'失败')+') ─'}
   const at=d.querySelector('.at');
+  // 改动消息默认折起来：它是一张几十行的 stat 表 + 每文件按钮，展开就把正文压满，
+  // 结论反而看不见。一行标题 + 「点开查看全部」就够，细节右栏「改动」卡里也有。
+  if(meta&&meta.mode==='diff'){
+    d.classList.add('folded');
+    d.addEventListener('click',ev=>{
+      if(ev.target.closest('button'))return;   // 点按钮不折叠
+      d.classList.toggle('folded');
+    });
+  }
   const btn=d.querySelector('.cpbtn');
   btn.onclick=(ev)=>{ev.stopPropagation();copyText(at.textContent||'');flashCopied(btn);};
   const ttsBtn=d.querySelector('.ttsbtn');

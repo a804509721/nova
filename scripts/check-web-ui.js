@@ -92,7 +92,7 @@ function harnessHtml() {
   p('<script type="module">');
   p('import { bindEls, els, state } from "/js/state.js";');
   p('import { addTool, addToolCall, showPlan, endRun, renderMarkdown, streamRender, appendStreamSource, setStat } from "/js/views/chat.js";');
-  p('import { bindDock, setDockOpen, dockClear } from "/js/views/rundock.js";');
+  p('import { bindDock, setDockOpen, dockClear, dockClearCmds } from "/js/views/rundock.js";');
   p('var R = [];');
   p('function ok(name, cond, extra) { R.push((cond ? "PASS " : "FAIL ") + name + (extra === undefined ? "" : "  [" + extra + "]")); }');
   p('function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }');
@@ -157,7 +157,8 @@ function harnessHtml() {
   p('  ok("运行中状态可见", card && card.classList.contains("running"), card ? card.className : "-");');
   p('  addToolCall({ id: "tc1", tool: "terminal", args: "ls -la", output: "a.txt\\nb.txt", status: "done" });');
   p('  ok("同一调用原地更新不重复", cmds.querySelectorAll(".rd-cmd").length === 1, cmds.querySelectorAll(".rd-cmd").length);');
-  p('  ok("完成后状态是完成", card && card.querySelector(".rc-st").textContent === "完成", card ? card.querySelector(".rc-st").textContent : "-");');
+  p('  ok("完成后状态是 ✓（不再一片灰药丸）", card && card.querySelector(".rc-st").textContent === "✓" && card.querySelector(".rc-st").classList.contains("ok"), card ? card.querySelector(".rc-st").textContent : "-");');
+  p('  ok("参数显示命令本身而不是 JSON", card && card.querySelector(".rc-args").textContent === "ls -la", card ? card.querySelector(".rc-args").textContent : "-");');
   p('  ok("输出可展开", card && card.querySelector(".rc-out").textContent.indexOf("b.txt") !== -1);');
   p('  card.click();');
   p('  ok("点击展开输出", card && card.classList.contains("open"));');
@@ -173,10 +174,13 @@ function harnessHtml() {
   p('  ok("在跑的那步有高亮类", !!plan.querySelector(".rd-step.ps-run"));');
   p('  ok("完成的步骤划线类", !!plan.querySelector(".rd-step.ps-done"));');
   p('  ok("正文里没有计划卡片", els.msgs.querySelectorAll(".plancard").length === 0);');
-  // 换一轮：面板清空
-  p('  dockClear("conv2");');
+  // 换一轮 vs 换会话：命令跟轮次走，计划跟会话走
+  p('  dockClearCmds();');
   p('  ok("新一轮清空命令区", document.getElementById("rdCmds").querySelectorAll(".rd-line, .rd-cmd").length === 0, document.getElementById("rdCmds").children.length);');
-  p('  ok("新一轮清空计划区", document.getElementById("rdPlan").querySelectorAll(".rd-step").length === 0);');
+  p('  ok("新一轮计划还在（同一会话常驻）", document.getElementById("rdPlan").querySelectorAll(".rd-step").length === 3);');
+  p('  dockClear("conv2");');
+  p('  ok("换会话才清计划区", document.getElementById("rdPlan").querySelectorAll(".rd-step").length === 0);');
+  p('  ok("空态只留卡头", document.querySelector(".rd-card-plan").classList.contains("is-empty"));');
   p('} catch (e) {');
   p('  R.push("FAIL 运行异常: " + (e && e.message));');
   p('}');
