@@ -262,7 +262,12 @@ function send(obj) { if (ws && ws.readyState === 1) { try { ws.send(JSON.stringi
 // ===== 处理 Nova 派发的任务 =====
 function handleRun(msg) {
   const { taskId, prompt, model } = msg;
-  const agent = NODE_AGENTS.find(a => a.id === model) || NODE_AGENTS[0];
+  // 优先用控制中心指定的 agent；找不到时兜底到本机实际可用的第一个，
+  // 不能盲兜 NODE_AGENTS[0]（hermes）——本机没装 hermes 就会甩 ENOENT 天书。
+  const agent = NODE_AGENTS.find(a => a.id === model && isAvailable(a.bin))
+    || availAgents()[0]
+    || NODE_AGENTS.find(a => a.id === model)
+    || NODE_AGENTS[0];
   const onDelta = t => send({ type: 'delta', taskId, text: t });
   const onTool = t => send({ type: 'tool', taskId, text: t });
   // 结构化工具卡：控制中心据此渲染「执行中/完成/失败」卡片，而不是一行日志

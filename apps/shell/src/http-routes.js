@@ -465,7 +465,14 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       // listConfig 才带 type；这里只回白名单字段，不会把打码后的密钥吐出去
       const list = models.listConfig().filter(m => m.canAgent);
       const out = await Promise.all(list.map(async m => {
-        const probeId = ['codex', 'hermes', 'nova-kernel', 'dsh', 'node'].includes(m.type) ? m.type : m.id;
+        // 远程节点要按具体 nodeId 判断在线，不能用 type 级全局探测——
+        // 否则 A 节点在线却把指向 B（离线）的节点模型也标成可用（或反过来）。
+        if (m.type === 'node') {
+          const nid = m.nodeId || m.model;
+          const ok = !!(nid && nodes && typeof nodes.isOnline === 'function' && nodes.isOnline(nid));
+          return { id: m.id, name: m.name, type: m.type, ok, detail: ok ? '节点在线' : `节点离线（${nid || '未指定'}）` };
+        }
+        const probeId = ['codex', 'hermes', 'nova-kernel', 'dsh'].includes(m.type) ? m.type : m.id;
         const p = await availability.probe(probeId).catch(e => ({ ok: false, reason: e.message }));
         return { id: m.id, name: m.name, type: m.type, ok: !!p.ok, detail: p.version || p.reason || '' };
       }));

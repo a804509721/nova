@@ -124,7 +124,11 @@ module.exports = function createNodeService({ config, store, models, utils }) {
     const taskId = 't' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
     tasks.set(taskId, { nodeId, callbacks });
     try {
-      node.ws.send(JSON.stringify({ type: 'run', taskId, prompt, model: (modelCfg && modelCfg.id) || 'hermes' }));
+      // model 要发「节点端认识的 agent id」（codex/hermes/openclaw），不是控制中心的模型 id。
+      // 之前发 modelCfg.id（如 verify-node / openclawnode），节点端 find 不到就兜底到第一个
+      // agent（hermes），本机没装 hermes 时用户只看到 ENOENT 天书。
+      const nodeAgent = (modelCfg && (modelCfg.model || modelCfg.agent)) || 'hermes';
+      node.ws.send(JSON.stringify({ type: 'run', taskId, prompt, model: nodeAgent }));
       console.log(`[node] 派发任务 ${taskId} → ${nodeId}`);
     } catch (e) {
       tasks.delete(taskId);

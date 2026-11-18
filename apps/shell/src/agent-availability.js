@@ -23,7 +23,8 @@ module.exports = function createAgentAvailability({ config, utils, nodeService }
 
   function remoteNodeReady() {
     try {
-      const list = nodeService && nodeService.list ? nodeService.list() : [];
+      // node-service 导出的是 listNodes()，不是 list()——之前写错导致节点探测永远报离线。
+      const list = nodeService && nodeService.listNodes ? nodeService.listNodes() : [];
       const online = (list || []).filter(n => n && (n.online || n.connected));
       return online.length
         ? { ok: true, version: `${online.length} 个节点在线` }

@@ -15,6 +15,10 @@ const EXECUTOR_TYPES = new Set(['codex', 'hermes', 'dsh', 'node', 'nova-kernel',
 
 function executorView(m) {
   if (!ONLY_NOVA || !m || m.id === ACTIVE_EXECUTOR) return m;
+  // 远程节点是单执行器策略的唯一例外：它不引入新的本地执行器，
+  // 只是把任务转发到另一台机器上的 Nova/agent 节点（用户明确要的「控制别的客户端」）。
+  // 保留它的 canAgent/canChat，让它在选择器里可选、可派单。
+  if (m.type === 'node') return m;
   // canChat 也要一起关掉：否则这些执行器会退化成「纯对话模型」，
   // 被后台任务 / 编排大脑挑走，等于换了个入口绕过单执行器策略。
   if (EXECUTOR_TYPES.has(m.type)) return { ...m, canAgent: false, canChat: false };

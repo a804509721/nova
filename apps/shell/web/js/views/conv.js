@@ -84,11 +84,14 @@ export async function openConv(id){
   }catch{}
   if(c.model&&state.models.some(mm=>mm.id===c.model)){
     const mm=state.models.find(x=>x.id===c.model);
-    // 单执行器阶段：旧会话里记下的 codex / hermes 一律忽略，只认内核
-    if(mm&&mm.available===false){
-      setStat((mm.name||c.model)+' 当前不可用，已改用 Nova 内核；'+(mm.availWhy||''),'err');
+    // 恢复会话自己的模型：Nova 内核和远程节点（canAgent=true）都保留；
+    // 旧会话里残留的 codex/hermes 已被服务端标成不可派单（canAgent=false），回落内核。
+    if(mm&&mm.canAgent&&mm.available!==false){
+      state.currentModel=c.model;
+    }else{
+      if(mm&&mm.available===false)setStat((mm.name||c.model)+' 当前不可用，已改用 Nova 内核；'+(mm.availWhy||''),'err');
+      state.currentModel='nova-kernel';
     }
-    state.currentModel='nova-kernel';
     renderModelSel();
   }
   if(c.groupAgents&&c.groupAgents.length){
@@ -197,8 +200,8 @@ export function syncChModel(){
   if(!sel)return;
   if(state.groupMode){sel.style.display='none';return}
   sel.style.display='';
-  // 单执行器阶段：只保留 Nova 内核一个选项，不再提供挑选。
-  // 其它执行器在服务端已被标成不可派单，这里列出来也不会生效。
+  // 默认是 Nova 内核；远程节点作为唯一例外也出现在列表里（服务端已放行 type=node）。
+  // 其它本地执行器仍被服务端标成不可派单，不会列在这里。
   const execs=state.models.filter(m=>m.canAgent);
   const html=execs.map(m=>m.available===false
     ? '<option value="'+esc(m.id)+'" disabled title="'+esc(m.availWhy||'本机未安装')+'">'+esc(m.name||m.id)+'（未安装）</option>'
@@ -259,7 +262,7 @@ export function buildSheet(){
   const agentOpts=agents.map(a=>`<div class="relayopt" data-id="${a.id}"><span class="rnum"></span><span class="nm">${esc(a.name)}<span class="tag">干</span></span></div>`).join('');
   els.sheetBody.innerHTML=`
     <div class="modetabs"><span class="mtab on" data-mode="solo">单人</span></div>
-    <div class="msolo">${solo}<p class="relayhint" style="margin:10px 4px 2px">当前阶段全部任务由 Nova 内核执行，暂不开放其它执行器。</p></div>
+    <div class="msolo">${solo}<p class="relayhint" style="margin:10px 4px 2px">任务默认由 Nova 内核执行；选中远程节点可派给另一台机器上的 agent 处理。</p></div>
     <div class="mgroup" style="display:none">
       <p class="relayhint">选要拉进群的 agent（至少2个）。新建后你发的每条消息群里全员可见，各自判断谁来接；「讨论：」开头则多轮深入（会弹出轮数选择）。</p>
       <div class="relaybody">${agentOpts}</div>

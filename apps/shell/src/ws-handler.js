@@ -176,12 +176,17 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
       }
       if (msg.type === 'run') {
 
-        // 单执行器：无论客户端传 model / auto / skill，一律归到 Nova 内核。
-        // 老客户端、外部脚本、旧会话里残留的 codex/hermes 选值全部忽略，
-        // 避免「换个入口又派给挂掉的执行器」。
+        // 单执行器 + 远程节点例外：
+        // 默认一律归到 Nova 内核（老客户端 / 旧会话残留的 codex/hermes 选值全部忽略，
+        // 避免「换个入口又派给挂掉的执行器」）。唯一例外是客户端显式选了 type=node 的
+        // 远程节点模型——它是用户明确要的「控制别的客户端」能力，不引入新的本地执行器。
         const rawPrompt = (msg.prompt || '').trim();
         if (!rawPrompt) return;
-        const modelCfg = findModel(ACTIVE_EXECUTOR);
+        let modelCfg = findModel(ACTIVE_EXECUTOR);
+        if (msg.model && msg.model !== ACTIVE_EXECUTOR) {
+          const wanted = findModel(msg.model);
+          if (wanted && wanted.type === 'node' && wanted.canAgent) modelCfg = wanted;
+        }
         if (!modelCfg || !modelCfg.canAgent) {
           safeSend(ws, { type: 'error', text: 'Nova 内核未就绪，请到「模型与执行器」里检查配置' });
           return;
@@ -198,8 +203,11 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         // 执行器可用性前置拦截：没装/没配就别启动。
         // 以前是照样 spawn，用户只看得到一行 `spawn /bin/sh ENOENT`，既不知道
         // 哪个执行器不可用，也不知道该改用谁 —— 手动选了 hermes 时尤其明显。
+        // 远程节点的在线判断是 modelCfg 级（具体 nodeId），不是 type 级缓存能表达的，
+        // 交给 startRun 内部的 checkExecutor 用准确原因拦截；这里放行。
+        const isRemoteNode = modelCfg.type === 'node';
         const execId = ['codex', 'hermes', 'dsh', 'node', 'nova-kernel'].includes(modelCfg.type) ? modelCfg.type : modelCfg.id;
-        if (availability) {
+        if (availability && !isRemoteNode) {
           const st = availability.cached(execId);
           if (st && !st.ok) {
             safeSend(ws, {

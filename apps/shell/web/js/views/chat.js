@@ -735,9 +735,10 @@ export async function submit(){
     payload={type:'discuss',agents:['nova-kernel'],prompt:deep?discussQ:q,rounds,convId:state.currentConv};
     hideDiscussBar();
   }else{
-    // 单执行器阶段：任何输入都固定交给 Nova 内核，不再挑选、不再降级。
+    // 默认是 Nova 内核；用户在执行器选择器里选了远程节点就用选中的那个。
+    // 服务端只放行 nova-kernel 和在线的 node 类型，其它残留选值一律回落内核。
     setStat('发送中','');
-    payload={type:'run',prompt:q+imgAttachText,model:'nova-kernel',convId:state.currentConv};
+    payload={type:'run',prompt:q+imgAttachText,model:state.currentModel||'nova-kernel',convId:state.currentConv};
     state.lastAgentPrompt=q; // 失败重试条直接复用这条 prompt
     if(state.pendingSkill){payload.skill=state.pendingSkill;state.pendingSkill=null;}
   }
