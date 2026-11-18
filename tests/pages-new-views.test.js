@@ -87,3 +87,12 @@ test('barPercents：全 0 不除零，最大项 100%', async () => {
   const p = barPercents([{ total: 50 }, { total: 100 }]);
   assert.deepEqual(p, [50, 100]);
 });
+
+test('正文里的工具进度行：addToolCall 要落到 #msgs，且带脉冲样式', () => {
+  const chat = read('js/views/chat.js');
+  const css = read('css/v5.css');
+  assert.match(chat, /msg toolprog/, 'addToolCall 要往正文插一行 toolprog');
+  assert.match(chat, /_toolprog/, '要有 toolCallId → 行 的映射');
+  assert.match(css, /#msgs \.toolprog/, '缺进度行样式');
+  assert.match(css, /tp-pulse/, '缺呼吸灯动画（让人看出还在跑）');
+});

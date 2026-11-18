@@ -292,6 +292,20 @@ export function addToolCall(tc){
   }
   const wasRunning = (tc.status==='running');
   try{ dockToolCall(tc); }catch{}
+  // 正文里也留一行低强度进度：以前工具过程只进右栏，收起时正文像卡住了。
+  // 只显示「工具名 + 参数片段」，细节仍在右栏；失败另有红字。
+  if(!_replaying && !(tc.status==='error'||tc.isError)){
+    const brief=String(tc.args||tc.input||'').replace(/\s+/g,' ').slice(0,70);
+    const line=document.createElement('div');
+    line.className='msg toolprog';
+    line.dataset.tc=tc.id||'';
+    line.innerHTML='<span class="tp-dot"></span><span class="tp-name"></span><span class="tp-arg"></span>';
+    line.querySelector('.tp-name').textContent=tc.tool||'工具';
+    line.querySelector('.tp-arg').textContent=brief;
+    els.msgs.appendChild(line);
+    if(_toolprog.has(tc.id)) { /* 同 id 重复调用就再开一行 */ }
+    _toolprog.set(tc.id||('x'+Date.now()), line);
+  }
   if(tc.status==='error'||tc.isError){
     const d=document.createElement('div');
     d.className='msg tool bad';
@@ -304,6 +318,10 @@ export function addToolCall(tc){
     scroll();
   }
 }
+
+const _toolprog = new Map();   // toolCallId → 正文里的进度行
+let _replaying = false;        // 历史回放中：不生成进度行（否则翻旧会话满屏都是它）
+export function setReplaying(v){ _replaying = !!v; }
 
 /* ===== 语音朗读（TTS）：后端 /api/tts 生成 mp3 + audio 播放 ===== */
 let _novaAudio = null; // 当前播放的 Audio（单例，同一时刻只播一条）

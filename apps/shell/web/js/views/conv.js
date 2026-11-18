@@ -2,7 +2,7 @@
 import { state, els } from '../state.js';
 import { esc, statusBadge, fmtTime, modelName, agentAvatar, agentAvatarClass } from '../utils.js';
 import { api } from '../api.js';
-import { switchView, addAsst, addUser, addToolCall, addErr, setStat, contentToParts, updateImgBtnState, renderMarkdown, showEmptyState, renderRunFail, showPlan, resetPlanCard } from './chat.js';
+import { switchView, addAsst, addUser, addToolCall, addErr, setReplaying, setStat, contentToParts, updateImgBtnState, renderMarkdown, showEmptyState, renderRunFail, showPlan, resetPlanCard } from './chat.js';
 import { dockClearCmds, dockDiff } from './rundock.js';
 import { icon } from '../icons.js';
 import { sendGroupMembers } from '../ws.js';
@@ -110,7 +110,10 @@ export async function openConv(id){
     if(m.role==='user')addUser(m.content); // contentToParts 内部兼容 string / 数组 / {text,hasImage}
     else if(m.role==='tool'){
       if(!(m.tool||m.args||m.output))return;
+      // 历史回放：工具调用只进右栏，不在正文里铺进度行（否则翻旧会话满屏都是它）
+      setReplaying(true);
       addToolCall({ id: m.tcId || m.id, tool: m.tool, args: m.args, output: m.output, status: m.status || 'done' });
+      setReplaying(false);
     }
     else if(m.role==='assistant'&&Number(m.rc)===3){
       // 完成度校验失败的消息：历史回放也要画成失败条，和实时结束时长一个样，
