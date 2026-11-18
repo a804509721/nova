@@ -24,7 +24,7 @@
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const { explainSpawnError } = require('./exec');
+const { explainSpawnError } = require('./spawn-error');
 
 // ---- JSON-RPC over stdio 的极简客户端 ----
 class AcpClient {

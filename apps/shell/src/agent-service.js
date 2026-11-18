@@ -1,6 +1,6 @@
 // ============================================================
 // Nova — Agent 执行服务
-// 封装 codex / hermes 两个真实 agent 的进程调用，以及
+// 封装 nova-kernel（本地）与远程节点两种 agent 执行路径，以及
 // 任务调度（startRun/runOneRequest）、接力协作（runRelay）、
 // 群聊讨论（runDiscuss/stopDiscuss）、审批（pendingApprovals）
 // 依赖注入：factory({ config, store, models, skills, utils }) → agentService
@@ -12,10 +12,7 @@ const crypto = require('crypto');
 const { execSync, execFileSync } = require('child_process');
 const createNovaKernelAdapter = require('./agents/nova-kernel.adapter');
 const { verifyCompletion, classifyTool, pickCheckDir, isInternalPath } = require('./completion-gate');
-const {
-  resolveBin, spawnTool, buildHermesArgv, writeQueryFile, parseHermesEvent, splitLines, buildCodexArgv,
-  parseDshEvent, probeBin, explainSpawnError,
-} = require('./agents/exec');
+const { probeBin } = require('./agents/spawn-error');
 const { identityText } = require('./identity-bridge');
 const wsReplay = require('./ws-replay');
 
@@ -88,441 +85,6 @@ module.exports = function createAgentService({ config, store, models, skills, ut
     }
   }
 
-  // ===== Codex agent 执行（JSON 事件流，turn.completed 即完成）=====
-  // 定位：把 codex 当作"Nova 里持续陪伴用户的编程助手"，像飞书对话那样，既能日常问答、也能动手改项目。
-  // codex 真·多轮会话：会话 id 持久化在 conv 的 codexSession 字段{id,project}，跨 Nova 重启也能 resume。
-  // 首轮 exec 建会话抓 thread_id 写回 store；后续轮 exec resume 续聊。
-  // 从 codex item 提取工具名 + 参数（command_execution / function_call / tool_call 三种形态兼容）
-  function extractToolCall(item) {
-    let tool = '';
-    let args = '';
-    if (item.type === 'command_execution') {
-      // codex 把所有命令执行都报成 command_execution。以前一律标成 bash，
-      // 但 Windows 上实际跑的是 PowerShell，日志看着像 Linux，容易误判。
-      const cmd = String(item.command || '');
-      tool = /powershell|\bpwsh\b/i.test(cmd) ? 'powershell'
-        : /\bcmd\.exe\b/i.test(cmd) ? 'cmd'
-        : /(?:^|[\s"'/])(?:bash|sh|zsh)(?:\.exe)?(?:\s|"|$)/i.test(cmd) ? 'bash'
-        : 'exec';
-      args = cmd;
-    } else {
-      tool = item.name || item.command || '';
-      if (item.arguments != null) {
-        try {
-          const a = typeof item.arguments === 'string' ? JSON.parse(item.arguments) : item.arguments;
-          args = a && typeof a === 'object' ? JSON.stringify(a) : String(a);
-        } catch { args = String(item.arguments); }
-      }
-    }
-    return { tool, args };
-  }
-
-  function runCodex(prompt, onDelta, onTool, onDone, convId, onToolCall, dangerHandler, modelCfg) {
-    ensureWorkspace();
-    const proj = currentProjectDir();
-    // 复用会话须满足：已有 id 且所属项目仍是当前项目(切项目视为新会话，避免新旧项目上下文混淆)
-    const conv = convId ? store.getConversation(convId) : null;
-    const sess = conv ? conv.codexSession : null;
-    const existing = (sess && sess.id && sess.project === proj) ? sess : null;
-    // 首轮初始化注入：git 状态 + Nova 已存的早期历史(升级前聊过也连贯)；后续轮 codex 自己有真记忆，不再注入
-    let wsState = '';
-    let initialHistory = '';
-    if (!existing) {
-      try {
-        const gopt = { cwd: proj, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
-        const stat = execSync('git diff HEAD --stat', gopt).toString().trim();
-        const por = execSync('git status --porcelain', gopt).toString().trim();
-        wsState = (stat || por)
-          ? ('当前项目改动概览：' + (stat || ('共 ' + por.split('\n').filter(Boolean).length + ' 个文件有未提交改动')))
-          : '当前项目工作区干净（无未提交改动）';
-      } catch (e) { wsState = ''; }
-      if (convId) {
-        try {
-          const c = store.getConversation(convId);
-          const ms = (c && c.messages) || [];
-          const hist = ms.filter(m => (m.role === 'user' || m.role === 'assistant') && m.content).slice(-10)
-            .map(m => `${m.role === 'user' ? '用户' : '助手'}：${String(m.content).slice(0, 800)}`).join('\n');
-          if (hist) initialHistory = `\n\n【本会话此前的对话历史，供开局参考，延续这之前的交流】\n${hist}`;
-        } catch (e) {}
-      }
-    }
-    // 首轮：带"持续编程助手"人设 + 项目状态；后续轮：直接续聊(codex 有真记忆)
-    const effPrompt = existing
-      ? String(prompt || '')
-      : `你是 Nova 里用户在一个项目上长期配合的编程助手（代号 codex）。用自然语言和用户正常对话，就像飞书里的助手和用户聊天一样：
-- 用户问问题，直接清楚、简洁地回答；
-- 用户让你改/写/建/调试/运行项目里的东西，就动手去做，改完后用一两句说明你改了什么、现在什么状态；
-- 保持连贯：后续每一轮都会基于本会话延续，不要把用户当陌生人重新介绍项目；
-- 不要为了显得"在干活"而去动无关文件，专注于用户当下的诉求。
-${wsState ? ('现在项目状态：' + wsState) : ''}${initialHistory}
-
-现在用户的消息：
-${prompt}`;
-    const started = Date.now();
-    let cancelled = false;
-    let activeProc = null;
-    // Windows 上 codex 的 workspace-write 沙箱在某些机器起不来
-    // （exec_command 报 CryptUnprotectData failed / Failed to create unified exec），
-    // 表现为：对话正常、一调工具就失败。这种情况降级到 danger-full-access 重试一次，
-    // 没有 OS 级沙箱，但至少能干活，且会明确告知用户。
-    let sandboxEscalated = false;
-    let escalating = false;
-
-    function startAttempt(attempt, attemptPrompt) {
-      const sessNow = convId ? (store.getConversation(convId) || {}).codexSession : null;
-      const resumable = (sessNow && sessNow.id && sessNow.project === proj) ? sessNow : existing;
-      // 沙箱策略：默认 workspace-write + approval_policy=never（非交互模式不问人，
-      // 越权操作被 OS 级沙箱直接拒）。旧版 --dangerously-bypass-approvals-and-sandbox
-      // 全关 codex 自带沙箱，而 Nova 的危险命令闸是 item.started 之后才 SIGSTOP——
-      // 命令实际已跑过，"闸门"只在 UI 上成立。有 OS 沙箱兜底后，滞后窗口期的
-      // 破坏面被圈禁在工作区内。恢复旧行为：NOVA_CODEX_SANDBOX=off。
-      // 注意 exec resume 子命令不接受 -s/--approve-for-me，但 -c 配置覆盖两种模式通用。
-      const sbx = sandboxEscalated ? 'danger-full-access' : String(config.codexSandbox || 'workspace-write');
-
-      // 上游覆盖：codex 读全局 ~/.codex/config.toml 里的 provider，那里可能指向
-      // 本机 8799 的路由代理。代理没跑（重装丢配置 / 没启）时，codex 进程能起来，
-      // 但每次调用都 502，用户看到的是一串 "Reconnecting..."。
-      // 在 models.json 的 codex 条目里填 baseUrl + apiKey 即可覆盖本次运行的上游，
-      // 不动用户的全局 codex 配置（那是 Codex 应用自己在用的）。
-      const up = (modelCfg && modelCfg.baseUrl && modelCfg.apiKey) ? modelCfg : null;
-      const upstreamArgs = up ? [
-        '-c', 'model_provider=nova_upstream',
-        '-c', 'model_providers.nova_upstream.name="nova_upstream"',
-        '-c', `model_providers.nova_upstream.base_url="${up.baseUrl}"`,
-        '-c', 'model_providers.nova_upstream.wire_api="responses"',
-        '-c', 'model_providers.nova_upstream.env_key="NOVA_CODEX_KEY"',
-        '-c', 'model_providers.nova_upstream.requires_openai_auth=false',
-      ] : [];
-      const modelArgs = (up && up.model) ? ['-m', String(up.model)] : [];
-      let buf = '';
-      let doneSent = false;
-      let sawTurnEnd = false;
-      let pausedForApproval = false;
-      const env = {
-        ...process.env,
-        GIT_CONFIG_COUNT: '1',
-        GIT_CONFIG_KEY_0: 'safe.directory',
-        GIT_CONFIG_VALUE_0: proj,
-        ...(up ? { NOVA_CODEX_KEY: up.apiKey } : {}),
-      };
-      // 起进程：argv 直起，不再经 /bin/sh（Windows 上根本不存在这个 shell，
-      // 老实现等于让 codex 通道在 Windows 上必然失败）。沙箱用 -c key=value
-      // 两个独立参数，引号由我们自己掌握，不需要 shell 帮我们剥。
-      // stdio[0]='ignore' 等价于旧命令里的 `< /dev/null`，不需要 shell 重定向。
-      const { exe, args } = buildCodexArgv({
-        bin: resolveBin(config.codexBin || 'codex'),
-        sandbox: sbx,
-        network: config.codexSandboxNet !== false,
-        resumeId: resumable ? resumable.id : null,
-        prompt: attemptPrompt,
-      });
-      // 上游覆盖的 -c / -m 必须落在位置参数之前：resumeId 与 prompt 都是位置参数，
-      // 插在 --skip-git-repo-check 之后、resumeId 之前就一定能被 codex 当 flag 解析。
-      if (upstreamArgs.length) {
-        const at = args.indexOf('--skip-git-repo-check') + 1;
-        args.splice(at, 0, ...upstreamArgs, ...modelArgs);
-      }
-      // 起进程可能**同步抛错**（EPERM / ENOENT 在部分平台是同步抛，而不是 error 事件）。
-      // 之前这里没有 try：一次 spawn 失败会把整个工作台进程带走——
-      // 实测踩到过（沙箱里点一下 codex，服务直接退出）。适配器崩可以，
-      // 但只能死这一个 run。
-      let proc;
-      try {
-        proc = spawnTool(exe, args, { cwd: proj, env, stdio: ['ignore', 'pipe', 'pipe'] });
-      } catch (e) {
-        // 报错要给人话 + 下一步动作，不是裸的 "spawn EPERM"（用户实测：看不懂，以为产品坏了）
-        onTool('✗ ' + explainSpawnError('codex', e));
-        try { onDone(-1, '0'); } catch {}
-        return;
-      }
-      activeProc = proc;
-
-      const finish = (code, elapsed) => {
-        if (doneSent) return;
-        doneSent = true;
-        try { onDone(code, elapsed); } catch {}
-        if (sawTurnEnd && !cancelled) { try { proc.kill('SIGKILL'); } catch {} }
-      };
-
-      proc.stdout.on('data', chunk => {
-        buf += chunk.toString('utf8');
-        let idx;
-        while ((idx = buf.indexOf('\n')) >= 0) {
-          const line = buf.slice(0, idx);
-          buf = buf.slice(idx + 1);
-          if (!line.trim()) continue;
-          let evt;
-          try { evt = JSON.parse(line); } catch { onDelta(line + '\n'); continue; }
-          const t = evt.type || '';
-          if (t === 'thread.started') {
-            if (convId && evt.thread_id) {
-              const cur = (store.getConversation(convId) || {}).codexSession;
-              if (!cur || cur.id !== evt.thread_id) store.setConversationMeta(convId, { codexSession: { id: String(evt.thread_id), project: proj } });
-            }
-          } else if (t === 'item.started') {
-            const item = evt.item || {};
-            if (item.type === 'command_execution' || item.type === 'tool_call' || item.type === 'function_call') {
-              const { tool, args } = extractToolCall(item);
-              const id = item.id || item.call_id || ('t' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
-              if (onToolCall) onToolCall({ type: 'tool_call', id, tool, args, output: '', status: 'running' });
-              else if (tool) onTool('⚙ ' + (args ? tool + ' ' + args : tool));
-              // 危险命令审批闸：暂停后续解析，等审批结果；保留未解析数据在下一次输出时恢复
-              if (dangerHandler && item.type === 'command_execution' && !pausedForApproval) {
-                const apprCfg = skills.getApprovals() || {};
-                const hit = (utils.approvalMode(apprCfg) === 'danger') ? findDanger(args, apprCfg.dangerousKeywords) : null;
-                if (hit) {
-                  pausedForApproval = true;
-                  try { proc.kill('SIGSTOP'); } catch {}
-                  dangerHandler({ id, tool, args, hit, convId: convId || null }).then(allow => {
-                    if (!allow) {
-                      try { proc.kill('SIGKILL'); } catch {}
-                      finish(-2, ((Date.now() - started) / 1000).toFixed(1));
-                    } else {
-                      try { proc.kill('SIGCONT'); } catch {}
-                    }
-                    pausedForApproval = false;
-                  });
-                  break;
-              }
-            }
-          }
-          } else if (t === 'item.completed') {
-            const item = evt.item || {};
-            if (item.type === 'agent_message' && item.text) onDelta(item.text);
-            else if (item.type === 'error') {
-              const m = item.message || '';
-              if (!m.includes('Model metadata')) onTool('✗ ' + m);
-            } else if (item.type === 'command_execution' || item.type === 'tool_call' || item.type === 'function_call') {
-              const { tool, args } = extractToolCall(item);
-              const output = item.output || item.aggregated_output || item.result || '';
-              const id = item.id || item.call_id || ('t' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
-              if (onToolCall) onToolCall({ type: 'tool_call', id, tool, args, output: String(output).slice(0, 5000), status: 'done' });
-              else if (tool) onTool('⚙ ' + (args ? tool + ' ' + args : tool));
-            }
-          } else if (t === 'turn.completed') {
-            sawTurnEnd = true;
-            finish(0, ((Date.now() - started) / 1000).toFixed(1));
-          } else if (t === 'turn.failed' || t === 'error') {
-            sawTurnEnd = true;
-            const em = (evt.error && evt.error.message) || evt.message || '';
-            if (em && !em.includes('Model metadata')) onTool('✗ ' + em);
-            finish(-1, ((Date.now() - started) / 1000).toFixed(1));
-          }
-        }
-      });
-      proc.stderr.on('data', chunk => {
-        const s = chunk.toString('utf8').trim();
-        // 沙箱起不来的信号：DPAPI 解不开 / 命令执行器被拒。只在第一次出现时处理，
-        // 之后可能还有多条同样的行，不能反复重启进程。
-        if (!sandboxEscalated && !escalating && sbx === 'workspace-write'
-            && /CryptUnprotectData|Failed to create unified exec/i.test(s)) {
-          escalating = true;
-          sandboxEscalated = true;
-          onTool('⚠️ Windows 沙箱无法启动命令执行（DPAPI 受限），已切换到 danger-full-access 重试');
-          try { proc.kill('SIGKILL'); } catch {}
-          setTimeout(() => { if (!cancelled) startAttempt(attempt, attemptPrompt); }, 120);
-          return;
-        }
-        const noise = ['Reading additional input', 'Model metadata', 'request_user_input', 'OutputTextDelta without active item', 'ReasoningSummaryDelta without active item', 'ReasoningSummaryPartAdded without active item'];
-        if (s && !noise.some(n => s.includes(n))) onTool(s);
-      });
-      proc.on('close', code => {
-        if (escalating) { escalating = false; return; } // 升级重试中，忽略这次退出
-        if (activeProc === proc) activeProc = null;
-        if (doneSent || sawTurnEnd) {
-          finish(code == null ? 0 : code, ((Date.now() - started) / 1000).toFixed(1));
-          return;
-        }
-        const cleanExitNoCompletion = typeof code !== 'number' || code === 0;
-        if (attempt === 0 && cleanExitNoCompletion && !cancelled) {
-          setTimeout(() => {
-            if (cancelled) return;
-            onTool('⚠️ Codex 流提前中断（exit=' + (code == null ? 'null' : code) + '），已自动续跑一次');
-            startAttempt(1, `上一次执行在上游被截断，但没有产生最终完成事件。请基于当前会话和已有工具结果继续完成任务，不要重复已经说过的内容。原始请求是：${effPrompt}`);
-          }, 200);
-          return;
-        }
-        onTool('✗ codex 异常退出(exit=' + (code == null ? 'null' : code) + ')，未收到完成事件');
-        finish(cleanExitNoCompletion ? -1 : code, ((Date.now() - started) / 1000).toFixed(1));
-      });
-      proc.on('error', err => {
-        if (activeProc === proc) activeProc = null;
-        onTool('✗ ' + explainSpawnError('codex', err));
-        finish(-1, '0');
-      });
-    }
-
-    startAttempt(0, effPrompt);
-    return {
-      kill(signal = 'SIGTERM') {
-        cancelled = true;
-        try { activeProc && activeProc.kill(signal); } catch {}
-      },
-      cancel() {
-        cancelled = true;
-        try { activeProc && activeProc.kill('SIGTERM'); } catch {}
-      }
-    };
-  }
-
-  // ===== Hermes agent 执行（chat --query-file + stream-json）=====
-  // 旧实现 spawn('/bin/sh', ['-c', `exec hermes -z ... --stream`]) 三个问题都是致命的：
-  //   ① `/bin/sh` 在 Windows 上不存在 → 通道必然 ENOENT（"启动失败"）；
-  //   ② `hermes -z` 没有 `--stream` 选项（文档里 -z 只接 -m / --provider /
-  //      --usage-file），argparse 会以 2 退出；
-  //   ③ 就算跑通，`-z` 的契约是"只输出最终文本"，stdout 没有工具事件——
-  //      前端全程只有一个"正在思考"，一张工具卡都不会有。
-  // 改用 `chat --query-file --format stream-json`：prompt 走文件（零转义），
-  // 事件是结构化 JSONL，工具卡、失败原因、token 用量都拿得到。
-  function runHermes(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId) {
-    ensureWorkspace();
-    const started = Date.now();
-    let queryFile = '';
-    let doneSent = false;
-    let buf = '';
-    let toolSeq = 0;
-    const pending = new Map(); // 工具名 → 最近一次 tool_start 的 id
-
-    const finish = (code, extra) => {
-      if (doneSent) return;
-      doneSent = true;
-      const elapsed = ((Date.now() - started) / 1000).toFixed(1);
-      try { onDone(code, elapsed, extra); } catch {}
-      if (queryFile) { try { fs.unlinkSync(queryFile); } catch {} queryFile = ''; }
-    };
-
-    const emitToolCall = payload => {
-      if (onToolCall) onToolCall(payload);
-      else if (payload.tool) onTool('⚙ ' + payload.tool + (payload.args ? ' ' + payload.args : ''));
-    };
-
-    let proc;
-    try {
-      queryFile = writeQueryFile(prompt, 'hermes');
-      const { exe, args } = buildHermesArgv({
-        bin: resolveBin(config.hermesBin || 'hermes'),
-        queryFile,
-        model: (modelCfg && modelCfg.model) || undefined,
-        provider: (modelCfg && modelCfg.hermesProvider) || undefined,
-        source: 'nova',
-      });
-      proc = spawnTool(exe, args, { cwd: currentProjectDir(), env: process.env });
-    } catch (e) {
-      onTool('✗ ' + explainSpawnError('hermes', e));
-      finish(-1);
-      return { kill() {}, cancel() {} };
-    }
-
-    proc.stdout.on('data', chunk => {
-      const [lines, rest] = splitLines(buf + chunk.toString('utf8'));
-      buf = rest;
-      for (const line of lines) {
-        const ev = parseHermesEvent(line);
-        if (ev.kind === 'delta') {
-          if (ev.text) onDelta(ev.text);
-        } else if (ev.kind === 'session') {
-          if (convId && ev.sessionId) {
-            try { store.setConversationMeta(convId, { hermesSession: { id: ev.sessionId } }); } catch {}
-          }
-        } else if (ev.kind === 'tool_start') {
-          const id = 'h' + (++toolSeq) + '_' + Date.now().toString(36);
-          pending.set(ev.name, id);
-          emitToolCall({
-            type: 'tool_call', id, tool: ev.name,
-            args: ev.input ? JSON.stringify(ev.input).slice(0, 500) : '',
-            output: '', status: 'running',
-          });
-        } else if (ev.kind === 'tool_result') {
-          const id = pending.get(ev.name) || ('h' + (++toolSeq) + '_' + Date.now().toString(36));
-          pending.delete(ev.name);
-          emitToolCall({
-            type: 'tool_call', id, tool: ev.name,
-            output: String(ev.output || '').slice(0, 5000),
-            status: ev.isError ? 'error' : 'done',
-          });
-        } else if (ev.kind === 'result') {
-          if (ev.text) onDelta(ev.text);
-          if (ev.error) onTool('✗ ' + ((ev.error && ev.error.message) || ev.error));
-          if (ev.replayGap) onTool('⚠ 上游流曾经断开，正文可能不完整（hermes 报 replay_gap）');
-          finish(typeof ev.exitCode === 'number' ? ev.exitCode : 0, { tokens: ev.tokens });
-        }
-        // kind === 'log' / 'ignore'：不进正文。日志塞进回答会污染结论。
-      }
-    });
-    proc.stderr.on('data', chunk => {
-      const s = chunk.toString('utf8').trim();
-      if (s) onTool(s.slice(0, 400));
-    });
-    proc.on('error', err => {
-      onTool('✗ ' + explainSpawnError('hermes', err));
-      finish(-1);
-    });
-    proc.on('close', code => { finish(code == null ? 0 : code); });
-
-    return {
-      kill() {
-        try { proc.kill('SIGTERM'); } catch {}
-        setTimeout(() => { try { proc.kill('SIGKILL'); } catch {} }, 1500);
-      },
-      cancel() { this.kill(); },
-    };
-  }
-
-  // ===== dsh (DeepSeek Harness) agent 执行 —— 经宿主 dsh-agent-http 服务（容器内 node20 跑不了 dsh，由宿主 node22 跑 headless）=====
-  // 工具卡：服务端若在 SSE 里给结构化事件（tool_call / toolCall / tool_use），
-  // 就渲染成卡片；只给文本 tool 时退回一行日志。之前这里完全没有 onToolCall，
-  // dsh 任务的工具调用永远是"一行灰字"，和 hermes/node 修之前一样。
-  const DSH_AGENT_URL = process.env.DSH_AGENT_URL || '';
-  function runDsh(prompt, onDelta, onTool, onToolCall, onDone) {
-    const started = Date.now();
-    let doneSent = false, aborted = false, toolSeq = 0;
-    const finish = (code, elapsed) => { if (doneSent) return; doneSent = true; try { onDone(code, elapsed); } catch {} };
-    const emitTool = payload => {
-      if (onToolCall) { try { onToolCall(payload); return; } catch {} }
-      if (payload && payload.tool) onTool('⚙ ' + payload.tool + (payload.args ? ' ' + payload.args : ''));
-    };
-    (async () => {
-      try {
-        const resp = await fetch(DSH_AGENT_URL, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt }), signal: AbortSignal.timeout(600000)
-        });
-        if (!resp.ok || !resp.body) { onTool('✗ dsh 服务异常: HTTP ' + resp.status); finish(-1, ((Date.now()-started)/1000).toFixed(1)); return; }
-        const reader = resp.body.getReader();
-        const dec = new TextDecoder();
-        let buf = '';
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buf += dec.decode(value, { stream: true });
-          let idx;
-          while ((idx = buf.indexOf('\n\n')) >= 0) {
-            const evt = buf.slice(0, idx); buf = buf.slice(idx + 2);
-            const dl = evt.split('\n').find(l => l.startsWith('data: '));
-            if (!dl) continue;
-            let j; try { j = JSON.parse(dl.slice(6)); } catch { continue; }
-            const ev = parseDshEvent(j);
-            if (ev.kind === 'delta') { if (ev.text) onDelta(ev.text); }
-            else if (ev.kind === 'done') finish(ev.code, ev.elapsed ?? ((Date.now()-started)/1000).toFixed(1));
-            else if (ev.kind === 'tool') {
-              const id = ev.id || ('d' + (++toolSeq) + '_' + Date.now().toString(36));
-              emitTool({
-                type: 'tool_call', id, tool: ev.tool,
-                args: String(ev.args || '').slice(0, 500),
-                output: String(ev.output || '').slice(0, 5000),
-                status: ev.status || 'done',
-              });
-            }
-          }
-        }
-        finish(0, ((Date.now()-started)/1000).toFixed(1));
-      } catch (e) {
-        if (!aborted) { onTool('✗ dsh 调用失败: ' + (e.message || e)); finish(-1, ((Date.now()-started)/1000).toFixed(1)); }
-      }
-    })();
-    return { cancel: () => { aborted = true; } }; // 前端取消：dsh 经宿主跑，无法强杀进程，仅标记停止输出
-  }
-
   // ===== 远程节点 agent 执行（把任务派给远程机器上的 agent 节点）=====
   function runOnNode(modelCfg, prompt, onDelta, onTool, onToolCall, onDone) {
     const cb = {
@@ -539,9 +101,6 @@ ${prompt}`;
   function registerAgent(type, run) { AGENTS.set(type, run); }
   const DEFAULT_AGENT = 'nova-kernel';
   // 内置 agent（包装掉旧的 (prompt,...) 签名，统一为 (modelCfg,...)）
-  registerAgent('hermes', (mc, p, d, t, tc, o, conv) => runHermes(mc, p, d, t, tc, o, conv));
-  registerAgent('codex',  (mc, p, d, t, tc, o, conv, dh) => runCodex(p, d, t, o, conv, tc, dh));
-  registerAgent('dsh',    (mc, p, d, t, tc, o) => runDsh(p, d, t, tc, o));
   registerAgent('node',   (mc, p, d, t, tc, o) => runOnNode(mc, p, d, t, tc, o));
 
   // ===== nova-kernel 执行器（独立 Python 内核，走 ACP JSON-RPC over stdio）=====
@@ -551,9 +110,26 @@ ${prompt}`;
     novaKernel.run(mc, p, d, t, tc, o, conv, dh, ws, au, thinking, images));
 
   // 统一执行：查注册表，未知 type 回退默认 agent
+  // 历史类型的静默迁移：codex / hermes / dsh 三条执行路径已删除，用户的 models.json
+  // 里可能还留着这些 type——直接崩掉没有任何好处，统一迁到唯一执行器 nova-kernel。
+  // 每种只 warn 一次，日志里能看出"这个配置已经不再生效、被换掉了"。
+  const LEGACY_AGENT_TYPES = new Map([
+    ['devagent', 'nova-kernel'],
+    ['codex', 'nova-kernel'],
+    ['hermes', 'nova-kernel'],
+    ['dsh', 'nova-kernel'],
+  ]);
+  const warnedLegacyTypes = new Set();
   function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, askUserHandler, onThinking, workspace, images) {
     let type = (modelCfg && modelCfg.type) || '';
-    if (type === 'devagent') type = 'nova-kernel'; // 兼容旧 models.json 里的历史类型名
+    if (LEGACY_AGENT_TYPES.has(type)) {
+      const to = LEGACY_AGENT_TYPES.get(type);
+      if (!warnedLegacyTypes.has(type)) {
+        warnedLegacyTypes.add(type);
+        console.warn(`[agent] 历史类型 "${type}" 的执行器已删除，本次及后续运行回落到 ${to}（请把 models.json 里的 type 改成 ${to}）`);
+      }
+      type = to;
+    }
     const run = AGENTS.get(type) || AGENTS.get(DEFAULT_AGENT);
     return run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler, onThinking, images);
   }
@@ -570,26 +146,19 @@ ${prompt}`;
   }
 
   // ===== 执行器可用性探测 =====
-  // 起因（真实事故）：会话停在 codex 上，本机根本没装 codex，用户一点发送，
-  // 界面连甩「✗ codex 启动失败：spawn EPERM」×N —— 既看不懂又没出路。
+  // 起因（真实事故）：会话停在一个本机没装的执行器上，用户一点发送，
+  // 界面连甩「✗ 启动失败：spawn EPERM」×N —— 既看不懂又没出路。
   // 原则：**没装的执行器不该被点起来才报错**。探测只用 fs（probeBin），
   // 不起子进程，所以在受限环境里探测本身永远不会被沙箱拒。
   // 返回 null=可用；字符串=不可用的人话原因。
   function checkExecutor(modelCfg) {
     try {
       let type = (modelCfg && modelCfg.type) || '';
-      if (type === 'devagent') type = 'nova-kernel';
-      if (type === 'codex') {
-        const bin = config.codexBin || 'codex';
-        if (!probeBin(bin)) return `本机没有找到 codex 可执行文件，先安装 codex CLI，或在「设置 → Agent」指定绝对路径（也可设 CODEX_BIN 环境变量）`;
-      } else if (type === 'hermes') {
-        const bin = config.hermesBin || 'hermes';
-        if (!probeBin(bin)) return `本机没有找到 hermes 可执行文件，先安装 hermes CLI，或在「设置 → Agent」指定绝对路径（也可设 HERMES_BIN 环境变量）`;
-      } else if (type === 'nova-kernel') {
+      // 历史类型与 dispatchRun 保持一致：它们最终都跑 nova-kernel，就按 nova-kernel 探测
+      if (LEGACY_AGENT_TYPES.has(type)) type = LEGACY_AGENT_TYPES.get(type);
+      if (type === 'nova-kernel') {
         const bin = process.env.NOVA_ACP_BIN || config.novaKernelBin || (process.platform === 'win32' ? 'nova-acp.exe' : 'nova-acp');
         if (!probeBin(bin)) return `本机没有找到 nova-acp（内核入口）。请在仓库根目录跑一次 npm run kernel:install`;
-      } else if (type === 'dsh') {
-        if (!process.env.DSH_AGENT_URL) return '未配置 DSH_AGENT_URL（dsh 执行器经宿主的 HTTP 服务接入）';
       } else if (type === 'node') {
         const nid = modelCfg.nodeId || modelCfg.model;
         if (!(nid && nodeService && typeof nodeService.isOnline === 'function' && nodeService.isOnline(nid))) {
@@ -1076,9 +645,8 @@ function startRun(ws, modelCfg, prompt, convId, images) {
     let fileWriteCalls = 0;
     let shellCalls = 0;
     emitRun('run.start', convId, { runId, model: modelCfg.id, mode: 'agent', prompt: String(prompt || '').slice(0, 120) });
-    // codex 走"真会话记忆"(runCodex 内部用 codex session resume 续聊)，不用静态 buildContext 拼历史
-    // 其它 agent(hermes 等)仍走静态历史注入
-    const sendPrompt = (modelCfg.type === 'codex') ? prompt : buildContext(convId, prompt);
+    // 所有执行器统一走静态历史注入（nova-kernel 自己不跨进程保留对话记忆）
+    const sendPrompt = buildContext(convId, prompt);
     store.setConversationStatus(convId, 'running');
     safeSend(ws, { type: 'start', mode: 'agent', model: modelCfg.id, convId });
     let full = '';
@@ -1458,7 +1026,7 @@ dpp = `【群聊寒暄】用户向大家问好。请以「${mc.name || mc.id}」
   function stopDiscuss(convId) { const f = runningDiscusses.get(convId); if (f) f.stop = true; }
 
   return {
-    runCodex, runHermes, buildContext, buildDiscussPrompt, startRun,
+    buildContext, buildDiscussPrompt, startRun,
     runOneRequest, runRelay, runDiscuss, stopDiscuss, pendingApprovals, pendingAskUsers,
     stopTask, getRunning, isRunning, projectDiff, dispatchRun, registerAgent,
     checkExecutor, availability, firstAvailableAgent,

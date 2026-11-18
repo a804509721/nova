@@ -1,14 +1,17 @@
 'use strict';
 // 执行器可用性预检。
 //
-// 真实事故（用户截图）：会话停在 codex 上，本机根本没装 codex，
-// 用户一点发送 → 「✗ codex 启动失败：spawn EPERM」×2 + 「（没有文本输出）」
-// + 「✗ 本次任务失败（0s）」叠一屏 —— 看不懂、没出路、还以为产品坏了。
+// 真实事故（用户截图）：会话停在某个本机没装的执行器上，用户一点发送 →
+// 「✗ 启动失败：spawn EPERM」×2 + 「（没有文本输出）」+「✗ 本次任务失败（0s）」
+// 叠一屏 —— 看不懂、没出路、还以为产品坏了。
 //
 // 修法钉三层，这里逐层回归：
 //   1. checkExecutor：没装的执行器返回**人话原因**（纯 fs 探测，不起子进程）
 //   2. availability / firstAvailableAgent：给 /api/models 和自动挑选执行器供数
 //   3. startRun 预检：不可用的执行器根本不去 dispatch，一次失败收尾，原因随行
+//
+// codex / hermes / dsh 执行器已删除，本机只剩 nova-kernel；这几个历史 type 在
+// dispatchRun / checkExecutor 里统一回落到 nova-kernel，下面有用例钉住这个回落。
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -72,32 +75,14 @@ function makeService({ config = {}, models = [], nodeOnline = false, ws = null }
 }
 
 /* 环境隔离：别让宿主机真装了什么把探测结果带偏 */
-const SAVED_ENV = { NOVA_ACP_BIN: process.env.NOVA_ACP_BIN, DSH_AGENT_URL: process.env.DSH_AGENT_URL };
-test.beforeEach(() => { delete process.env.NOVA_ACP_BIN; delete process.env.DSH_AGENT_URL; });
+const SAVED_ENV = { NOVA_ACP_BIN: process.env.NOVA_ACP_BIN };
+test.beforeEach(() => { delete process.env.NOVA_ACP_BIN; });
 test.after(() => {
   for (const [k, v] of Object.entries(SAVED_ENV)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
 });
 
 /* ---------------- 1. checkExecutor ---------------- */
-
-test('codex/hermes 没装 → 返回带出路的人话原因，不是 spawn EPERM', () => {
-  const { svc } = makeService({
-    config: { codexBin: path.join(tmpRoot, 'missing', 'codex'), hermesBin: path.join(tmpRoot, 'missing', 'hermes') },
-  });
-  const codexWhy = svc.checkExecutor({ id: 'codex', type: 'codex' });
-  assert.ok(codexWhy, 'codex 应判为不可用');
-  assert.match(codexWhy, /codex/);
-  assert.match(codexWhy, /安装|设置/, '原因里必须给出下一步动作');
-  const hermesWhy = svc.checkExecutor({ id: 'hermes', type: 'hermes' });
-  assert.ok(hermesWhy && /hermes/.test(hermesWhy));
-});
-
-test('codex 装了（bin 指到真实文件）→ 可用', () => {
-  const bin = fakeBin(path.join(tmpRoot, 'bin1'), 'codex');
-  const { svc } = makeService({ config: { codexBin: bin } });
-  assert.strictEqual(svc.checkExecutor({ id: 'codex', type: 'codex' }), null);
-});
 
 test('nova-kernel：NOVA_ACP_BIN 缺失 → 提示跑 kernel:install；存在 → 可用', () => {
   const { svc } = makeService();
@@ -114,11 +99,18 @@ test('nova-kernel：NOVA_ACP_BIN 缺失 → 提示跑 kernel:install；存在 �
   assert.strictEqual(svc.checkExecutor({ id: 'x', type: 'devagent' }), null);
 });
 
-test('dsh：没配 DSH_AGENT_URL → 不可用；配了 → 可用', () => {
+test('历史类型 codex / hermes / dsh：按 nova-kernel 探测（执行器已删除，不再单独判死）', () => {
   const { svc } = makeService();
-  assert.match(svc.checkExecutor({ id: 'dsh', type: 'dsh' }) || '', /DSH_AGENT_URL/);
-  process.env.DSH_AGENT_URL = 'http://127.0.0.1:1/agent';
-  assert.strictEqual(svc.checkExecutor({ id: 'dsh', type: 'dsh' }), null);
+  process.env.NOVA_ACP_BIN = path.join(tmpRoot, 'missing', 'nova-acp-not-installed-xyz');
+  for (const type of ['codex', 'hermes', 'dsh']) {
+    const why = svc.checkExecutor({ id: type, type });
+    assert.ok(why && /nova-acp|kernel:install/.test(why),
+      type + ' 应回落成 nova-kernel 的探测结果，实际: ' + why);
+  }
+  process.env.NOVA_ACP_BIN = fakeBin(path.join(tmpRoot, 'bin-legacy'), 'nova-acp');
+  for (const type of ['codex', 'hermes', 'dsh']) {
+    assert.strictEqual(svc.checkExecutor({ id: type, type }), null, type + ' 应判为可用');
+  }
 });
 
 test('node：节点离线 → 不可用；在线 → 可用', () => {
@@ -137,38 +129,36 @@ test('纯对话模型（openai 等）不探测本机二进制 → 一律可用',
 /* ---------------- 2. availability / firstAvailableAgent ---------------- */
 
 test('availability：agent 逐个探测，对话模型恒可用', () => {
-  const kernelBin = fakeBin(path.join(tmpRoot, 'bin3'), 'nova-acp');
-  process.env.NOVA_ACP_BIN = kernelBin;
+  process.env.NOVA_ACP_BIN = fakeBin(path.join(tmpRoot, 'bin3'), 'nova-acp');
   const models = [
     { id: 'nova-kernel', type: 'nova-kernel', canAgent: true },
-    { id: 'codex', type: 'codex', canAgent: true },
+    { id: 'n1', type: 'node', nodeId: 'n1', canAgent: true },
     { id: 'deepseek', type: 'openai', canAgent: false, canChat: true },
   ];
-  const { svc } = makeService({ models, config: { codexBin: path.join(tmpRoot, 'missing', 'codex') } });
+  const { svc } = makeService({ models, nodeOnline: false });
   const av = svc.availability();
   assert.strictEqual(av['nova-kernel'].available, true);
-  assert.strictEqual(av['codex'].available, false);
-  assert.ok(av['codex'].reason, '不可用必须带原因（前端 title 提示用）');
+  assert.strictEqual(av['n1'].available, false);
+  assert.ok(av['n1'].reason, '不可用必须带原因（前端 title 提示用）');
   assert.strictEqual(av['deepseek'].available, true);
 });
 
-test('firstAvailableAgent：跳过没装的，nova-kernel 优先', () => {
-  const kernelBin = fakeBin(path.join(tmpRoot, 'bin4'), 'nova-acp');
-  process.env.NOVA_ACP_BIN = kernelBin;
+test('firstAvailableAgent：跳过不可用的，nova-kernel 优先', () => {
+  process.env.NOVA_ACP_BIN = fakeBin(path.join(tmpRoot, 'bin4'), 'nova-acp');
   const models = [
-    { id: 'codex', type: 'codex', canAgent: true },
+    { id: 'n1', type: 'node', nodeId: 'n1', canAgent: true },
     { id: 'nova-kernel', type: 'nova-kernel', canAgent: true },
     { id: 'deepseek', type: 'openai', canAgent: false },
   ];
-  const { svc } = makeService({ models, config: { codexBin: path.join(tmpRoot, 'missing', 'codex') } });
+  const { svc } = makeService({ models, nodeOnline: false });
   const pick = svc.firstAvailableAgent();
   assert.ok(pick, '必须能挑出一个可用 agent');
   assert.strictEqual(pick.id, 'nova-kernel');
 });
 
 test('firstAvailableAgent：全不可用 → null（调用方自己兜底，不硬派）', () => {
-  const models = [{ id: 'codex', type: 'codex', canAgent: true }];
-  const { svc } = makeService({ models, config: { codexBin: path.join(tmpRoot, 'missing', 'codex') } });
+  const models = [{ id: 'n1', type: 'node', nodeId: 'n1', canAgent: true }];
+  const { svc } = makeService({ models, nodeOnline: false });
   assert.strictEqual(svc.firstAvailableAgent(), null);
 });
 
@@ -176,14 +166,12 @@ test('firstAvailableAgent：全不可用 → null（调用方自己兜底，不�
 
 test('startRun：不可用的执行器不去 dispatch，一次收尾且原因随行', () => {
   const ws = { sent: [] };
-  const { svc, statuses, appended } = makeService({
-    config: { codexBin: path.join(tmpRoot, 'missing', 'codex') },
-    ws,
-  });
+  process.env.NOVA_ACP_BIN = path.join(tmpRoot, 'missing', 'nova-acp-not-installed-xyz');
+  const { svc, statuses, appended } = makeService({ ws });
   let dispatched = false;
-  svc.registerAgent('codex', () => { dispatched = true; throw new Error('不该走到这'); });
+  svc.registerAgent('nova-kernel', () => { dispatched = true; throw new Error('不该走到这'); });
 
-  const r = svc.startRun(ws, { id: 'codex', type: 'codex', canAgent: true, name: 'Codex' }, '写个函数', 'conv-avail');
+  const r = svc.startRun(ws, { id: 'nova-kernel', type: 'nova-kernel', canAgent: true, name: 'Nova 内核' }, '写个函数', 'conv-avail');
 
   assert.strictEqual(dispatched, false, '预检拦下后绝不能再起进程');
   assert.ok(r && typeof r.cancel === 'function');
@@ -191,25 +179,34 @@ test('startRun：不可用的执行器不去 dispatch，一次收尾且原因随
   assert.strictEqual(svc.isRunning('conv-avail'), false, '锁必须释放');
 
   const toolMsg = ws.sent.find((m) => m.type === 'tool');
-  assert.ok(toolMsg && /不可用/.test(toolMsg.text) && /codex/i.test(toolMsg.text),
+  assert.ok(toolMsg && /不可用/.test(toolMsg.text) && /nova-acp|kernel:install/.test(toolMsg.text),
     '要有一条说人话的 tool 消息，实际: ' + JSON.stringify(ws.sent.map((m) => m.type)));
   const done = ws.sent.find((m) => m.type === 'done');
   assert.ok(done && Number(done.rc) > 0, '必须走 done 收尾（前端才会出失败条）');
-  assert.ok(done.reason && /codex/i.test(done.reason), 'done 要带失败原因，实际: ' + done.reason);
+  assert.ok(done.reason && /nova-acp|kernel:install/.test(done.reason), 'done 要带失败原因，实际: ' + done.reason);
   // 历史里落的是原因本身，不是「（进程异常退出，没有文本输出）」
   const asst = appended.filter((m) => m.role === 'assistant' && m.mode === 'agent');
   assert.ok(asst.length >= 1);
   assert.ok(!/进程异常退出/.test(asst.map((m) => m.content).join('')),
     '失败原因已知时不许再落无信息量占位符');
-  assert.match(asst.map((m) => m.content).join(''), /codex/i);
 });
 
 test('startRun：可用的执行器照常 dispatch（预检不误伤）', () => {
-  const bin = fakeBin(path.join(tmpRoot, 'bin5'), 'codex');
-  const { svc } = makeService({ config: { codexBin: bin } });
+  process.env.NOVA_ACP_BIN = fakeBin(path.join(tmpRoot, 'bin5'), 'nova-acp');
+  const { svc } = makeService();
   let dispatched = false;
-  svc.registerAgent('codex', (mc, p, d, t, tc, done) => { dispatched = true; setTimeout(() => done(0, '0.1'), 0); return { cancel() {} }; });
+  svc.registerAgent('nova-kernel', (mc, p, d, t, tc, done) => { dispatched = true; setTimeout(() => done(0, '0.1'), 0); return { cancel() {} }; });
   const ws = { sent: [] };
-  svc.startRun(ws, { id: 'codex', type: 'codex', canAgent: true }, 'hi', 'conv-ok');
+  svc.startRun(ws, { id: 'nova-kernel', type: 'nova-kernel', canAgent: true }, 'hi', 'conv-ok');
   assert.strictEqual(dispatched, true, '装了的可执行文件必须放行');
+});
+
+test('startRun：历史 type 的模型被静默迁到 nova-kernel（不再有任何 codex 通道）', () => {
+  process.env.NOVA_ACP_BIN = fakeBin(path.join(tmpRoot, 'bin6'), 'nova-acp');
+  const { svc } = makeService();
+  let dispatched = false;
+  svc.registerAgent('nova-kernel', (mc, p, d, t, tc, done) => { dispatched = true; setTimeout(() => done(0, '0.1'), 0); return { cancel() {} }; });
+  const ws = { sent: [] };
+  svc.startRun(ws, { id: 'legacy-codex', name: 'Codex', type: 'codex', canAgent: true }, 'hi', 'conv-legacy');
+  assert.strictEqual(dispatched, true, '历史 type 必须回落到 nova-kernel 并真的跑起来');
 });
