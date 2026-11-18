@@ -101,3 +101,60 @@ test('mirror：过期的标注要作废，不能把十分钟后的某轮误推�
     assert.equal(t.sent.length, 0);
   } finally { t.cleanup(); }
 });
+
+/* ---------------- 微信里问用量 / 命中率 ---------------- */
+
+test('formatUsageOverview：有数据时给出调用数、命中率、成本', () => {
+  const { formatUsageOverview } = require('../apps/shell/src/channels/weixin');
+  const text = formatUsageOverview({
+    usage: { calls: 102, inTokens: 186_200_000, outTokens: 585_000, cachedTokens: 41_000_000, cost: 1.1, latencyMs: 6_400_000 },
+  });
+  assert.match(text, /调用 102 次/);
+  assert.match(text, /输入 186\.20M/);
+  assert.match(text, /缓存命中 41\.00M（22%）/);
+  assert.match(text, /成本 1\.10/);
+  assert.match(text, /平均 63s\/次/);
+});
+
+test('formatUsageOverview：没数据时给人话，不甩 0', () => {
+  const { formatUsageOverview } = require('../apps/shell/src/channels/weixin');
+  assert.match(formatUsageOverview({ usage: { calls: 0 } }), /还没有用量记录/);
+  assert.match(formatUsageOverview(null), /还没有用量记录/);
+});
+
+test('微信发「用量」：直接回概览，不起 run、不烧 token', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-wx-usage-'));
+  fs.mkdirSync(path.join(dataDir, 'channels'), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'channels', 'weixin.json'), JSON.stringify({
+    account_id: 'bot@im.bot', token: 't', base_url: 'http://stub.local', user_id: PEER,
+  }));
+  const sent = [];
+  let runs = 0;
+  const origFetch = global.fetch;
+  global.fetch = async (url, opts) => {
+    const body = opts && opts.body ? JSON.parse(opts.body) : null;
+    if (String(url).includes('getupdates')) return { ok: true, text: async () => JSON.stringify({
+      msgs: [{ msg_id: 'm1', from_user_id: PEER, create_time: Date.now() / 1000,
+        context_token: 'ctx', item_list: [{ type: 1, text_item: { text: '用量' } }] }],
+    }) };
+    if (body && body.msg && body.msg.item_list) sent.push(body.msg.item_list[0].text_item.text);
+    return { ok: true, text: async () => '{"message_id":1}' };
+  };
+  const ch = require('../apps/shell/src/channels/weixin')({
+    config: { dataDir }, store: { getConversation: () => null },
+    storeV2: { getInsights: () => ({ usage: { calls: 3, inTokens: 1000, outTokens: 10, cachedTokens: 800, cost: 0.01, latencyMs: 3000 } }) },
+    models: { findModel: () => ({ id: 'nova-kernel' }), listPublic: () => [{ id: 'x' }] },
+    agents: { startRun: () => { runs++; } }, log: () => {},
+  });
+  try {
+    ch.start();
+    await new Promise((r) => setTimeout(r, 400));
+    ch.stop();
+    assert.equal(runs, 0, '问用量不该起 run');
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], /缓存命中 800（80%）/);
+  } finally {
+    global.fetch = origFetch;
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});

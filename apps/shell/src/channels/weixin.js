@@ -25,7 +25,33 @@ const EP_TYPING = 'ilink/bot/sendtyping';
 const LONG_POLL_MS = 40000;
 const API_TIMEOUT_MS = 20000;
 
-module.exports = function createWeixinChannel({ config, store, models, agents, log }) {
+// 用量/命中率概览：微信里问一句就能看，不用开网页
+function formatUsageOverview(insights) {
+  const u = (insights && insights.usage) || {};
+  const n = (x) => (Number(x) || 0).toLocaleString('en-US');
+  const kk = (x) => {
+    const v = Number(x) || 0;
+    if (v >= 1e9) return (v / 1e9).toFixed(2) + 'B';
+    if (v >= 1e6) return (v / 1e6).toFixed(2) + 'M';
+    if (v >= 1e3) return (v / 1e3).toFixed(1) + 'k';
+    return String(v);
+  };
+  const calls = Number(u.calls) || 0;
+  if (!calls) return '还没有用量记录（跑几轮再问我）';
+  const inTok = Number(u.inTokens) || 0;
+  const cached = Number(u.cachedTokens) || 0;
+  const hit = inTok ? Math.round((cached / inTok) * 100) : 0;
+  const avg = calls ? Math.round((Number(u.latencyMs) || 0) / calls / 1000) : 0;
+  return [
+    '用量概览（累计）',
+    '调用 ' + n(calls) + ' 次',
+    '输入 ' + kk(inTok) + ' · 输出 ' + kk(u.outTokens),
+    '缓存命中 ' + kk(cached) + '（' + hit + '%）',
+    '成本 ' + (Number(u.cost) || 0).toFixed(2) + ' · 平均 ' + avg + 's/次',
+  ].join('\n');
+}
+
+module.exports = function createWeixinChannel({ config, store, storeV2, models, agents, log }) {
   const dir = path.join(config.dataDir, 'channels');
   const credPath = path.join(dir, 'weixin.json');
   const syncPath = path.join(dir, 'weixin-sync.json');
@@ -148,6 +174,16 @@ module.exports = function createWeixinChannel({ config, store, models, agents, l
     const ctxToken = String(msg.context_token || '');
 
     say('收到 ' + from.slice(0, 12) + '：' + text.slice(0, 40));
+
+    // 微信里的本地指令：问用量/命中率，直接回，不起 run（不烧 token）
+    if (/^\s*(\/usage|用量|命中率|缓存命中|成本)\s*$/i.test(text)) {
+      let body = '用量数据暂不可用';
+      try {
+        body = formatUsageOverview(storeV2 && storeV2.getInsights ? storeV2.getInsights(null) : null);
+      } catch (e) { body = '用量读取失败：' + e.message; }
+      send(from, body, ctxToken);
+      return;
+    }
     const prev = queues.get(from) || Promise.resolve();
     const task = prev.then(() => runOne(from, text, ctxToken)).catch((e) => say('run 失败：' + e.message));
     queues.set(from, task);
@@ -350,5 +386,8 @@ module.exports = function createWeixinChannel({ config, store, models, agents, l
     };
   }
 
-  return { start, stop, status, send, notifyPeer, mirrorConv, onBroadcast, peerByConv };
+  return { start, stop, status, send, notifyPeer, mirrorConv, onBroadcast, peerByConv, formatUsageOverview };
 };
+
+// 单测/其它模块直接用（不必起通道）
+module.exports.formatUsageOverview = formatUsageOverview;

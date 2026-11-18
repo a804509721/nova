@@ -104,7 +104,7 @@ const wsHandler = createWsHandler({ config, store, models, skills, planner, agen
 let weixinChannel = null;
 try {
   const createWeixinChannel = require('./channels/weixin');
-  weixinChannel = createWeixinChannel({ config, store, models, agents, log: console.log });
+  weixinChannel = createWeixinChannel({ config, store, storeV2, models, agents, log: console.log });
   weixinChannel.start();
   // 让通道也能看见广播：重启后网页里跑完的那轮，要能推回微信
   // （agent-service 的 broadcast 是 obj => wsHandler.broadcast(obj) 的闭包，这里包一层即可）
