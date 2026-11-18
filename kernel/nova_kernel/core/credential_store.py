@@ -286,6 +286,29 @@ class CredentialStore:
 _STORE_CACHE: dict[str, CredentialStore] = {}
 
 
+def load_placeholder_secrets(store) -> dict[str, str]:
+    """把钥匙串里存过的 <SECRET_n> 占位符加载回内存映射。
+
+    用途：ask_user(secret=True) 拿到的值只在本次 run 的内存里活着，run 一结束
+    占位符就变成字面量（同一令牌「第一次能用、第二次失效」就是这么来的）。
+    这里在每次构造 agent 时把历史占位符取回来，占位符跨轮继续有效。
+    """
+    out: dict[str, str] = {}
+    if store is None:
+        return out
+    try:
+        for item in store.list_targets() or []:
+            key = str(item.get("key") or "")
+            if not key.startswith("placeholder:"):
+                continue
+            entry = store.get(key)
+            if entry and entry.get("value"):
+                out[key[len("placeholder:"):]] = entry["value"]
+    except Exception:
+        return out
+    return out
+
+
 def get_store(workspace: str | os.PathLike | None = None) -> CredentialStore | None:
     """按 workspace 取（缓存的）钥匙串实例；workspace 未知则返回 None。"""
     if not workspace:

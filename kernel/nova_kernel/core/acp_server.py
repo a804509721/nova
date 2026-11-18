@@ -471,7 +471,7 @@ class ACPServer:
 
         # 凭据钥匙串：一次授权，之后工具自己取，不再问人。
         # 凭据在这一层（而不是模型那一层）被取用，所以明文根本不进对话。
-        from nova_kernel.core.credential_store import get_store
+        from nova_kernel.core.credential_store import get_store, load_placeholder_secrets
 
         cred_store = get_store(self.workspace)
 
@@ -504,7 +504,9 @@ class ACPServer:
             ))
         agent.set_tool_context_extra({
             "append_image": _append_image,
-            "secrets": {},
+            # 历史占位符一起加载：ask_user(secret) 收到的值已存进钥匙串，
+            # 这样 <SECRET_n> 跨轮/跨重启仍然可用，不必让人反复给同一个令牌。
+            "secrets": load_placeholder_secrets(cred_store),
             "credentials": cred_store,
             "request_credential": _request_credential,
             # 本次运行内认证失败过的目标：共享可变集合，避免模型换个密码反复问人

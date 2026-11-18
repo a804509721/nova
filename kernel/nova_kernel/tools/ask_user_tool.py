@@ -132,6 +132,16 @@ class AskUserTool(Tool):
                 return ToolResult(content="当前运行环境不支持保存凭据，请改用密钥文件。", is_error=True)
             key = f"<SECRET_{len(secrets) + 1}>"
             secrets[key] = str(answer)
+            # 落进项目钥匙串（密文落盘）：占位符只在本次 run 的内存里有效，
+            # 下一轮就变回字面量 <SECRET_n> —— 2026-11-18 现场就是这么翻车的
+            # （同一个令牌第一次能用、第二次变成字符串本身）。存进钥匙串后，
+            # 下一轮 build agent 会把它们重新加载回 secrets，占位符继续可用。
+            store = (context or {}).get("credentials")
+            if store is not None:
+                try:
+                    store.put(f"placeholder:{key}", "secret", str(answer), label="ask_user")
+                except Exception:
+                    pass  # 加密不可用就照旧只在本次 run 内有效，不阻断提问
             return ToolResult(
                 content=(
                     f"用户已提交凭据（已安全保存为 {key}）。之后在工具参数或命令里需要"
