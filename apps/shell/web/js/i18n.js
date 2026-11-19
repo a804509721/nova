@@ -195,7 +195,7 @@ export function applyI18n(root) {
     while ((node = walker.nextNode())) {
       const parent = node.parentNode;
       if (!parent || /^(SCRIPT|STYLE|CODE|PRE|TEXTAREA)$/.test(parent.nodeName)) continue;
-      if (parent.closest && parent.closest('[data-i18n-skip]')) continue;   // 模型名/渠道号这类数据不翻
+      if (parent.closest && parent.closest('[data-i18n-skip],.nx-ch-title')) continue;   // 模型名/渠道号/会话标题不翻
       const raw = node.nodeValue;
       const en = translate(raw);
       if (en == null) continue;

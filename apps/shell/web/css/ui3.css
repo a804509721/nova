@@ -1,0 +1,115 @@
+/* ============================================================
+   UI v3 —— 消息区与顶栏的层级重构
+   ------------------------------------------------------------
+   改之前：消息是"头像 + 模型名 + 一堆小标签 + 正文"，工具调用是折叠盒子，
+   顶栏 5 个控件三套高度（26/28/26）。看不出"谁在说、说完没有、花了多久"。
+   改之后：
+     · 每条消息左侧一条 2px 状态轨（蓝=运行中 / 绿=完成 / 红=失败 / 灰=普通）
+     · 头部一行：状态点 + 角色 + 元信息（模型 · 耗时）+ 右侧操作，高度 24px
+     · 工具调用压成 24px 单行：状态点 + 工具名 + 摘要，超出省略
+     · 顶栏控件统一 28px 高，标题 15.5px/700，状态用胶囊
+   ============================================================ */
+
+/* ---------- 消息容器：状态轨 ---------- */
+#msgs{gap:18px;padding:20px 96px 14px}
+#msgs .msg{position:relative;padding-left:14px;border-radius:0}
+#msgs .msg::before{
+  content:'';position:absolute;left:0;top:2px;bottom:2px;width:2px;border-radius:2px;
+  background:var(--border-soft);transition:background var(--dur,120ms) var(--ease,linear);
+}
+#msgs .msg.user::before{background:color-mix(in srgb,var(--accent) 55%,transparent)}
+#msgs .msg.asst::before{background:color-mix(in srgb,var(--accent2,#7c9cf5) 45%,transparent)}
+#msgs .msg.asst.streaming::before,
+#msgs .msg.asst[data-state="running"]::before{background:var(--accent);animation:rail-pulse 1.4s ease-in-out infinite}
+#msgs .msg.asst[data-state="done"]::before{background:var(--ok,#34d399)}
+#msgs .msg.asst[data-state="error"]::before,
+#msgs .msg.err::before{background:var(--danger,#f87171)}
+#msgs .msg.tool::before,#msgs .msg.logfold::before{background:transparent}
+@keyframes rail-pulse{0%,100%{opacity:.35}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){#msgs .msg.asst.streaming::before{animation:none}}
+
+/* ---------- 头部一行 ---------- */
+#msgs .msg .hd{
+  height:24px;margin:0 0 6px;gap:6px;align-items:center;
+  font-size:12.5px;line-height:1;
+}
+#msgs .msg .hd .av{width:20px;height:20px;border-radius:6px;font-size:10px;line-height:20px;flex:0 0 auto}
+#msgs .msg .hd .m{font-size:12.5px;font-weight:700;letter-spacing:.01em}
+#msgs .msg.user .hd .m{color:var(--muted)}
+#msgs .msg .hd .mtag{
+  height:18px;padding:0 6px;border-radius:6px;font-size:10.5px;font-weight:600;
+  display:inline-flex;align-items:center;gap:3px;opacity:.9;
+}
+#msgs .msg .hd .mtag svg{width:11px;height:11px}
+#msgs .msg .hd .mtime,#msgs .msg .hd .mcost{font-size:11px;color:var(--muted2);font-variant-numeric:tabular-nums}
+
+/* 正文和头部的呼吸 */
+#msgs .msg .bd,#msgs .msg > .txt{font-size:14.5px;line-height:1.72}
+#msgs .msg + .msg.same-sender .hd{margin-top:-8px}
+
+/* ---------- 工具调用：24px 单行 ---------- */
+#msgs .msg.tool{
+  display:flex;align-items:center;gap:8px;height:24px;min-height:24px;
+  padding:0 8px 0 14px;margin:-8px 0;
+  font:500 11.5px/24px ui-monospace,SFMono-Regular,Menlo,monospace;
+  color:var(--muted2);background:transparent;border:0;border-radius:6px;
+  overflow:hidden;white-space:nowrap;
+}
+#msgs .msg.tool:hover{background:rgba(148,163,184,.07);color:var(--muted)}
+#msgs .msg.tool .tname{color:var(--text);font-weight:600;flex:0 0 auto}
+#msgs .msg.tool .targs,#msgs .msg.tool .tsum{
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;
+}
+#msgs .msg.tool .tdot{width:6px;height:6px;border-radius:50%;flex:0 0 auto;background:var(--muted2)}
+#msgs .msg.tool[data-state="running"] .tdot{background:var(--accent);animation:rail-pulse 1.2s infinite}
+#msgs .msg.tool[data-state="done"] .tdot{background:var(--ok,#34d399)}
+#msgs .msg.tool[data-state="error"] .tdot{background:var(--danger,#f87171)}
+
+/* ---------- 顶栏：控件统一 28px ---------- */
+.chathead{height:52px;padding:0 20px;gap:8px;border-bottom:1px solid var(--border-soft)}
+.chathead .nx-ch-title{
+  font-size:15.5px;font-weight:700;line-height:1.2;letter-spacing:.01em;
+  max-width:min(46vw,560px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.chathead .ch-model,.chathead .status{
+  height:var(--ctl-h,28px);border-radius:var(--ctl-r,8px);border:1px solid var(--border-soft);
+  background:transparent;font-size:12.5px;padding:0 10px;display:inline-flex;align-items:center;gap:6px;
+}
+.chathead .status{border-radius:999px;padding:0 11px}
+.chathead .status::before{
+  content:'';width:6px;height:6px;border-radius:50%;background:var(--ok,#34d399);flex:0 0 auto;
+}
+.chathead .status.err::before{background:var(--danger,#f87171)}
+.chathead .ch-model:hover{background:var(--ctl-bg-hover,rgba(148,163,184,.1))}
+.chathead .headacts{gap:4px}
+
+/* 改动卡里的状态字：新/改/删 各一个颜色，18px 宽的小牌 */
+.rd-file .rf-code{
+  width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;
+  border-radius:5px;font-size:10.5px;font-weight:700;flex:0 0 auto;
+}
+.rd-file .rf-code.c-A{background:color-mix(in srgb,var(--ok,#34d399) 18%,transparent);color:var(--ok,#0f9d6b)}
+.rd-file .rf-code.c-M{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
+.rd-file .rf-code.c-D{background:color-mix(in srgb,var(--danger,#f87171) 16%,transparent);color:var(--danger,#d64545)}
+.rd-file .rf-code.c-R{background:rgba(148,163,184,.18);color:var(--muted)}
+
+/* 侧栏分组标题：和条目左对齐，字距拉开，组间留白 */
+#convPanel .navgroup-h{padding-left:10px;font-size:10.5px;letter-spacing:.1em;text-transform:none;opacity:.95}
+#convPanel .navgroup + .navgroup{margin-top:4px;padding-top:4px;border-top:1px solid rgba(255,255,255,.05)}
+
+/* 会话条：主标题单行 + 渠道小标签；条数与时间右对齐，条数不再是刺眼红 */
+#convPanel .convitem .ctitle{display:flex;align-items:center;gap:6px;min-width:0}
+#convPanel .convitem .ct-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#convPanel .convitem .ct-tag{
+  flex:0 0 auto;font-size:9.5px;font-weight:700;line-height:16px;height:16px;padding:0 5px;
+  border-radius:4px;background:rgba(255,255,255,.10);color:var(--side-dim);
+}
+#convPanel .convitem .cmeta{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--side-dim);margin-top:2px}
+#convPanel .convitem .cm-time{margin-left:auto;font-variant-numeric:tabular-nums}
+#convPanel .convitem .cm-count{font-variant-numeric:tabular-nums;opacity:.9}
+#convPanel .convitem.active .ct-tag{background:rgba(255,255,255,.16);color:#fff}
+
+/* 导航条目回到 26px（点击目标仍 >24），组标题更紧凑：给会话列表腾高度 */
+#convPanel .cp-nav .tabitem{height:26px}
+#convPanel .navgroup-h{padding:4px 10px 2px;line-height:1}
+#convPanel .navgroup + .navgroup{margin-top:3px;padding-top:3px}

@@ -125,9 +125,14 @@ export function dockDiff(list, files) {
   for (const f of _diffs) {
     const row = document.createElement('div');
     row.className = 'rd-file';
-    const code = String(f.code || 'M').toUpperCase();
-    row.innerHTML = '<span class="rf-code c-' + code + '"></span><span class="rf-p"></span>';
-    row.querySelector('.rf-code').textContent = code;
+    // git status 里未跟踪文件是 '??'，直接显示会变成两个问号（2026-11-19 截图里的「??」）。
+    // 统一映射成人能读的一个字，颜色跟着语义走。
+    const raw = String(f.code || 'M').toUpperCase();
+    const CODE = { '??': ['A', '新'], 'A': ['A', '新'], 'M': ['M', '改'], 'D': ['D', '删'], 'R': ['R', '移'], 'C': ['A', '增'] };
+    const [cls, label] = CODE[raw] || ['M', '改'];
+    row.className = 'rd-file c-' + cls;
+    row.innerHTML = '<span class="rf-code c-' + cls + '"></span><span class="rf-p"></span>';
+    row.querySelector('.rf-code').textContent = label;
     row.querySelector('.rf-p').textContent = shortPath(f.path);
     row.title = f.path;
     box.appendChild(row);
