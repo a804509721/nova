@@ -366,8 +366,15 @@ class SkillManager:
     # ------------------------------------------------------------------
 
     def _scan_directory(self, directory: Path, source: str) -> None:
-        """Scan a directory tree for SKILL.md files."""
-        for skill_md in directory.rglob("SKILL.md"):
+        """Scan a directory tree for SKILL.md files.
+
+        用 os.walk(followlinks=True) 而不是 Path.rglob：
+        rglob 不跟符号链接，把技能目录从别处 ln 过来就永远扫不到（2026-11-19 踩过）。
+        """
+        for root, _dirs, files in os.walk(directory, followlinks=True):
+            if "SKILL.md" not in files:
+                continue
+            skill_md = Path(root) / "SKILL.md"
             skill = self._parse_skill_file(skill_md, source=source)
             if skill:
                 # Don't overwrite existing (user overrides built-in)
