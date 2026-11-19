@@ -33,3 +33,22 @@ for s in frontend-design webapp-testing mcp-builder; do
     "https://raw.githubusercontent.com/anthropics/skills/main/skills/$s/SKILL.md"
 done
 ```
+
+## 踩到的坑（已修）
+
+1. `data/kernel-home/.nova/config.yaml` 里写 `skills.extra_dirs` **不生效**：
+   `SkillManager` 只扫 `builtin` 和 `~/.nova/skills`，`extra_dirs` 是死配置。
+   → 技能放进 `~/.nova/skills/<name>/SKILL.md`（本机是
+   `/home/ubuntu/nova/data/kernel-home/.nova/skills/`）。
+2. `Path.rglob("SKILL.md")` **不跟符号链接**，所以把技能目录 `ln` 过去扫不到。
+   → `kernel/nova_kernel/core/skills.py::_scan_directory` 改成 `os.walk(followlinks=True)`。
+
+验证（不需要重启，直接调加载器）：
+
+```bash
+HOME=/home/ubuntu/nova/data/kernel-home kernel/.venv/bin/python -c "
+import sys; sys.path.insert(0,'kernel')
+from nova_kernel.core.skills import SkillManager
+print([s.name for s in SkillManager().scan()])"
+# 期望含 frontend-design / mcp-builder / webapp-testing，共 10 个
+```
