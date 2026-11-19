@@ -101,20 +101,29 @@
   --fg-2: #5d5d5d;          /* 次要正文 */
   --fg-3: #8a9099;          /* 元信息、占位 */
 
-  --brand: #00c29a;         /* 品牌青绿：只用于品牌标、运行中、成功 */
-  --brand-ink: #00806a;     /* 青绿作文字时的可读色 */
+  --brand: #00c29a;         /* 品牌青绿：品牌标、运行中、成功、选中态 */
+  --brand-ink: #047f68;     /* 青绿作文字时的可读色 */
   --link: #1470b4;
 
   --danger: #e5484d;
   --warn: #e07b00;
   --ok: #0cbf5b;
 
+  /* 分组色：五组导航各一个色相，用来在长列表里做「这是哪一类」的定位。
+     只上在图标、选中底、左侧色条上，不铺大面积背景 —— 一屏最多 3 个色块。 */
+  --c-talk: #0d9488;        /* 对话：青 */
+  --c-content: #2f6fed;     /* 内容：蓝 */
+  --c-ext: #7c5cff;         /* 扩展：紫 */
+  --c-run: #c2740b;         /* 运行：橙 */
+  --c-sys: #64748b;         /* 系统：石板灰 */
+
   --ink: #141414;           /* 主按钮底 */
   --ink-inv: #ffffff;       /* 主按钮字 */
   --ink-hover: #2b2b2b;
 
-  --user-bubble: #f2f2f2;   /* 用户消息气泡 */
+  --user-bubble: color-mix(in srgb, var(--brand) 9%, #f2f2f2);   /* 用户消息气泡：淡青，和正文区分 */
   --user-fg: #141414;
+  --user-line: color-mix(in srgb, var(--brand) 18%, transparent);
 
   --focus: #141414;         /* 焦点环：黑色描边，不用彩色光晕 */
 
@@ -160,12 +169,19 @@
   --warn: #f5a623;
   --ok: #35d07f;
 
+  --c-talk: #2dd4bf;
+  --c-content: #6ba6ff;
+  --c-ext: #a78bfa;
+  --c-run: #f0a44c;
+  --c-sys: #94a3b8;
+
   --ink: #f2f2f2;
   --ink-inv: #141414;
   --ink-hover: #d8d8d8;
 
-  --user-bubble: #2c2c2c;
+  --user-bubble: color-mix(in srgb, var(--brand) 12%, #2c2c2c);
   --user-fg: #f2f2f2;
+  --user-line: color-mix(in srgb, var(--brand) 22%, transparent);
 
   --focus: #f2f2f2;
 

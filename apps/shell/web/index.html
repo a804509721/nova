@@ -25,6 +25,7 @@
 <script>window.NOVA_TOKEN='__NOVA_TOKEN__'||new URLSearchParams(location.search).get('token')||'';</script>
 <script>window.NOVA_VER='__NOVA_VER__';</script>
 <script defer src="js/shell-enhance.js?v=__NOVA_VER__"></script>
+<script defer src="js/resize.js?v=__NOVA_VER__"></script>
 </head>
 <body>
 <script>if(window.innerWidth<=900)document.body.classList.add('panel-hidden');</script>
@@ -100,9 +101,16 @@
       <button id="nxInspectorBtn" class="nx-tb-icon" type="button" title="显示/隐藏上下文面板"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M7 9h4M7 13h4"/></svg></button>
     </div>
   </aside>
+  <!-- 侧栏宽度拖拽条：压在分界线上，4px 命中区，hover/拖动时亮起 -->
+  <div class="sidegrip" id="sideGrip" role="separator" aria-orientation="vertical" aria-label="侧栏宽度（左右键微调）" tabindex="0" title="拖动调整侧栏宽度，双击复位"></div>
 
   <!-- ===== 主工作区 ===== -->
   <div class="main">
+    <!-- 对话列：聊天 + 终端抽屉叠成一列。
+         终端以前是 .main 的兄弟视图，打开后和聊天平分宽度，窗口一窄就被挤成一条
+         10 个字宽的竖条（表格/日志全断行）。现在它是这一列里的固定高度抽屉，
+         上下可拖，宽度天然跟着正文列走。 -->
+    <div class="chatstack">
     <!-- 聊天视图 -->
     <div class="view active" id="viewChat">
       <div class="chathead glass-head">
@@ -151,6 +159,19 @@
         </div>
       </div>
     </div>
+
+    <!-- 终端抽屉：贴在这列底部，拖顶边改高度（双击复位），高度记在 localStorage -->
+    <section class="termdock" id="viewTerm" aria-label="终端">
+      <div class="termgrip" id="termGrip" role="separator" aria-orientation="horizontal" aria-label="终端高度（上下键微调）" tabindex="0" title="拖动调整终端高度，双击复位"></div>
+      <div class="termbar">
+        <span class="termico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3M13 15h5"/></svg></span>
+        <span class="termtitle">终端 · Nova 服务器</span>
+        <span class="termstatus" id="termStatus">连接中</span>
+        <button class="termbtn" id="termClose" title="关闭终端"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      </div>
+      <div class="termwrap" id="termWrap"><div id="termHost"></div></div>
+    </section>
+    </div><!-- /chatstack -->
 
     <!-- 文件视图 -->
     <div class="view" id="viewFiles">
@@ -309,16 +330,7 @@
       <div class="us-wrap" id="channelList"></div>
     </div>
 
-    <!-- 终端视图 -->
-    <div class="view" id="viewTerm">
-      <div class="termbar">
-        <span class="termico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3M13 15h5"/></svg></span>
-        <span class="termtitle">终端 · Nova 服务器</span>
-        <span class="termstatus" id="termStatus">连接中</span>
-        <button class="termbtn" id="termClose"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-      </div>
-      <div class="termwrap" id="termWrap"><div id="termHost"></div></div>
-    </div>
+    <!-- 终端视图已挪进 .chatstack（贴底抽屉），这里不再重复定义 -->
 
     <!-- ===== 右侧运行面板：两枚玻璃卡片（计划 / 命令）=====
          为什么单独拎出来：命令与工具输出是「过程」，正文是「结果」。
@@ -326,6 +338,8 @@
          现在过程只进这两个小窗（命令最多留 5 条、最新的自动滚进视野），正文只留结论。
          失败行（✗/⚠）例外：仍在正文里标红常显——事故不能被折叠进侧栏。
          布局上它们**占位**（打开时正文列让宽度），所以不是遮住对话的浮层。 -->
+    <div class="dockhost" id="dockHost">
+    <div class="dockgrip" id="dockGrip" role="separator" aria-orientation="vertical" aria-label="运行面板宽度（左右键微调）" tabindex="0" title="拖动调整运行面板宽度，双击复位"></div>
     <div class="rdcol" id="runDock" aria-label="运行面板">
       <div class="rdscroll">
       <section class="rdcard rd-card-plan">
@@ -357,6 +371,7 @@
         <div class="rdbody rd-diffs" id="rdDiff"><div class="rd-empty">这一轮没有改动文件</div></div>
       </section>
     </div>
+    </div><!-- /dockhost -->
 
     <!-- ===== 右侧上下文检查器 ===== -->
     <aside class="nx-inspector" id="nxInspector">

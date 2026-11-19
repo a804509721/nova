@@ -14,13 +14,36 @@ function send(obj){
 }
 
 // 根据容器尺寸计算 xterm 行列数
+// 字符宽高实测：以前写死 9px / 18px，不同字号/字体下不是留白就是折行。
+let fitRaf = 0;
+let metrics = null;   // { fs, w, h }
+
+function measure(fs) {
+  if (metrics && metrics.fs === fs) return metrics;
+  const fam = 'Menlo, Consolas, "Courier New", monospace';
+  const ctx = document.createElement('canvas').getContext('2d');
+  ctx.font = fs + 'px ' + fam;
+  const w = ctx.measureText('MMMMMMMMMMMMMMMMMMMM').width / 20;
+  metrics = { fs, w: w || fs * 0.6, h: Math.round(fs * 1.32) };
+  return metrics;
+}
+
 function fit(){
   if(!term||!fitEl) return;
   const w = fitEl.clientWidth, h = fitEl.clientHeight;
   if(!w||!h) return;
-  const cols = Math.max(20, Math.floor(w / 9));
-  const rows = Math.max(5, Math.floor(h / 18));
-  term.resize(cols, rows);
+  const fs = (term.options && term.options.fontSize) || 14;
+  const m = measure(fs);
+  const cols = Math.max(20, Math.floor(w / m.w));
+  const rows = Math.max(5, Math.floor(h / m.h));
+  if (cols === term.cols && rows === term.rows) return;
+  try { term.resize(cols, rows); } catch (e) { /* 容器还没布局完 */ }
+}
+
+// 抽屉拖动 / 侧栏拖动都不触发 window.resize，必须盯容器本身
+function fitSoon(){
+  if (fitRaf) return;
+  fitRaf = requestAnimationFrame(() => { fitRaf = 0; fit(); });
 }
 
 function openSession(){
@@ -76,13 +99,19 @@ export function initTerminal(){
     term = new window.Terminal({
       cursorBlink: true,
       fontSize: 14,
-      fontFamily: 'Menlo, Consolas, "Courier New", monospace',
-      theme: { background: '#0d1117', foreground: '#e6edf3', cursor: '#58a6ff' },
+      // 末尾补中文等宽字体：cmd/git 的中文输出靠 fallback 渲染，
+      // 不给 CJK 字体时某些机器会落到比例字体，宽字符对不齐格子。
+      fontFamily: 'Menlo, Consolas, "Cascadia Mono", "Microsoft YaHei Mono", "Sarasa Mono SC", "Microsoft YaHei", "Courier New", monospace',
+      lineHeight: 1.32,
+      theme: { background: '#0d1117', foreground: '#e6edf3', cursor: '#2ed3ab', selectionBackground: '#1f6feb55' },
       convertEol: false,
     });
     term.open(host);
     term.onData(data => { if(termId) send({ type:'term_input', id:termId, data }); });
-    window.addEventListener('resize', fit);
+    window.addEventListener('resize', fitSoon);
+    if (window.ResizeObserver) {
+      new ResizeObserver(fitSoon).observe(host);
+    }
   }
   // 首次及每次重开都确保有会话；仅隐藏抽屉时保留原会话
   if(!termId)openSession();

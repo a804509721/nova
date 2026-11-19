@@ -64,6 +64,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offs
    外壳
    ========================================================================== */
 .app {
+  position: relative;
   display: flex;
   height: 100dvh;
   min-height: 0;
@@ -100,11 +101,12 @@ body.panel-hidden .convpanel { display: none; }
   display: grid;
   place-items: center;
   border-radius: var(--r2);
-  background: var(--ink);
-  color: var(--ink-inv);
+  background: linear-gradient(135deg, #10c9a6 0%, #0f8fc4 100%);
+  color: #fff;
   font-size: var(--t-12);
   font-weight: 700;
   line-height: 1;
+  box-shadow: 0 1px 2px rgba(15, 143, 196, .28);
 }
 .cp-name {
   font-size: var(--t-14);
@@ -194,8 +196,11 @@ body.panel-hidden .convpanel { display: none; }
 
 /* 会话列表 */
 .sidelist {
-  flex: 1 1 auto;
-  min-height: 120px;
+  /* flex-basis 用 0：会话列表有很多条时它的 basis 是内容高度（上千像素），
+     会把导航一起按比例压缩 —— 15 个入口只剩一行，其他分组滚到看不见。
+     basis 归零后导航按内容取高，剩下的高度全给列表。 */
+  flex: 1 1 0;
+  min-height: 72px;
   overflow-y: auto;
   overflow-x: hidden;
   padding: var(--s1) var(--s2);
@@ -208,7 +213,7 @@ body.panel-hidden .convpanel { display: none; }
    （原来写死 max-height:46vh，920px 高的屏幕上「设置/主题/语言」会被挤到
    折叠线以下，看起来像功能不存在） */
 .cp-nav {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   /* min-height:0 必须写：flex 项默认 min-height:auto，会拒绝收缩到内容高度以下，
      结果导航把自己撑出面板、设置项直接跑到屏幕外。 */
   min-height: 0;
@@ -222,32 +227,91 @@ body.panel-hidden .convpanel { display: none; }
 }
 .navgroup + .navgroup { margin-top: 2px; }
 .navgroup-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: var(--t-11);
   font-weight: 600;
   letter-spacing: .04em;
   color: var(--fg-3);
   padding: var(--s2) var(--s2) var(--s1);
+  cursor: pointer;
   user-select: none;
+  transition: color var(--d1) var(--ease);
 }
+.navgroup-h:hover { color: var(--fg-2); }
+/* 折叠箭头：原来这套规则只写在已摘除的 v5.css 里，删掉那层之后折叠功能就死了，
+   15 个入口把所有组全摊开，会话列表被压到两条。这里补回来。 */
+.navgroup-h::after {
+  content: '';
+  margin-left: auto;
+  width: 0; height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid currentColor;
+  opacity: .5;
+  transition: transform var(--d1) var(--ease);
+}
+.navgroup.collapsed .navgroup-h::after { transform: rotate(-90deg); }
+.cp-nav .navgroup.collapsed .tabitem { display: none; }
 
-/* 侧栏底部 */
+/* 侧栏底部：只放「运行中 / 通知 / 构建号 / 检查器」。
+   旧版 44px、两个 30px 方块、绝对定位角标压在图标上，87 条通知把铃铛整个盖住。
+   现在：48px 高、按钮变成「图标 + 数字」的胶囊，数字再也不会遮图标。 */
 .cp-foot {
   flex: 0 0 auto;
-  height: 44px;
+  height: 48px;
   display: flex;
   align-items: center;
-  gap: var(--s1);
-  padding: 0 var(--s2);
+  gap: 2px;
+  padding: 0 10px;
   border-top: 1px solid var(--line);
 }
 .cp-build {
   font-family: var(--fm);
-  font-size: 10.5px;
+  font-size: 10px;
   color: var(--fg-3);
   letter-spacing: .02em;
+  margin-left: 6px;
+  max-width: 74px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity var(--d1) var(--ease);
   user-select: text;
 }
+/* 构建号默认隐形：它对排障有用，对日常只是噪音。悬停底部才露出来。 */
+.cp-foot:hover .cp-build { opacity: 1; }
 .flexsp { flex: 1 1 auto; }
+
+/* 侧栏宽度拖拽条：压在右分界线上，7px 命中区（视觉只有 1px 亮线） */
+.sidegrip {
+  position: absolute;
+  top: 0; bottom: 0;
+  left: calc(var(--side-w) - 3px);
+  width: 7px;
+  z-index: 36;
+  cursor: col-resize;
+  touch-action: none;
+}
+.sidegrip::after {
+  content: '';
+  position: absolute;
+  top: 0; bottom: 0; left: 3px;
+  width: 1px;
+  background: transparent;
+  transition: background var(--d1) var(--ease);
+}
+.sidegrip:hover::after,
+.sidegrip.dragging::after { background: color-mix(in srgb, var(--brand) 70%, transparent); }
+.sidegrip:focus-visible { outline: none; }
+.sidegrip:focus-visible::after { background: var(--brand); }
+body.panel-hidden .sidegrip { display: none; }
+@media (max-width: 900px) { .sidegrip { display: none; } }
+
+body.nx-resizing-x, body.nx-resizing-x * { cursor: col-resize !important; user-select: none !important; }
+body.nx-resizing-y, body.nx-resizing-y * { cursor: row-resize !important; user-select: none !important; }
 
 /* ── 主区 ────────────────────────────────────────────────────────────── */
 .main {
@@ -267,6 +331,17 @@ body.panel-hidden .convpanel { display: none; }
   flex-direction: column;
 }
 .view.active { display: flex; }
+
+/* 对话列：聊天 + 贴底终端抽屉。
+   终端不再是 .main 的兄弟视图（那样两个 flex:1 会平分宽度，窄窗口下终端被挤成
+   一条十来字的竖条），而是这一列里高度固定的抽屉，宽度跟着正文列走。 */
+.chatstack {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 
 /* 顶栏 */
 .chathead {

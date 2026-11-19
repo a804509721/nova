@@ -187,7 +187,16 @@ select option { background: var(--surface); color: var(--fg); }
   min-height: 46px;
 }
 .convitem:hover { background: var(--surface-3); }
-.convitem.active { background: var(--surface-4); }
+/* 选中：淡青底 + 左侧色条，比整行变深灰更容易在长列表里定位 */
+.convitem.active { background: color-mix(in srgb, var(--brand) 10%, var(--surface-2)); }
+.convitem.active::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 8px; bottom: 8px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--brand);
+}
 .convitem.active .ct-t { color: var(--fg); font-weight: 600; }
 
 .convitem .ci-ico {
@@ -196,8 +205,9 @@ select option { background: var(--surface); color: var(--fg); }
   display: grid;
   place-items: center;
   border-radius: var(--r1);
-  color: var(--fg-3);
+  color: color-mix(in srgb, var(--c-talk) 70%, var(--fg-3));
 }
+.convitem.group .ci-ico { color: color-mix(in srgb, var(--c-ext) 70%, var(--fg-3)); }
 .convitem .ci-ico svg { width: 15px; height: 15px; }
 .convitem .ci-ico.is-run { color: var(--brand-ink); }
 .convitem .ci-ico.is-run svg { animation: nx-breathe 1.6s ease-in-out infinite; }
@@ -249,6 +259,7 @@ select option { background: var(--surface); color: var(--fg); }
 
 /* 侧栏导航项 */
 .cp-nav .tabitem {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -266,29 +277,84 @@ select option { background: var(--surface); color: var(--fg); }
   transition: background var(--d1) var(--ease), color var(--d1) var(--ease);
 }
 .cp-nav .tabitem:hover { background: var(--surface-3); color: var(--fg); }
+.cp-nav .tabitem svg { width: 16px; height: 16px; flex: 0 0 auto; opacity: .9; }
+.cp-nav .tabitem span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 分组色：五组各一个色相。只上「分组圆点 + 图标 + 选中底 + 左侧色条」，
+   不铺大面积背景 —— 15 个入口全彩会变成调色盘，这里是定位用的。 */
+.navgroup[data-group="对话"] { --nc: var(--c-talk); }
+.navgroup[data-group="内容"] { --nc: var(--c-content); }
+.navgroup[data-group="扩展"] { --nc: var(--c-ext); }
+.navgroup[data-group="运行"] { --nc: var(--c-run); }
+.navgroup[data-group="系统"] { --nc: var(--c-sys); }
+.navgroup .tabitem svg { color: var(--nc, var(--fg-2)); }
+.navgroup-h::before {
+  content: '';
+  display: inline-block;
+  width: 5px; height: 5px;
+  margin-right: 6px;
+  border-radius: var(--rf);
+  background: var(--nc, var(--fg-3));
+  opacity: .8;
+  vertical-align: 1px;
+}
 .cp-nav .tabitem.on {
-  background: var(--surface-4);
+  background: color-mix(in srgb, var(--nc, var(--brand)) 11%, var(--surface-2));
   color: var(--fg);
   font-weight: 600;
 }
-.cp-nav .tabitem svg { width: 16px; height: 16px; flex: 0 0 auto; opacity: .85; }
 .cp-nav .tabitem.on svg { opacity: 1; }
-.cp-nav .tabitem span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-nav .tabitem.on::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 7px; bottom: 7px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--nc, var(--brand));
+}
 
-/* 侧栏底部按钮 */
-.railitem {
+/* 侧栏底部按钮：图标 + 数字的胶囊。
+   旧版是 30px 方块 + position:absolute 角标：87 条通知的红点正好盖住铃铛，
+   数字和图标挤在同一像素区里，看起来像两行叠在一起。 */
+.cp-foot .railitem {
   position: relative;
-  display: grid;
-  place-items: center;
-  width: 30px; height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0 7px;
   border-radius: var(--r2);
   color: var(--fg-2);
   transition: background var(--d1) var(--ease), color var(--d1) var(--ease);
 }
-.railitem:hover { background: var(--surface-3); color: var(--fg); }
-.railitem svg { width: 16px; height: 16px; }
+.cp-foot .railitem:hover { background: var(--surface-3); color: var(--fg); }
+.cp-foot .railitem svg { width: 15px; height: 15px; flex: 0 0 auto; }
 
-/* 角标 */
+/* 角标：底部栏里的数字不再绝对定位，改成跟在图标右边的独立小块 */
+.cp-foot .badge {
+  position: static;
+  min-width: 0;
+  height: 16px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--rf);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.cp-foot .runbadge {
+  background: color-mix(in srgb, var(--brand) 16%, transparent);
+  color: var(--brand-ink);
+}
+
+/* 其它地方仍在用的绝对定位角标（通知面板里的未读数等） */
 .badge {
   position: absolute;
   top: 3px; right: 2px;
@@ -352,7 +418,7 @@ select option { background: var(--surface); color: var(--fg); }
 .cv-item:hover, .sp-item:hover { background: var(--surface-3); }
 
 /* 标签 / 胶囊 */
-.tag, .pill, .chip, .mtag, .svc-tag, .ct-tag, .devchip, .ti-badge, .runbadge {
+.tag, .pill, .chip, .mtag, .svc-tag, .ct-tag, .devchip, .ti-badge {
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -394,8 +460,8 @@ select option { background: var(--surface); color: var(--fg); }
   display: grid;
   place-items: center;
   border-radius: var(--r1);
-  background: var(--surface-3);
-  color: var(--fg-2);
+  background: color-mix(in srgb, var(--brand) 14%, var(--surface));
+  color: var(--brand-ink);
   font-size: 9.5px;
   font-weight: 700;
   line-height: 1;
@@ -633,8 +699,8 @@ select option { background: var(--surface); color: var(--fg); }
   transition: border-color var(--d1) var(--ease), box-shadow var(--d1) var(--ease);
 }
 .inputwrap:focus-within {
-  border-color: var(--fg-3);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--fg) 6%, transparent);
+  border-color: color-mix(in srgb, var(--brand) 55%, var(--line-strong));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 12%, transparent);
 }
 .inputwrap .iconbtn { width: 30px; height: 30px; }
 #q {

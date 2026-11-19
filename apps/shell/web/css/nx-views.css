@@ -591,36 +591,127 @@
 .svc-go:hover { background: var(--surface-3); }
 
 /* ════════════════════════════════════════════════════════════════════════════
-   10. 终端
+   10. 终端（贴底抽屉，可拖动改高度）
+   ----------------------------------------------------------------------------
+   以前它是 .main 下的一个 .view，和聊天并列 flex:1 —— 窗口一窄就各占一半，
+   终端只剩几十像素，日志和表格全断行，标题竖着排。现在它是 .chatstack 里的
+   固定高度抽屉：宽度恒等于正文列，高度由 --term-h 控制，顶边可拖。
    ═══════════════════════════════════════════════════════════════════════════ */
-#viewTerm { background: #1a1a1a; }
+.termdock {
+  display: none;
+  flex: 0 0 auto;
+  height: var(--term-h, 300px);
+  min-height: 132px;
+  flex-direction: column;
+  position: relative;
+  background: #0d1117;
+  border-top: 1px solid var(--line-strong);
+  box-shadow: 0 -10px 30px -22px rgba(0, 0, 0, .55);
+}
+.termdock.active { display: flex; }
+
+/* 拖动热区：压在顶边上，往上 3px 往下 4px，鼠标不用对准 1px 线 */
+.termgrip {
+  position: absolute;
+  top: -3px; left: 0; right: 0;
+  height: 7px;
+  z-index: 6;
+  cursor: row-resize;
+  touch-action: none;
+}
+.termgrip::after {
+  content: '';
+  position: absolute;
+  top: 3px; left: 0; right: 0;
+  height: 1px;
+  background: transparent;
+  transition: background var(--d1) var(--ease), box-shadow var(--d1) var(--ease);
+}
+.termgrip:hover::after,
+.termgrip.dragging::after {
+  background: var(--brand);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--brand) 60%, transparent);
+}
+
 .termbar {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: var(--s2);
-  height: 40px;
-  padding: 0 var(--s3);
-  border-bottom: 1px solid #2c2c2c;
-  background: #202020;
-  color: #d4d4d4;
+  height: 34px;
+  padding: 0 10px;
+  border-bottom: 1px solid #1c222b;
+  background: #12161c;
+  color: #c9d1d9;
   font-size: var(--t-12);
 }
-.termbar .termico { display: grid; place-items: center; opacity: .7; }
+.termbar .termico { display: grid; place-items: center; color: var(--brand); opacity: .85; }
 .termbar .termico svg { width: 14px; height: 14px; }
-.termtitle { font-weight: 500; }
-.termstatus { margin-left: auto; font-size: var(--t-11); opacity: .6; }
-.termbtn { color: #d4d4d4; }
-.termbtn:hover { background: #303030; color: #fff; }
-.termwrap { flex: 1 1 auto; min-height: 0; overflow: hidden; padding: var(--s2) var(--s3); }
+.termtitle {
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.termstatus {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  font-size: var(--t-11);
+  color: #8b949e;
+  white-space: nowrap;
+}
+.termstatus::before {
+  content: '';
+  width: 6px; height: 6px;
+  border-radius: var(--rf);
+  background: #6e7681;
+  transition: background var(--d1) var(--ease), box-shadow var(--d1) var(--ease);
+}
+.termstatus.live { color: #7ee7c7; }
+.termstatus.live::before { background: #2ed3ab; box-shadow: 0 0 0 3px rgba(46, 211, 171, .16); }
+.termstatus.err { color: #ff9b9b; }
+.termstatus.err::before { background: #ff6b6b; }
+
+.termbtn {
+  flex: 0 0 auto;
+  width: 24px; height: 24px;
+  display: grid; place-items: center;
+  border-radius: var(--r1);
+  color: #8b949e;
+  transition: background var(--d1) var(--ease), color var(--d1) var(--ease);
+}
+.termbtn svg { width: 13px; height: 13px; }
+.termbtn:hover { background: #1f2630; color: #f0f6fc; }
+
+.termwrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  padding: 6px 8px 4px 10px;
+  background: #0d1117;
+}
 #termHost { width: 100%; height: 100%; }
 
 /* ════════════════════════════════════════════════════════════════════════════
    11. 右侧运行面板
    ═══════════════════════════════════════════════════════════════════════════ */
-.rdcol {
+/* 右栏外壳：宽度归它，拖拽条挂在它左边缘（不随内部滚动）。 */
+.dockhost {
+  position: relative;
   flex: 0 0 var(--dock-w);
   width: var(--dock-w);
+  min-width: 0;
+  display: none;
+}
+body.dock-open .dockhost { display: flex; }
+
+.rdcol {
+  flex: 1 1 auto;
+  width: auto;
   min-width: 0;
   display: none;
   flex-direction: column;
@@ -631,6 +722,26 @@
   overflow-y: auto;
 }
 body.dock-open .rdcol { display: flex; }
+
+/* 右栏宽度拖拽条 */
+.dockgrip {
+  position: absolute;
+  top: 0; bottom: 0; left: -3px;
+  width: 7px;
+  z-index: 20;
+  cursor: col-resize;
+  touch-action: none;
+}
+.dockgrip::after {
+  content: '';
+  position: absolute;
+  top: 0; bottom: 0; left: 3px;
+  width: 1px;
+  background: transparent;
+  transition: background var(--d1) var(--ease);
+}
+.dockgrip:hover::after,
+.dockgrip.dragging::after { background: color-mix(in srgb, var(--brand) 70%, transparent); }
 .rdscroll { display: flex; flex-direction: column; gap: var(--s2); }
 
 .rdcard {
@@ -651,6 +762,10 @@ body.dock-open .rdcol { display: flex; }
 }
 .rdh-ico { display: grid; place-items: center; color: var(--fg-3); }
 .rdh-ico svg { width: 13px; height: 13px; }
+/* 三张卡各一个色相：计划=蓝、命令=紫、改动=橙。和左侧导航的语义色对齐 */
+.rd-card-plan .rdh-ico { color: var(--c-content); }
+.rd-card-cmd .rdh-ico { color: var(--c-ext); }
+.rd-card-diff .rdh-ico { color: var(--c-run); }
 .rdh-t { font-size: var(--t-12); font-weight: 600; color: var(--fg); }
 .rdh-n {
   font-size: var(--t-11);
@@ -1045,8 +1160,9 @@ body.ins-open .nx-inspector { display: flex; }
   width: 44px;
   height: 44px;
   border-radius: var(--r4);
-  background: var(--ink);
-  color: var(--ink-inv);
+  background: linear-gradient(135deg, #10c9a6 0%, #0f8fc4 100%);
+  color: #fff;
+  box-shadow: 0 6px 18px -8px rgba(15, 143, 196, .55);
 }
 .nx-es-mark .ix { width: 22px; height: 22px; stroke-width: 1.5; vertical-align: 0; }
 
@@ -1089,14 +1205,17 @@ body.ins-open .nx-inspector { display: flex; }
   padding: var(--s3) var(--s5) var(--s3) var(--s3);
   border: 1px solid var(--line);
   border-radius: var(--r3);
-  background: var(--surface-1);
+  background: var(--surface);   /* 原来写的是 --surface-1，这个令牌不存在，卡片底色一直是透明的 */
   font: inherit;
   color: inherit;
   text-align: left;
   cursor: pointer;
   transition: border-color var(--d1) var(--ease), background var(--d1) var(--ease);
 }
-.nx-es-card:hover { border-color: var(--line-strong); background: var(--surface-2); }
+.nx-es-card:hover {
+  border-color: color-mix(in srgb, var(--brand) 38%, var(--line-strong));
+  background: var(--surface);
+}
 .nx-es-card:active { transform: none; }
 
 .nx-es-ico {
@@ -1106,9 +1225,13 @@ body.ins-open .nx-inspector { display: flex; }
   width: 30px;
   height: 30px;
   border-radius: var(--r2);
-  background: var(--surface-3);
-  color: var(--fg-2);
+  background: color-mix(in srgb, var(--c-talk) 12%, transparent);
+  color: var(--c-talk);
 }
+/* 四张起点卡各给一个色相：一屏之内只有这四处有颜色，等于"四个方向"的视觉索引 */
+.nx-es-card:nth-child(2) .nx-es-ico { background: color-mix(in srgb, var(--c-content) 12%, transparent); color: var(--c-content); }
+.nx-es-card:nth-child(3) .nx-es-ico { background: color-mix(in srgb, var(--c-ext) 12%, transparent); color: var(--c-ext); }
+.nx-es-card:nth-child(4) .nx-es-ico { background: color-mix(in srgb, var(--c-run) 14%, transparent); color: var(--c-run); }
 .nx-es-ico .ix { width: 16px; height: 16px; vertical-align: 0; }
 
 .nx-es-t {
