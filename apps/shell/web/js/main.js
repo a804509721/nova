@@ -100,6 +100,13 @@ function init(){
   const setCollapsed = (groupName, collapsed) => {
     const grp = [...document.querySelectorAll('.cp-nav .navgroup')].find(g => g.dataset.group === groupName);
     if (!grp) return;
+    // 手风琴：展开一组就收起其余组。否则点几下「内容 + 运行 + 扩展」全开着，
+    // 导航长到 450px 又把会话列表挤没了（现场复现过），系统组还得滚动才看得见。
+    if (!collapsed) {
+      document.querySelectorAll('.cp-nav .navgroup').forEach(g => {
+        if (g !== grp) g.classList.add('collapsed');
+      });
+    }
     grp.classList.toggle('collapsed', !!collapsed);
     saveNavState();
   };
@@ -119,6 +126,13 @@ function init(){
     document.querySelectorAll('.cp-nav .navgroup').forEach(g => {
       g.classList.toggle('collapsed', collapsed.includes(g.dataset.group));
     });
+    // 手风琴兜底：旧版本存下来的状态可能有多组同时展开（那时是加法不是覆盖）
+    const open = [...document.querySelectorAll('.cp-nav .navgroup:not(.collapsed)')];
+    if (open.length > 1) {
+      const keep = groupOfView(activeView || 'Chat');
+      open.forEach(g => { if (g.dataset.group !== keep) g.classList.add('collapsed'); });
+      saveNavState();
+    }
   };
   applyNavState('Chat');
   document.querySelectorAll('.cp-nav .navgroup-h').forEach(h => {
