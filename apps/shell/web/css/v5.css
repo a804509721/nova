@@ -2049,3 +2049,7 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 #convPanel .cp-nav .tabitem{height:24px;gap:7px;padding:0 8px}
 #convPanel .cp-nav .tabitem svg{width:14px;height:14px}
 #convPanel .cp-nav .tabitem span{font-size:12.5px}
+
+/* 记忆页：来源标签（USER.md / 手动添加），只读条目不显示删除 */
+.mem-src{font-size:10.5px;font-weight:700;padding:1px 6px;border-radius:5px;
+  background:rgba(148,163,184,.16);color:var(--muted2);white-space:nowrap}

@@ -24,7 +24,8 @@ function renderMemory(list){
       <div class="mem-text">${esc(m.text)}</div>
       <div class="mem-meta">
         <span class="mem-at">${esc(new Date(m.at).toLocaleString())}</span>
-        <button class="mem-del" data-del="${esc(m.id)}">✕ 删除</button>
+        ${m.source ? `<span class="mem-src" title="${esc(m.file || '')}">${esc(m.source)}</span>` : ''}
+        ${m.readonly ? '<span class="mem-src">只读</span>' : `<button class="mem-del" data-del="${esc(m.id)}">✕ 删除</button>`}
       </div>
     </div>
   `).join('');
