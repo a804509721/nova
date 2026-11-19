@@ -159,6 +159,9 @@ class TokenUsage:
     input_tokens: int = 0
     output_tokens: int = 0
     cached_tokens: int = 0
+    # 网关回传的**实付金额**（人民币）。中转站会在响应里给 cost_cny，
+    # 已经算进缓存折扣和峰谷价，比本地价目表估的准得多。
+    billed_cost: float = 0.0
 
     @property
     def total_tokens(self) -> int:
@@ -178,13 +181,23 @@ class TokenUsage:
             or 0
         )
         self.cached_tokens += cached
+        # 实付金额：有的网关放 cost_cny，有的放 cost。没有就保持 0，不猜。
+        try:
+            raw = usage.get("cost_cny")
+            if raw is None:
+                raw = usage.get("cost")
+            if raw is not None:
+                self.billed_cost += float(raw)
+        except (TypeError, ValueError):
+            pass
 
-    def summary(self) -> dict[str, int]:
+    def summary(self) -> dict:
         return {
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
             "cached_tokens": self.cached_tokens,
             "total_tokens": self.total_tokens,
+            "billed_cost": round(self.billed_cost, 6),
         }
 
 
@@ -778,6 +791,11 @@ class AgentRunLoop:
         现在单价从 cost_tracker 取；价目表里没有的模型走同族兜底，
         并置 cost_estimated=True，账本明确区分"实价"与"估算"。
         """
+        # 网关给了实付金额就用它：那里面已经包含缓存折扣、峰谷价、渠道倍率，
+        # 本地价目表永远猜不准（当前这个中转站峰谷差一倍）。
+        if self.usage.billed_cost > 0:
+            return round(self.usage.billed_cost, 6)
+
         from nova_kernel.core.cost_tracker import _lookup_pricing
 
         price = self._model_pricing
@@ -798,7 +816,9 @@ class AgentRunLoop:
         return {
             "estimated_cost": self.estimate_cost(),
             "price_known": bool(self.price_known),
-            "cost_estimated": bool(self.cost_estimated),
+            "cost_estimated": bool(self.cost_estimated and self.usage.billed_cost <= 0),
+            "cost_billed": round(self.usage.billed_cost, 6),
+            "cost_currency": "CNY" if self.usage.billed_cost > 0 else "USD",
         }
 
     # ------------------------------------------------------------------

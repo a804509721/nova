@@ -77,6 +77,25 @@ def _match_known_model(model_id: str) -> dict[str, Any] | None:
     return None
 
 
+def _billed_usage(data: dict[str, Any]) -> dict[str, Any]:
+    """把网关回的实付金额并进 usage，供上游直接累加。
+
+    中转站/网关（tokenrhythm 这类）会在响应顶层给 cost_cny，且已经算好
+    缓存折扣和峰谷价——比本地价目表估得准。缺了就原样透传，不编造。
+    """
+    usage = data.get("usage") or {}
+    cost = data.get("cost_cny")
+    if cost is None:
+        cost = data.get("cost")
+    if cost is not None and "cost_cny" not in usage:
+        try:
+            usage = dict(usage)
+            usage["cost_cny"] = float(cost)
+        except (TypeError, ValueError):
+            pass
+    return usage
+
+
 class OpenAIProvider(Provider):
     """
     Provider for any OpenAI-compatible chat completions API.
@@ -411,7 +430,7 @@ class OpenAIProvider(Provider):
         content = msg_data.get("content") or ""
 
         # --- Usage ---
-        usage = data.get("usage", {})
+        usage = _billed_usage(data)
 
         result = Message(
             role=Role.ASSISTANT,
@@ -500,9 +519,9 @@ class OpenAIProvider(Provider):
                         choices = data.get("choices", [])
                         if not choices:
                             # No choices (e.g., usage-only chunk before [DONE])
-                            if data.get("usage"):
+                            if data.get("usage") or data.get("cost_cny") is not None:
                                 chunk = StreamChunk()
-                                chunk.usage = data["usage"]
+                                chunk.usage = _billed_usage(data)
                                 yield chunk
                             continue
                         choice = choices[0]
@@ -554,8 +573,8 @@ class OpenAIProvider(Provider):
                             tool_calls_buf = {}
 
                         # --- Usage (usually in the last chunk) ---
-                        if data.get("usage"):
-                            chunk.usage = data["usage"]
+                        if data.get("usage") or data.get("cost_cny") is not None:
+                            chunk.usage = _billed_usage(data)
 
                         if chunk.delta or chunk.reasoning_delta or chunk.tool_calls or chunk.usage:
                             content_yielded = True

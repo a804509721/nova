@@ -77,7 +77,7 @@ export function renderUsage() {
       <div class="us-card"><b>${kk(t.out)}</b><span>输出 token</span></div>
       <div class="us-card"><b>${secs(t.avgLatencyMs)}</b><span>平均耗时</span></div>
       <div class="us-card"><b>${hit}</b><span>缓存命中率</span></div>
-      <div class="us-card"><b>${cost ? cost.toFixed(4) : '—'}</b><span>估算成本</span></div>
+      <div class="us-card"><b>${cost ? '¥' + cost.toFixed(2) : '—'}</b><span>实际成本</span></div>
     </div>`;
   const byDay = days.length
     ? days.map(bar).join('')

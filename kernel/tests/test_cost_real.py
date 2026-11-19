@@ -53,11 +53,28 @@ class CostAccountingTest(unittest.TestCase):
 
         self.assertEqual(
             set(info.keys()),
-            {"estimated_cost", "price_known", "cost_estimated"},
+            {"estimated_cost", "price_known", "cost_estimated",
+             "cost_billed", "cost_currency"},
         )
         self.assertIsInstance(info["estimated_cost"], float)
         self.assertIsInstance(info["price_known"], bool)
         self.assertIsInstance(info["cost_estimated"], bool)
+        # 没拿到网关实付金额时，金额口径仍是本地价目表的美元估算
+        self.assertEqual(info["cost_currency"], "USD")
+        self.assertEqual(info["cost_billed"], 0.0)
+
+    def test_billed_cost_wins_over_estimate(self):
+        """网关给了 cost_cny 就用实付：缓存折扣、峰谷价本地算不出来。"""
+        loop = _make_loop()
+        loop.set_model_pricing("gpt-4o-mini")
+        loop.usage.update({"prompt_tokens": 2_000_000, "completion_tokens": 20_000,
+                           "cost_cny": 0.9123})
+        info = loop.get_cost_info()
+        self.assertAlmostEqual(info["estimated_cost"], 0.9123, places=6)
+        self.assertAlmostEqual(info["cost_billed"], 0.9123, places=6)
+        self.assertEqual(info["cost_currency"], "CNY")
+        # 实付金额已经在网关侧算好，不该再标成"估算"
+        self.assertFalse(info["cost_estimated"])
 
     def test_cost_is_not_always_zero(self):
         """回归护栏：只要 token 不为零，金额就不该是 0（这正是原来的病）。"""

@@ -522,6 +522,10 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
                 cachedTokens: Number(u.cached_tokens) || 0,
                 totalTokens: Number(u.total_tokens) || 0,
                 cost: Number(u.estimated_cost) || 0,
+                // 网关回了实付金额就是人民币且非估算；否则是本地价目表的美元估算。
+                // 不带这个标记，面板上的数字到底能不能信就分不清。
+                costCurrency: u.cost_currency || 'USD',
+                costBilled: u.cost_billed || 0,
                 latencyMs: Date.now() - started,
                 model: (mc && mc.model) || null,
                 source: 'kernel', runId: handle.streamId || null,
