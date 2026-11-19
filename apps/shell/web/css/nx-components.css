@@ -986,16 +986,20 @@ select option { background: var(--surface); color: var(--fg); }
 .qb-a { display: flex; gap: 3px; }
 .qb-s { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* 媒体预览 */
-.imgpreview {
-  position: fixed;
-  inset: 0;
-  z-index: 130;
+/* 待发送媒体行（#imgPreview / #vidPreview）—————————————————————
+   和 #filePreview 之前犯的是同一个错：挂的是「全屏 78% 黑遮罩」的规则，于是
+   粘贴一张截图 = 整个窗口变黑，64px 缩略图孤零零飘在正中间。用户看到的就是
+   "粘贴图片有问题"。这里统一成输入框上方一行，和 .filepreview 共用布局。
+   （真正的全屏看图走 openModal，不再需要 .imgpreview 这个类。） */
+.attachpreview {
+  flex: 0 0 auto;
   display: none;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  padding: var(--s6);
-  background: rgba(0, 0, 0, .78);
+  gap: var(--s2);
+  padding: 8px max(20px, calc((100% - var(--col-w)) / 2));
+  border-top: 1px solid var(--line-soft);
+  background: var(--surface);
 }
 
 /* 待发送文件行（#filePreview）———————————————————————————————
@@ -1077,4 +1081,13 @@ select option { background: var(--surface); color: var(--fg); }
 .dropmask b { font-size: var(--t-16); font-weight: 600; color: var(--fg); }
 .dropmask span { font-size: var(--t-12); color: var(--fg-3); }
 @keyframes dm-in { from { opacity: 0; transform: translateY(6px) scale(.98); } }
-.imgpreview img, .imgpreview video { max-width: 92vw; max-height: 88vh; border-radius: var(--r3); }
+/* 内联图表：模型用 ```svg 围栏画出的图直接长在气泡里 */
+.mdsvg {
+  margin: var(--s3) 0;
+  padding: var(--s3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r3);
+  background: var(--surface);
+  overflow: auto;
+}
+.mdsvg svg { display: block; width: 100%; height: auto; margin: 0 auto; }

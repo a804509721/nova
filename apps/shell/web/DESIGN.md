@@ -212,6 +212,10 @@ nx-views.css       页面：各视图布局、右栏、检查器
 待发送行 `#filePreview` 是输入框上方的一行 chip。**它以前和 `.imgpreview` 共用
 "全屏 78% 黑遮罩"的样式**，一选文件整屏变黑——现在拆开了，不要合并回去。
 
+`#imgPreview` / `#vidPreview` 犯过同一个错（2026-11-19 修）：粘贴一张截图整屏变黑，
+64px 缩略图飘在正中间。三者现在统一走 `.filepreview` / `.attachpreview` 这一行布局。
+**`.imgpreview` 这个类已经没人用了**，全屏看图走 `openModal`，不要再挂回去。
+
 ## 12. 分隔条（三处）
 
 | 分隔条 | 变量 | 范围 | 记忆键 |
@@ -258,6 +262,28 @@ nx-views.css       页面：各视图布局、右栏、检查器
 3. 顺着第 1 条：中文文件名在 Windows 下落盘会 ASCII 化成 `file.xxx`
    （原中文名仍存在索引的 `name` 字段里，界面显示不受影响），否则路径进了
    GBK 代码页的 `cmd` 就是乱码。
+
+## 14. 气泡里的图（```svg 围栏）
+
+模型写一个内容以 `<svg` 开头的 ```svg 围栏，前端就把它画成真图，而不是代码块。
+
+| 环节 | 位置 | 规则 |
+|---|---|---|
+| 识别 | `chat.js` `enhanceMdDom()` | 只认 `pre > code.language-svg` 这一种；其余 HTML 一律转义 |
+| 清洗 | `sanitizeSvg()` | 剔除 script / foreignObject / iframe / object / embed / animate(`set`) / 所有 `on*` / `javascript:` 链接 |
+| 样式隔离 | 同上 | `<style>` 保留，但每条规则加 `svg.nxsvg-xxxx` 前缀——不隔离的话一条 `text{fill:red}` 会把整个界面染红 |
+| 尺寸 | 同上 + `.mdsvg` | 去掉固定 width/height；`max-width = clamp(viewBox 宽, 320, 900)`，小图不拉伸、泳道图吃满气泡 |
+
+**两条渲染路径都要调 `enhanceMdDom()`**：`paintStream()`（流式，110ms 节流）和
+`renderMarkdown()`（收尾 / 历史回放）。只做后者的话，表现是"流式时是代码块，
+输出完才突然变图"。
+
+**为什么不直接放开原始 HTML**：`marked` 的 `renderer.html` 被改成一律转义，这是安全
+底线（防止模型输出 `<div onclick=...>`）。画图只走围栏这一条受控通道。
+
+提示词侧各有一份说明：`apps/shell/src/persona.js`（纯对话路径）和
+`kernel/nova_kernel/core/prompt_builder.py`（agent 路径）。改渲染规则要同步改这两处，
+否则模型不知道有这个语法。
 
 ## 9. 已知待决问题（需要产品决策，不要自行改）
 

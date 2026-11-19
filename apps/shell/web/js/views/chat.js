@@ -436,6 +436,7 @@ function paintStream(el){
   catch { el.textContent = buf; el.style.whiteSpace = 'pre-wrap'; return; }
   el.innerHTML = html;
   el.style.whiteSpace = 'normal';
+  enhanceMdDom(el);
   const tail = buf.slice(cut);
   if (tail) {
     const s = document.createElement('span');
@@ -450,6 +451,74 @@ export function streamRender(el, buf){
   SRC.set(el, buf == null ? '' : String(buf));
   if (TIMERS.has(el)) return; // 节流：同一气泡 110ms 内只重绘一次
   TIMERS.set(el, setTimeout(() => { TIMERS.delete(el); try { paintStream(el); } catch (e) {} }, 110));
+}
+
+/* ===== 内联图表：```svg 围栏直接画成图 =====
+   marked 的 html renderer 被我们改成了「一律转义」，所以模型吐任何原始 HTML
+   都只会显示成源码——这是安全上必须保留的。但"在对话里画图"确实需要一条
+   受控通道，于是只认 ```svg 这一个围栏：解析出来的节点逐个过白名单，
+   script / foreignObject / iframe / on* 事件 / javascript: 链接全部剔除，
+   剩下的才 importNode 进气泡。 */
+const SVG_BAD_TAGS = new Set(['script','foreignobject','iframe','object','embed','audio','video','animate','set']);
+
+function sanitizeSvg(src){
+  const txt = String(src || '').trim();
+  if (!/^<svg[\s>]/i.test(txt)) return null;
+  let doc;
+  try { doc = new DOMParser().parseFromString(txt, 'text/html'); } catch { return null; }
+  const svg = doc.body && doc.body.querySelector('svg');
+  if (!svg) return null;
+  svg.querySelectorAll('*').forEach(n => {
+    if (SVG_BAD_TAGS.has(n.tagName.toLowerCase())) { n.remove(); return; }
+    for (const a of Array.from(n.attributes)) {
+      const k = a.name.toLowerCase();
+      if (k.startsWith('on')) n.removeAttribute(a.name);
+      else if ((k === 'href' || k === 'xlink:href') && /^\s*(javascript|data:text\/html)/i.test(a.value)) n.removeAttribute(a.name);
+      else if (k === 'style' && /javascript:|expression\s*\(/i.test(a.value)) n.removeAttribute(a.name);
+    }
+  });
+  // <style> 不能整块丢掉（那样模型画的配色全没了），但也不能原样插进页面——
+  // SVG 里的选择器内联后是**全局**的，一条 text{fill:red} 会把整个界面染红。
+  // 于是给根节点发一个一次性 class，把每条规则都前缀化成只有本图后代命中。
+  const badge = 'nxsvg-' + Math.random().toString(36).slice(2, 8);
+  svg.setAttribute('class', ((svg.getAttribute('class') || '') + ' ' + badge).trim());
+  svg.querySelectorAll('style').forEach(st => {
+    const scoped = String(st.textContent || '').split('}').map(rule => {
+      const i = rule.indexOf('{');
+      if (i < 0) return '';
+      const head = rule.slice(0, i).trim();
+      const body = rule.slice(i + 1);
+      if (!head || head.startsWith('@')) return '';
+      const sel = head.split(',').map(s => s.trim()).filter(Boolean)
+        .map(s => (/^svg$/i.test(s) ? 'svg.' + badge : 'svg.' + badge + ' ' + s)).join(', ');
+      return sel + '{' + body + '}';
+    }).join('\n');
+    st.textContent = scoped;
+  });
+
+  const node = document.importNode(svg, true);
+  // 固定像素宽高会让小图被裁、大图撑破版面；改成按 viewBox 宽自适应上限，
+  // 小图标不会被拉到满屏，泳道图这类宽图仍然吃满气泡宽度。
+  node.removeAttribute('width');
+  node.removeAttribute('height');
+  const vb = String(node.getAttribute('viewBox') || '').trim().split(/[\s,]+/);
+  const vbW = parseFloat(vb[2] || '0');
+  if (vbW > 0) node.style.maxWidth = Math.round(Math.max(320, Math.min(vbW, 900))) + 'px';
+  if (!node.getAttribute('preserveAspectRatio')) node.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+  const box = document.createElement('div');
+  box.className = 'mdsvg';
+  box.appendChild(node);
+  return box;
+}
+
+function enhanceMdDom(root){
+  if (!root || !root.querySelectorAll) return;
+  root.querySelectorAll('pre > code').forEach(code => {
+    if (!/\blanguage-(svg|svgxml)\b/.test(code.className || '')) return;
+    const box = sanitizeSvg(code.textContent || '');
+    const pre = code.parentElement;
+    if (box && pre && pre.parentElement) pre.replaceWith(box);
+  });
 }
 
 /* ===== Markdown 渲染（整段解析：流结束 / 历史回放） ===== */
@@ -487,6 +556,7 @@ export function renderMarkdown(el, srcOpt){
   // 防御：再次整体转义残留的 <script> / on* 事件（marked + renderer.html 已拦截原始 HTML，双保险）
   const wrap = document.createElement("div");
   wrap.innerHTML = html;
+  enhanceMdDom(wrap);   // ```svg 围栏 → 真图（必须在 hljs 之前，替换掉就不再是 code）
   // 视频链接 → 原生播放器（mp4/webm/ogg/mov）
   wrap.querySelectorAll("a").forEach(a => {
     const href = (a.getAttribute("href") || "").trim();
@@ -841,8 +911,12 @@ export function renderImgPreview(){
   if(!state.pendingImages.length){c.style.display='none';c.innerHTML='';return;}
   c.style.display='flex';
   c.innerHTML=state.pendingImages.map((img,i)=>
-    `<div class="imgthumb"><img alt="" src="${img.dataUrl}"><button type="button" class="imgx" data-rm="${i}" title="移除">✕</button></div>`
+    `<div class="imgthumb"><img alt="" src="${img.dataUrl}" title="点击看大图"><button type="button" class="imgx" data-rm="${i}" title="移除">✕</button></div>`
   ).join('');
+  c.querySelectorAll('.imgthumb img').forEach(im=>{
+    im.style.cursor='zoom-in';
+    im.onclick=()=>zoomMedia(im.getAttribute('src'));
+  });
   c.querySelectorAll('.imgx').forEach(b=>{
     b.onclick=()=>{
       const i=parseInt(b.dataset.rm,10);
