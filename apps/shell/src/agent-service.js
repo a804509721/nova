@@ -209,20 +209,23 @@ module.exports = function createAgentService({ config, store, models, skills, ut
       const identBlock = identityText({ workspace: currentProjectDir(), home: os.homedir() });
       if (identBlock) out = identBlock + '\n\n' + out;
     } catch {}
-    // 跨会话记忆：用户在记忆库里存的常驻信息，随每轮注入（上限 20 条，防 prompt 膨胀）
+    // 跨会话记忆：用户在记忆库里存的常驻信息（上限 10 条 / 每条 200 字）。
+    // 原来是 20 条 × 300 字，按中文 2 token/字算就是 1.2 万 token，每轮都要付一遍。
     try {
-      const mems = (store.listMemory() || []).slice(0, 20).map(m => String(m.text || '').trim()).filter(Boolean);
-      if (mems.length) out = `【长期记忆】以下是用户长期保存的常驻信息，请始终遵守：\n${mems.map(t => '- ' + t.slice(0, 300)).join('\n')}\n\n${out}`;
+      const mems = (store.listMemory() || []).slice(0, 10).map(m => String(m.text || '').trim()).filter(Boolean);
+      if (mems.length) out = `【长期记忆】以下是用户长期保存的常驻信息，请始终遵守：\n${mems.map(t => '- ' + t.slice(0, 200)).join('\n')}\n\n${out}`;
     } catch {}
     const c = store.getConversation(convId);
     if (!c || !c.messages || !c.messages.length) return out;
     const prior = c.messages.slice(0, -1); // 排除最后一条（本次用户输入，prompt 已含）
     if (!prior.length) return out;
-    const hist = prior.filter(m => (m.role === 'user' || m.role === 'assistant') && m.content).slice(-20);
+    // 群聊上下文只给"多 agent 同场"的路径用（discuss / relay）：那时候别的 agent 说过什么
+    // 只活在外壳的历史里。长度收紧到 8 条 × 800 字——20 条 × 1500 字是 3 万字符，约 6 万 token。
+    const hist = prior.filter(m => (m.role === 'user' || m.role === 'assistant') && m.content).slice(-8);
     if (!hist.length) return out;
     const ctx = hist.map(m => {
       const who = m.model || (m.role === 'user' ? '用户' : 'agent');
-      return `【${who}】${String(m.content).slice(0, 1500)}`;
+      return `【${who}】${String(m.content).slice(0, 800)}`;
     }).join('\n\n');
     return `【群聊上下文】以下是本会话之前的对话（含其他 agent 的产出，供参考，不要复述已完成内容）：\n${ctx}\n\n【本轮你的任务】\n${out}`;
   }
@@ -649,8 +652,10 @@ function startRun(ws, modelCfg, prompt, convId, images) {
     emitRun('run.start', convId, { runId, model: modelCfg.id, mode: 'agent', prompt: String(prompt || '').slice(0, 120) });
     // 决策轨迹：这一轮做了什么、按什么顺序、哪步失败了，落成可回放的文件
     const trace = traceStore.createTrace({ convId, runId, model: modelCfg.id, prompt });
-    // 所有执行器统一走静态历史注入（nova-kernel 自己不跨进程保留对话记忆）
-    const sendPrompt = buildContext(convId, prompt);
+    // 历史注入：nova-kernel 走 ACP session resume（内核 sessions.db 里存着全量历史），
+    // 外壳再塞一份【群聊上下文】= 同一段历史计两次费，而且它排在最前面，会把前缀缓存冲掉。
+    // 默认不注入；万一某个执行器真的不保留历史，用 NOVA_CONTEXT_INJECT=1 开回来。
+    const sendPrompt = process.env.NOVA_CONTEXT_INJECT === '1' ? buildContext(convId, prompt) : prompt;
     store.setConversationStatus(convId, 'running');
     safeSend(ws, { type: 'start', mode: 'agent', model: modelCfg.id, convId });
     let full = '';

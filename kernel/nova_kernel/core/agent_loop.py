@@ -308,7 +308,17 @@ class AgentRunLoop:
 
         # Event callback for real-time UI updates (tool calls, results, etc.)
         self._on_event: Optional[Callable[[str, dict], Awaitable[None]]] = None
-        self._compact_threshold: float = 0.80
+        # 压缩阈值：窗口的 55%。原来 0.80 的教训——外壳把 contextWindow 配成 100 万时，
+        # 触发线就成了 80 万 token，比真实会话（线上实测最长 35 万）还大，压缩器永远
+        # 轮不到干活，于是每步都带全量历史重发，单 run 输入跑到千万级。
+        self._compact_threshold: float = 0.55
+        # 软上限：不管外壳把窗口配多大，单次请求携带的上下文都不超过这个数。
+        # 窗口是"模型能吃多少"，不是"我们该喂多少"——喂多少都是按 token 计费的。
+        # 0 表示关闭（回到纯按窗口比例的老行为）。
+        try:
+            self._soft_token_cap: int = int(os.environ.get("NOVA_CONTEXT_SOFT_CAP", "120000"))
+        except (TypeError, ValueError):
+            self._soft_token_cap = 120000
         # 上下文预算必须由外壳按模型的真实窗口下发。写死 128000 的后果：
         # 挂 16K 的本地模型（llama.cpp）时压缩永远不会触发，请求超窗后
         # 被服务端静默截断 —— 模型丢掉开头的系统提示，却以为自己还记得。
@@ -596,8 +606,9 @@ class AgentRunLoop:
 
         开关走环境变量，方便出问题时一键关掉：
           NOVA_TOOL_PRUNE=0            关掉
-          NOVA_TOOL_KEEP_RECENT=8      最近 8 条工具结果保留原文
+          NOVA_TOOL_KEEP_RECENT=8      最近 8 条工具结果保留原文（超预算会再收）
           NOVA_TOOL_PRUNE_CHARS=400    折叠时保留开头多少字
+          NOVA_TOOL_PRUNE_BUDGET=200000 上下文超这个估算值就再收一档
         """
         if os.environ.get("NOVA_TOOL_PRUNE", "1") == "0":
             return 0
@@ -1361,7 +1372,12 @@ class AgentRunLoop:
             )
         estimated_tokens = self._context_compressor.estimate_messages_tokens(self.messages)
 
-        if estimated_tokens < self._context_length * self._compact_threshold:
+        # 触发线 = min(窗口 × 阈值, 软上限)。软上限是这次修的重点：模型能吃 1M
+        # 不代表每步就该发 1M，长期挂着 30 万 token 的历史跑，每一步都在按量付费。
+        trigger = int(self._context_length * self._compact_threshold)
+        if self._soft_token_cap > 0:
+            trigger = min(trigger, self._soft_token_cap)
+        if estimated_tokens < trigger:
             return
 
         try:
