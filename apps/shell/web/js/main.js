@@ -89,6 +89,45 @@ function init(){
   if (_pairBtn) _pairBtn.onclick = () => openPairing();
   // 配对手机：无 data-v，不走导航代理，单独绑（否则按钮点了没反应）
 
+  // 导航分组折叠：默认只展开「当前视图所在的组」，其余收起——
+  // 17 个导航项全摊开会把会话列表压到只剩一条（2026-11-19 现场：用户只看到一个对话）。
+  const NAV_COLLAPSE_KEY = 'nova.navCollapsed';
+  const groupOfView = (view) => {
+    const btn = document.querySelector('.cp-nav .tabitem[data-v="' + view + '"]');
+    const grp = btn && btn.closest('.navgroup');
+    return grp ? grp.dataset.group : null;
+  };
+  const setCollapsed = (groupName, collapsed) => {
+    const grp = [...document.querySelectorAll('.cp-nav .navgroup')].find(g => g.dataset.group === groupName);
+    if (!grp) return;
+    grp.classList.toggle('collapsed', !!collapsed);
+    saveNavState();
+  };
+  const saveNavState = () => {
+    const collapsed = [...document.querySelectorAll('.cp-nav .navgroup.collapsed')].map(g => g.dataset.group);
+    try { localStorage.setItem(NAV_COLLAPSE_KEY, JSON.stringify(collapsed)); } catch {}
+  };
+  const applyNavState = (activeView) => {
+    let collapsed = null;
+    try { collapsed = JSON.parse(localStorage.getItem(NAV_COLLAPSE_KEY) || 'null'); } catch {}
+    if (!Array.isArray(collapsed)) {
+      // 首次：只留当前视图那一组，别的一组都收起
+      const keep = groupOfView(activeView || 'Chat');
+      collapsed = [...document.querySelectorAll('.cp-nav .navgroup')]
+        .map(g => g.dataset.group).filter(g => g !== keep);
+    }
+    document.querySelectorAll('.cp-nav .navgroup').forEach(g => {
+      g.classList.toggle('collapsed', collapsed.includes(g.dataset.group));
+    });
+  };
+  applyNavState('Chat');
+  document.querySelectorAll('.cp-nav .navgroup-h').forEach(h => {
+    h.addEventListener('click', () => {
+      const grp = h.closest('.navgroup');
+      setCollapsed(grp.dataset.group, !grp.classList.contains('collapsed'));
+    });
+  });
+
   const _nav = document.querySelector('.cp-nav');
   if (_nav) {
     _nav.addEventListener('click', (e) => {
@@ -98,6 +137,8 @@ function init(){
       switchView(view);
       const init = VIEW_INIT[view];
       if (init) { try { init(); } catch (err) { console.error('[nav] ' + view + ' 初始化失败:', err); } }
+      const g = groupOfView(view);
+      if (g) setCollapsed(g, false);
       if (getLang() !== 'zh-CN') setTimeout(() => applyI18n(document.body), 0);
     });
   }
