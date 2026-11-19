@@ -23,6 +23,38 @@ from nova_kernel.core.memory import MemoryManager
 
 logger = logging.getLogger(__name__)
 
+# 装配体量采样：默认 WARNING 级别，info 看不见，所以每 8 次打一条 warning。
+# 目的是回答"每轮发的 6 万 token 到底是谁"，而不是再靠猜。
+_ASSEMBLY_SAMPLES = {"n": 0}
+
+
+def _log_assembly(parts: dict[str, str], system_prompt: str, messages: list[Message]) -> None:
+    try:
+        _ASSEMBLY_SAMPLES["n"] += 1
+        if _ASSEMBLY_SAMPLES["n"] % 8 != 1:
+            return
+        msgs_chars = 0
+        for m in messages:
+            c = getattr(m, "content", "")
+            if isinstance(c, str):
+                msgs_chars += len(c)
+            elif isinstance(c, list):
+                for p in c:
+                    if isinstance(p, dict) and isinstance(p.get("text"), str):
+                        msgs_chars += len(p["text"])
+            for tc in (getattr(m, "tool_calls", None) or []):
+                args = getattr(tc, "arguments", None)
+                if isinstance(args, str):
+                    msgs_chars += len(args)
+        logger.warning(
+            "[ctx] system=%d (stable=%d context=%d volatile=%d) msgs=%d 条数=%d 合计=%d 字符",
+            len(system_prompt), len(parts.get("stable", "")), len(parts.get("context", "")),
+            len(parts.get("volatile", "")), msgs_chars, len(messages),
+            len(system_prompt) + msgs_chars,
+        )
+    except Exception:  # 诊断不该成为新的故障点
+        pass
+
 
 class PromptBuilder:
     """Builds the complete prompt for each model call.
@@ -156,6 +188,7 @@ class PromptBuilder:
         system_prompt = "\n\n".join(
             p for p in (parts.get("stable", ""), parts.get("context", ""), parts.get("volatile", "")) if p
         )
+        _log_assembly(parts, system_prompt, messages)
         result = [Message(role=Role.SYSTEM, content=system_prompt)]
         for msg in messages:
             if msg.role != Role.SYSTEM:
