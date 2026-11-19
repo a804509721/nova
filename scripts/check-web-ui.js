@@ -69,10 +69,14 @@ function harnessHtml() {
   const L = [];
   const p = function (s) { L.push(s); };
   p('<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>uiprobe</title>');
-  p('<link rel="stylesheet" href="/css/tokens.css">');
-  p('<link rel="stylesheet" href="/css/theme.css">');
-  p('<link rel="stylesheet" href="/css/app.css">');
-  p('<link rel="stylesheet" href="/css/v5.css">');
+  // 必须和 index.html 的样式表顺序一致。这里以前还挂着 tokens/theme/app/v5
+  // 四张旧表——index.html 早就换成 nx-* 四层了，所以那些断言其实是在测
+  // 已经不再加载的样式，绿得毫无意义（改 nx 层完全测不到）。
+  p('<link rel="stylesheet" href="/css/nx-tokens.css">');
+  p('<link rel="stylesheet" href="/css/nx-base.css">');
+  p('<link rel="stylesheet" href="/css/nx-components.css">');
+  p('<link rel="stylesheet" href="/css/nx-views.css">');
+  p('<link rel="stylesheet" href="/css/nx-legacy.css">');
   p('<script src="/vendor/marked.min.js"></script>');
   p('<script src="/vendor/highlight.min.js"></script>');
   p('<style>body{margin:0}#msgs{display:flex;flex-direction:column;gap:8px;width:820px;padding:14px;box-sizing:border-box}');

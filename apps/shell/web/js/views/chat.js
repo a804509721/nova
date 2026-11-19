@@ -670,8 +670,11 @@ function renderFilePreview(){
   box.innerHTML='';
   state.pendingFiles.forEach((f,i)=>{
     const chip=document.createElement('span');chip.className='fchip';
+    const kb=Math.max(1,Math.round(f.size/1024));
+    const size=kb>=1024?(kb/1024).toFixed(1)+'MB':kb+'KB';
     chip.innerHTML='<span class="fname"></span><button class="fx" title="移除">×</button>';
-    chip.querySelector('.fname').textContent='📄 '+f.name+' ('+Math.max(1,Math.round(f.size/1024))+'KB)';
+    chip.querySelector('.fname').textContent=f.name+' · '+size;
+    chip.title=f.name;
     chip.querySelector('.fx').onclick=()=>{state.pendingFiles.splice(i,1);renderFilePreview()};
     box.appendChild(chip);
   });
@@ -693,7 +696,8 @@ export async function submit(){
   const q=els.input.value.trim();
   const hasImg=state.pendingImages.length>0;
   const hasVideo=state.pendingVideos.length>0;
-  if(!q&&!hasImg&&!hasVideo)return;
+  const hasFile=state.pendingFiles.length>0;
+  if(!q&&!hasImg&&!hasVideo&&!hasFile)return;
   const groupAct=state.curGroupAgents&&state.curGroupAgents.length?state.curGroupAgents:null;
   if(groupAct)hideDiscussBar();
   const dm = groupAct ? q.match(/^(?:大家讨论|讨论|@所有人)[:：]\s*(.*)$/) : null;
@@ -716,6 +720,7 @@ export async function submit(){
 
   // 任意文件：文本类小文件直接读内容注入 prompt；其余上传后带绝对路径（内核 shell/view_image 可读）
   let fileAttachText='';
+  const fileCount=state.pendingFiles.length;
   if(state.pendingFiles.length){
     if(groupAct){addErr('群聊暂不支持文件附件，请用普通对话');clearPendingFiles();return;}
     for(const f of state.pendingFiles){
@@ -735,7 +740,9 @@ export async function submit(){
     clearPendingFiles();
   }
 
-  addUser((hasImg||hasVideo)?{text:q,hasImage:hasImg,images:state.pendingImages.map(i=>i.dataUrl),videos:state.pendingVideos.map(v=>v.url)}:q);
+  // 只发文件不带文字时，气泡也给一句可读的描述，否则会是一条空消息
+  const bubbleText=q||(fileCount&&!hasImg&&!hasVideo?('已发送 '+fileCount+' 个文件'):'');
+  addUser((hasImg||hasVideo)?{text:bubbleText,hasImage:hasImg,images:state.pendingImages.map(i=>i.dataUrl),videos:state.pendingVideos.map(v=>v.url)}:bubbleText);
   els.input.value='';autoGrow();
   state.running=true;els.send.innerHTML='…';
   showThinking(state.curOrchestrate?'正在拆解任务…':groupAct?(discussQ!==null?'群聊讨论中…':'群聊接话中…'):'正在思考…');
@@ -867,7 +874,7 @@ export function updateImgBtnState(){
   // 单模式下附件一律走上传，auto 与手动选执行器行为一致；只保留群聊限制
   const ok = !!(state.curGroupAgents&&state.curGroupAgents.length) ? false : true;
   els.attachBtn.disabled=!ok;
-  els.attachBtn.title=ok?'添加图片或视频':'当前模式不支持附件';
+  els.attachBtn.title=ok?'添加附件：图片 / 视频 / 文档 / 压缩包（也可直接拖进对话区）':'群聊暂不支持附件';
 }
 
 /* ===== 首屏空状态 =====
@@ -1020,7 +1027,41 @@ export function initChat(){
     });
   }
 
-  // 附件按钮：合并图片+视频上传（点击打开系统选择器,按类型自动分流）
+  // 统一的「收文件」入口：文件选择器、拖拽、粘贴都走这里，避免三条路径
+  // 各写一套分流逻辑（之前只有选择器一条路径，还带着 accept 白名单）。
+  async function intakeFiles(list){
+    const files=Array.from(list||[]);
+    if(!files.length)return 0;
+    let added=0;
+    for(const file of files){
+      const isVid=/^(video\/)/.test(file.type||'')||/\.(mp4|webm|mov|ogg|ogv|m4v)$/i.test(file.name||'');
+      if(isVid){
+        if(file.size>80*1024*1024){addErr('视频过大（>80MB），请压缩后重试：'+file.name);continue;}
+        try{
+          const {dataUrl}=await readAsDataURL(file);
+          const dataB64=dataUrl.slice(dataUrl.indexOf(',')+1);
+          const r=await api.upload(file.name,dataB64,file.type||'video/mp4');
+          if(r&&r.url){state.pendingVideos.push({url:r.url,name:file.name});added++;}
+          else addErr('视频上传失败：'+file.name);
+        }catch(err){addErr('视频上传出错：'+(err&&err.message||err));}
+      }else if(file.type&&file.type.startsWith('image/')){
+        if(await addImageFile(file))added++;
+      }else{
+        // 其它任意文件（文档/代码/压缩包/音频）：文本类小文件在发送时直接注入
+        // 内容，其余上传后带路径。这里只入列，统一在 submit 里处理，避免重复上传。
+        if(file.size>40*1024*1024){addErr('文件过大（>40MB）：'+file.name);continue;}
+        state.pendingFiles.push({file,name:file.name,size:file.size,kind:'file'});
+        added++;
+      }
+    }
+    renderImgPreview();
+    renderVidPreview();
+    renderFilePreview();
+    updateImgBtnState();
+    return added;
+  }
+
+  // 附件按钮：点开系统选择器（不限类型，按类型自动分流）
   if(els.attachBtn&&els.attachInput){
     els.attachBtn.onclick=()=>{
       if(els.attachBtn.disabled){addErr('当前模式不支持附件');return;}
@@ -1028,31 +1069,40 @@ export function initChat(){
       els.attachInput.click();
     };
     els.attachInput.onchange=async e=>{
-      const files=Array.from(e.target.files||[]);
-      for(const file of files){
-        const isVid=/^(video\/)/.test(file.type||'')||/\.(mp4|webm|mov|ogg|ogv|m4v)$/i.test(file.name||'');
-        if(isVid){
-          if(file.size>80*1024*1024){addErr('视频过大（>80MB），请压缩后重试：'+file.name);continue;}
-          try{
-            const {dataUrl}=await readAsDataURL(file);
-            const dataB64=dataUrl.slice(dataUrl.indexOf(',')+1);
-            const r=await api.upload(file.name,dataB64,file.type||'video/mp4');
-            if(r&&r.url)state.pendingVideos.push({url:r.url,name:file.name});
-            else addErr('视频上传失败');
-          }catch(err){addErr('视频上传出错：'+(err&&err.message||err));}
-        }else if(file.type&&file.type.startsWith('image/')){
-          await addImageFile(file);
-        }else{
-          // 任意文件：文本类小文件直接注入内容，其余上传后带路径（内核可 shell/view_image 读取）
-          if(file.size>15*1024*1024){addErr('文件过大（>15MB）：'+file.name);continue;}
-          state.pendingFiles.push({file,name:file.name,size:file.size});
-        }
-      }
-      renderImgPreview();
-      renderVidPreview();
-      renderFilePreview();
+      await intakeFiles(e.target.files);
       e.target.value='';
     };
   }
+
+  // 拖拽上传：整页可落（拖文件时盖一层提示，松手即入列）
+  let dragDepth=0;
+  const hasFiles=e=>!!(e.dataTransfer&&Array.from(e.dataTransfer.types||[]).includes('Files'));
+  const mask=()=>document.getElementById('dropMask');
+  window.addEventListener('dragenter',e=>{
+    if(!hasFiles(e))return;
+    e.preventDefault();
+    dragDepth++;
+    document.body.classList.add('nx-drop');
+    const m=mask(); if(m)m.classList.add('on');
+  });
+  window.addEventListener('dragover',e=>{
+    if(!hasFiles(e))return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect='copy';
+  });
+  window.addEventListener('dragleave',e=>{
+    if(!hasFiles(e))return;
+    dragDepth=Math.max(0,dragDepth-1);
+    if(!dragDepth){document.body.classList.remove('nx-drop');const m=mask();if(m)m.classList.remove('on');}
+  });
+  window.addEventListener('drop',async e=>{
+    if(!hasFiles(e))return;
+    e.preventDefault();
+    dragDepth=0;
+    document.body.classList.remove('nx-drop');
+    const m=mask(); if(m)m.classList.remove('on');
+    const n=await intakeFiles(e.dataTransfer.files);
+    if(n)els.input&&els.input.focus();
+  });
   updateImgBtnState();
 }

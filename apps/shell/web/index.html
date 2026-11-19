@@ -147,11 +147,15 @@
       </div>
       <div class="composer">
         <div class="inputbar">
-          <input type="file" id="attachInput" class="attachfile" accept="image/*,video/*,audio/*,.mp4,.webm,.mov,.ogg,.ogv,.m4v,.mp3,.m4a,.wav" multiple>
+          <!-- 不限类型：图片/视频按媒体处理，文本类直接把内容注入 prompt，
+               其余（pdf/docx/xlsx/zip…）上传后带路径交给内核读取。
+               之前 accept 只写了 image/video/audio，浏览器选择器里根本看不到
+               文档和压缩包 —— 这就是"没法上传文件"。 -->
+          <input type="file" id="attachInput" class="attachfile" multiple>
           <div class="inputwrap">
             <button id="orchBtn" class="iconbtn orchbtn" type="button" title="编排模式：把大目标交给 Nova 拆解成分步任务，由内核依次执行并汇总"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.2"/><circle cx="5" cy="19" r="2.2"/><circle cx="19" cy="19" r="2.2"/><path d="M12 7.2V12m0 0-5.6 5M12 12l5.6 5"/></svg></button>
             <button id="longrunBtn" class="iconbtn" type="button" title="长跑模式：给一个目标，agent 多轮自主推进，每轮自动 commit 并在此报备"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="19" r="1.8"/><circle cx="19" cy="5" r="1.8"/><path d="M7 19h7a4 4 0 0 0 0-8h-4a4 4 0 0 1 0-8h3"/></svg></button>
-            <button id="attachBtn" class="iconbtn attachbtn" type="button" title="添加图片或视频"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.4 11.05-9.2 9.2a6 6 0 0 1-8.49-8.49l8.46-8.46a4 4 0 0 1 5.66 5.66l-8.46 8.46a2 2 0 0 1-2.83-2.83l7.07-7.07"/></svg></button>
+            <button id="attachBtn" class="iconbtn attachbtn" type="button" title="添加附件：图片 / 视频 / 文档 / 压缩包（也可直接拖进对话区）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.4 11.05-9.2 9.2a6 6 0 0 1-8.49-8.49l8.46-8.46a4 4 0 0 1 5.66 5.66l-8.46 8.46a2 2 0 0 1-2.83-2.83l7.07-7.07"/></svg></button>
             <textarea id="q" placeholder="输入任务，/ 选技能或指令，回车发送…" rows="1"></textarea>
             <button id="expandBtn" class="iconbtn expandbtn" type="button" title="放大输入框"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
           </div>
@@ -436,6 +440,15 @@
     <div class="modalhead"><h3 id="modalTitle">提示</h3><button class="iconbtn" id="modalClose"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
     <div class="modalbody" id="modalBody"></div>
     <div class="modalfoot" id="modalFoot" style="display:none"></div>
+  </div>
+</div>
+
+<!-- 拖拽上传遮罩：拖文件进窗口时整页提示，松手入列 -->
+<div class="dropmask" id="dropMask">
+  <div class="dm-in">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0L7 9m5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+    <b>松手，交给 Nova</b>
+    <span>图片 / 视频直接读，文档、代码、压缩包会带路径进入对话</span>
   </div>
 </div>
 

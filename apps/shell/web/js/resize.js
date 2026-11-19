@@ -54,34 +54,42 @@
     };
 
     grip.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0) return;
       if (opt.skip && opt.skip()) return;
       dragging = true;
       startX = e.clientX;
       startW = current();
       grip.classList.add('dragging');
       document.body.classList.add('nx-resizing-x');
-      try { grip.setPointerCapture(e.pointerId); } catch (err) { /* 老浏览器 */ }
+      // setPointerCapture 只是加分项：某些浏览器会在 pointerdown 里抛
+      // NotFoundError（pointerId 已失效），一旦抛出去，move 事件就只会落在
+      // 7px 的热区里，鼠标一移开就断——表现就是"点了没反应 / 只动一下"。
+      // 所以真正的拖动靠下面的 window 监听，capture 失败不影响。
+      try { grip.setPointerCapture(e.pointerId); } catch (err) { /* 不依赖 */ }
       e.preventDefault();
     });
 
-    grip.addEventListener('pointermove', function (e) {
+    // 注意：监听挂在 window 上，不是 grip 上。这样鼠标拖出热区（甚至拖到
+    // iframe / xterm 上方）也照样收到事件，不依赖 pointer capture。
+    var onMove = function (e) {
       if (!dragging) return;
       var dx = e.clientX - startX;
       // 侧栏向右拖变宽；右栏向左拖变宽
       document.documentElement.style.setProperty(opt.cssVar, clamp(startW + (opt.invert ? -dx : dx)) + 'px');
-    });
+    };
 
-    var stop = function (e) {
+    var stop = function () {
       if (!dragging) return;
       dragging = false;
       grip.classList.remove('dragging');
       document.body.classList.remove('nx-resizing-x');
       write(opt.key, Math.round(current()));
       window.dispatchEvent(new Event('resize'));
-      try { grip.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
     };
-    grip.addEventListener('pointerup', stop);
-    grip.addEventListener('pointercancel', stop);
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', stop, true);
+    window.addEventListener('pointercancel', stop, true);
+    window.addEventListener('blur', stop);
 
     grip.addEventListener('dblclick', function () {
       document.documentElement.style.setProperty(opt.cssVar, opt.def + 'px');
@@ -113,10 +121,29 @@
     if (dock) dock.style.setProperty('--term-h', h + 'px');
   }
 
+  /* 拖动时在终端右下角显示当前高度，松手 700ms 后淡出。
+     没有这个读数，用户拖完不确定是"拖成功了"还是"点歪了"。 */
+  var hintTimer = 0;
+  function showTermHint(h) {
+    var dock = $('viewTerm');
+    if (!dock) return;
+    var el = dock.querySelector('.termhint');
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'termhint';
+      dock.appendChild(el);
+    }
+    el.textContent = Math.round(h) + ' px';
+    el.classList.add('on');
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(function () { el.classList.remove('on'); }, 700);
+  }
+
   function initTerm() {
     var grip = $('termGrip');
     var dock = $('viewTerm');
     if (!grip || !dock) return;
+    var bar = dock.querySelector('.termbar');
 
     var saved = read(TERM_KEY);
     applyTerm(saved >= 132 ? saved : defaultTerm());
@@ -131,33 +158,47 @@
       return Math.max(132, Math.min(max, h));
     };
 
-    grip.addEventListener('pointerdown', function (e) {
+    var begin = function (e) {
+      if (e.button !== 0) return;
       dragging = true;
       startY = e.clientY;
       startH = dock.getBoundingClientRect().height;
       grip.classList.add('dragging');
       document.body.classList.add('nx-resizing-y');
-      try { grip.setPointerCapture(e.pointerId); } catch (err) { /* 老浏览器 */ }
+      try { grip.setPointerCapture(e.pointerId); } catch (err) { /* 不依赖 */ }
       e.preventDefault();
-    });
+    };
 
-    grip.addEventListener('pointermove', function (e) {
+    // 热区有两处：顶部 7px 的细条 + 整条标题栏（按钮除外）。
+    // 只留 7px 细条时用户根本找不到可拖的地方，这就是"看着不能拖"的根因。
+    grip.addEventListener('pointerdown', begin);
+    if (bar) {
+      bar.addEventListener('pointerdown', function (e) {
+        if (e.target.closest('button')) return;   // 关闭按钮照常点
+        begin(e);
+      });
+    }
+
+    var onMove = function (e) {
       if (!dragging) return;
       // 往上拖 = 变高，所以取反
-      applyTerm(clamp(startH - (e.clientY - startY)));
-    });
+      var h = clamp(startH - (e.clientY - startY));
+      applyTerm(h);
+      showTermHint(h);
+    };
 
-    var stop = function (e) {
+    var stop = function () {
       if (!dragging) return;
       dragging = false;
       grip.classList.remove('dragging');
       document.body.classList.remove('nx-resizing-y');
       write(TERM_KEY, Math.round(dock.getBoundingClientRect().height));
       window.dispatchEvent(new Event('resize'));
-      try { grip.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
     };
-    grip.addEventListener('pointerup', stop);
-    grip.addEventListener('pointercancel', stop);
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', stop, true);
+    window.addEventListener('pointercancel', stop, true);
+    window.addEventListener('blur', stop);
 
     grip.addEventListener('dblclick', function () {
       var h = defaultTerm();

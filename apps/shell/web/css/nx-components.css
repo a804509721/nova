@@ -188,12 +188,17 @@ select option { background: var(--surface); color: var(--fg); }
 }
 .convitem:hover { background: var(--surface-3); }
 /* 选中：淡青底 + 左侧色条，比整行变深灰更容易在长列表里定位 */
-.convitem.active { background: color-mix(in srgb, var(--brand) 10%, var(--surface-2)); }
+.convitem.active {
+  background: linear-gradient(100deg,
+    color-mix(in srgb, var(--brand) 10%, var(--surface)) 0%,
+    var(--surface) 62%);
+  box-shadow: var(--sh-card), inset 0 0 0 1px color-mix(in srgb, var(--brand) 22%, transparent);
+}
 .convitem.active::before {
   content: '';
   position: absolute;
-  left: 0; top: 8px; bottom: 8px;
-  width: 2px;
+  left: 0; top: 7px; bottom: 7px;
+  width: 3px;
   border-radius: 2px;
   background: var(--brand);
 }
@@ -299,9 +304,10 @@ select option { background: var(--surface); color: var(--fg); }
   vertical-align: 1px;
 }
 .cp-nav .tabitem.on {
-  background: color-mix(in srgb, var(--nc, var(--brand)) 11%, var(--surface-2));
+  background: var(--surface);
   color: var(--fg);
   font-weight: 600;
+  box-shadow: var(--sh-card), inset 0 0 0 1px color-mix(in srgb, var(--nc, var(--brand)) 16%, transparent);
 }
 .cp-nav .tabitem.on svg { opacity: 1; }
 .cp-nav .tabitem.on::before {
@@ -438,9 +444,10 @@ select option { background: var(--surface); color: var(--fg); }
    ═══════════════════════════════════════════════════════════════════════════ */
 .msg {
   position: relative;
-  padding: 10px 0;
+  padding: 14px 0;
   min-width: 0;
 }
+.msg:first-child { padding-top: 4px; }
 .msg + .msg { border-top: 1px solid transparent; }
 
 .msg .hd {
@@ -448,7 +455,7 @@ select option { background: var(--surface); color: var(--fg); }
   align-items: center;
   gap: 6px;
   height: 22px;
-  margin-bottom: 4px;
+  margin-bottom: 7px;
   font-size: var(--t-12);
   line-height: 1;
   color: var(--fg-3);
@@ -460,11 +467,12 @@ select option { background: var(--surface); color: var(--fg); }
   display: grid;
   place-items: center;
   border-radius: var(--r1);
-  background: color-mix(in srgb, var(--brand) 14%, var(--surface));
-  color: var(--brand-ink);
+  background: linear-gradient(140deg, #12cda9, #0f8fc4);
+  color: #fff;
   font-size: 9.5px;
   font-weight: 700;
   line-height: 1;
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--brand) 35%, transparent);
 }
 .msg .hd .m {
   font-size: var(--t-12);
@@ -506,14 +514,16 @@ select option { background: var(--surface); color: var(--fg); }
 .msg.user .ub {
   order: 1;
   max-width: min(100%, 620px);
-  padding: 9px var(--s3);
+  padding: 10px 14px;
   border-radius: var(--r4) var(--r4) var(--r1) var(--r4);
+  border: 1px solid var(--user-line);
   background: var(--user-bubble);
   color: var(--user-fg);
   font-size: var(--t-14);
   line-height: 1.62;
   white-space: pre-wrap;
   word-break: break-word;
+  box-shadow: var(--sh-card);
 }
 .msg.user .uimg, .msg.user .msgvideo {
   max-width: 260px;
@@ -538,9 +548,12 @@ select option { background: var(--surface); color: var(--fg); }
   border: 1px solid var(--line);
   border-radius: var(--r3);
   background: var(--surface);
+  box-shadow: var(--sh-card);
   overflow: hidden;
   font-size: var(--t-13);
+  transition: box-shadow var(--d2) var(--ease), border-color var(--d2) var(--ease);
 }
+.toolcard:hover { border-color: var(--line-strong); box-shadow: var(--sh-raise); }
 .toolcard .hd {
   height: auto;
   min-height: 34px;
@@ -577,15 +590,16 @@ select option { background: var(--surface); color: var(--fg); }
 .at > :first-child { margin-top: 0; }
 .at > :last-child { margin-bottom: 0; }
 
-.at p { margin: 0 0 11px; }
+.at p { margin: 0 0 12px; }
 .at p:last-child { margin-bottom: 0; }
 
 .at h1, .at h2, .at h3, .at h4, .at h5 {
+  position: relative;
   color: var(--fg);
-  font-weight: 600;
-  line-height: 1.4;
-  letter-spacing: -.012em;
-  margin: 22px 0 8px;
+  font-weight: 650;
+  line-height: 1.38;
+  letter-spacing: -.014em;
+  margin: 26px 0 10px;
 }
 .at h1 { font-size: var(--t-20); }
 .at h2 { font-size: var(--t-18); }
@@ -594,21 +608,42 @@ select option { background: var(--surface); color: var(--fg); }
 .at h5 { font-size: var(--t-13); color: var(--fg-2); }
 .at h1:first-child, .at h2:first-child, .at h3:first-child { margin-top: 0; }
 
+/* 二级标题左侧一道 2px 色条：长回答里靠它分段，比纯字重差异更清楚，
+   也是正文区唯一允许出现的彩色装饰。 */
+.at h1::before, .at h2::before {
+  content: '';
+  position: absolute;
+  left: -13px; top: .22em;
+  width: 3px; height: .96em;
+  border-radius: 2px;
+  background: var(--c-talk);
+}
+.at h3::before {
+  content: '';
+  position: absolute;
+  left: -13px; top: .28em;
+  width: 3px; height: .86em;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--c-talk) 38%, transparent);
+}
+
 .at strong, .at b { font-weight: 600; color: var(--fg); }
 .at em { font-style: italic; }
 .at del { color: var(--fg-3); }
 
-.at ul, .at ol { margin: 0 0 11px; padding-left: 22px; }
-.at li { margin: 4px 0; }
+.at ul, .at ol { margin: 0 0 12px; padding-left: 22px; }
+.at li { margin: 5px 0; }
 .at li > ul, .at li > ol { margin: 4px 0; }
 .at ul { list-style: disc; }
 .at ol { list-style: decimal; }
 .at li::marker { color: var(--fg-3); }
 
 .at blockquote {
-  margin: 0 0 11px;
-  padding: 2px 0 2px var(--s3);
-  border-left: 2px solid var(--line-strong);
+  margin: 0 0 12px;
+  padding: 8px var(--s3);
+  border-left: 2px solid color-mix(in srgb, var(--brand) 55%, var(--line-strong));
+  border-radius: 0 var(--r2) var(--r2) 0;
+  background: color-mix(in srgb, var(--brand) 5%, transparent);
   color: var(--fg-2);
 }
 
@@ -616,17 +651,19 @@ select option { background: var(--surface); color: var(--fg); }
   font-family: var(--fm);
   font-size: .875em;
   padding: 1.5px 5px;
+  border: 1px solid var(--line);
   border-radius: var(--r1);
   background: var(--surface-3);
   color: var(--fg);
   word-break: break-word;
 }
 .at pre {
-  margin: 0 0 12px;
+  margin: 0 0 14px;
   padding: var(--s3) var(--s4);
   border: 1px solid var(--line);
   border-radius: var(--r3);
   background: var(--code-bg);
+  box-shadow: var(--sh-card);
   overflow: auto;
   max-height: 460px;
 }
@@ -649,9 +686,9 @@ select option { background: var(--surface); color: var(--fg); }
 }
 .at th {
   text-align: left;
-  font-weight: 600;
+  font-weight: 650;
   color: var(--fg);
-  background: var(--surface-2);
+  background: color-mix(in srgb, var(--fg) 4%, var(--surface-2));
   padding: 7px var(--s3);
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
@@ -695,12 +732,13 @@ select option { background: var(--surface); color: var(--fg); }
   border: 1px solid var(--line-strong);
   border-radius: var(--r4);
   background: var(--surface);
-  box-shadow: var(--sh-card);
+  box-shadow: var(--sh-input);
   transition: border-color var(--d1) var(--ease), box-shadow var(--d1) var(--ease);
 }
+.inputwrap:hover { border-color: color-mix(in srgb, var(--fg-3) 42%, var(--line-strong)); }
 .inputwrap:focus-within {
-  border-color: color-mix(in srgb, var(--brand) 55%, var(--line-strong));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 12%, transparent);
+  border-color: color-mix(in srgb, var(--brand) 62%, var(--line-strong));
+  box-shadow: var(--sh-raise), 0 0 0 3px color-mix(in srgb, var(--brand) 14%, transparent);
 }
 .inputwrap .iconbtn { width: 30px; height: 30px; }
 #q {
@@ -728,12 +766,14 @@ select option { background: var(--surface); color: var(--fg); }
   display: grid;
   place-items: center;
   border-radius: var(--r3);
-  background: var(--ink);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ink) 78%, #ffffff), var(--ink));
   color: var(--ink-inv);
-  transition: background var(--d1) var(--ease), opacity var(--d1) var(--ease), transform var(--d1) var(--ease);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .22), 0 6px 16px -8px rgba(0, 0, 0, .45);
+  transition: background var(--d1) var(--ease), opacity var(--d1) var(--ease),
+              transform var(--d1) var(--ease), box-shadow var(--d1) var(--ease);
 }
-#send:hover { background: var(--ink-hover); }
-#send:active { transform: scale(.96); }
+#send:hover { background: var(--ink-hover); box-shadow: 0 2px 4px rgba(0, 0, 0, .24), 0 10px 22px -10px rgba(0, 0, 0, .5); }
+#send:active { transform: translateY(1px) scale(.97); }
 #send:disabled, #send[disabled] { opacity: .35; cursor: not-allowed; transform: none; }
 #send svg { width: 17px; height: 17px; }
 .attachfile { display: none; }
@@ -947,7 +987,7 @@ select option { background: var(--surface); color: var(--fg); }
 .qb-s { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 媒体预览 */
-.imgpreview, .filepreview {
+.imgpreview {
   position: fixed;
   inset: 0;
   z-index: 130;
@@ -957,4 +997,84 @@ select option { background: var(--surface); color: var(--fg); }
   padding: var(--s6);
   background: rgba(0, 0, 0, .78);
 }
+
+/* 待发送文件行（#filePreview）———————————————————————————————
+   注意：它以前被和 .imgpreview 写在一起，是「全屏黑底预览层」的样式。
+   结果一选文件整个窗口被 78% 黑遮住，只在中间飘着几个 chip —— 用户看到
+   的就是"点上传什么都没了"。这里把它拆出来，做成输入框上方的一行。 */
+.filepreview {
+  flex: 0 0 auto;
+  display: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: 8px max(20px, calc((100% - var(--col-w)) / 2));
+  border-top: 1px solid var(--line-soft);
+  background: var(--surface);
+}
+.fchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 300px;
+  height: 26px;
+  padding: 0 4px 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r2);
+  background: var(--surface-2);
+  color: var(--fg-2);
+  font-size: var(--t-12);
+  line-height: 1;
+}
+.fchip .fname {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.fchip .fx {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: var(--r1);
+  background: transparent;
+  color: var(--fg-3);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.fchip .fx:hover { background: var(--surface-4); color: var(--fg); }
+
+/* 拖拽上传遮罩 ————————————————————————————————————————————— */
+.dropmask {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--surface) 62%, transparent);
+  backdrop-filter: blur(3px) saturate(120%);
+  pointer-events: none;
+}
+.dropmask.on { display: flex; }
+.dropmask .dm-in {
+  display: grid;
+  justify-items: center;
+  gap: var(--s2);
+  padding: var(--s7) var(--s8);
+  border: 1.5px dashed color-mix(in srgb, var(--brand) 62%, var(--line-strong));
+  border-radius: var(--r5);
+  background: var(--surface);
+  box-shadow: var(--sh-pop);
+  text-align: center;
+  animation: dm-in var(--d3) var(--ease);
+}
+.dropmask svg { width: 30px; height: 30px; color: var(--brand); }
+.dropmask b { font-size: var(--t-16); font-weight: 600; color: var(--fg); }
+.dropmask span { font-size: var(--t-12); color: var(--fg-3); }
+@keyframes dm-in { from { opacity: 0; transform: translateY(6px) scale(.98); } }
 .imgpreview img, .imgpreview video { max-width: 92vw; max-height: 88vh; border-radius: var(--r3); }
