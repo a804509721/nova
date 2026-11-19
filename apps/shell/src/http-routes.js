@@ -449,7 +449,37 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
     }
 
     // ===== 记忆库 API =====
-    if (urlPath === '/api/memory' && method === 'GET') { json(res, 200, store.listMemory()); return; }
+    if (urlPath === '/api/memory' && method === 'GET') {
+      // 记忆页要反映"我真的记得什么"：除了手动添加的 memory.json 条目，
+      // 还要把长期事实（USER.md 追加的事实 / SOUL 摘要）列进来，
+      // 否则 remember 工具记了一堆东西，页面却永远是空的（2026-11-19 现场）。
+      const manual = store.listMemory();
+      const facts = [];
+      try {
+        const fs = require('fs');
+        const path = require('path');
+        const os = require('os');
+        const { candidateFiles } = require('./identity-bridge');
+        // 和注入用的是同一套路径解析：项目内 workspace/.nova 优先，其次 ~/.nova
+        const workspace = config.workspaceDir || path.join(config.dataDir, '..', 'workspace');
+        const cands = candidateFiles(workspace, os.homedir()).filter(f => f.endsWith('USER.md'));
+        for (const f of cands) {
+          if (!fs.existsSync(f)) continue;
+          const txt = fs.readFileSync(f, 'utf8');
+          const lines = txt.split('\n').map(l => l.trim()).filter(l => l.startsWith('- '));
+          lines.forEach((l, i) => facts.push({
+            id: 'user-md:' + i,
+            text: l.replace(/^- /, ''),
+            at: (() => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } })(),
+            source: 'USER.md',
+            readonly: true,
+            file: f,
+          }));
+          break;    // 项目内的优先，命中就不再看全局
+        }
+      } catch {}
+      json(res, 200, [...facts, ...manual]); return;
+    }
     if (urlPath === '/api/memory' && method === 'POST') {
       const b = await readBody(req);
       const text = String(b.text || '').trim();
