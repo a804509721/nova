@@ -635,16 +635,23 @@ class AgentRunLoop:
           NOVA_TOOL_PRUNE=0            关掉
           NOVA_TOOL_KEEP_RECENT=8      最近 8 条工具结果保留原文（超预算会再收）
           NOVA_TOOL_PRUNE_CHARS=400    折叠时保留开头多少字
-          NOVA_TOOL_PRUNE_BUDGET=200000 上下文超这个估算值就再收一档
+          NOVA_TOOL_PRUNE_BUDGET=0     上下文超这个估算值就再收一档；0=跟软上限联动
         """
         if os.environ.get("NOVA_TOOL_PRUNE", "1") == "0":
             return 0
         try:
             keep_recent = int(os.environ.get("NOVA_TOOL_KEEP_RECENT", "8"))
             keep_chars = int(os.environ.get("NOVA_TOOL_PRUNE_CHARS", "400"))
-            budget = int(os.environ.get("NOVA_TOOL_PRUNE_BUDGET", "200000"))
+            budget = int(os.environ.get("NOVA_TOOL_PRUNE_BUDGET", "0"))
         except ValueError:
-            keep_recent, keep_chars, budget = 8, 400, 60000
+            keep_recent, keep_chars, budget = 8, 400, 0
+
+        # 预算默认跟上下文软上限联动，而不是写死 20 万：
+        # 触发线是 min(窗口×0.55, 软上限)，软上限一调低，写死的 budget 就永远
+        # 够不着，折叠永远停在"保留 8 条 + 头 400 字"这个最浅一档（线上就是这个状态：
+        # 单次仍在背 6 万 token 历史，而真正新增的工具输出只有 2 千）。
+        if budget <= 0:
+            budget = max(20000, int(self._soft_token_cap * 0.8))
 
         # 预算制：光靠"保留最近 8 条"不够 —— 实测单次调用输入中位 48 万 token、
         # 输入:输出 = 318:1（健康区间 20–50:1）。上下文越长，每回合越贵，
