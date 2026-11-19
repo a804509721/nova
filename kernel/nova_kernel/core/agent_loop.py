@@ -136,6 +136,22 @@ def classify_model_error(exc) -> str:
     return "transient"
 
 
+class PartialStreamError(RuntimeError):
+    """流已经吐出过内容就断了——这种请求不能整段重发。
+
+    重发 = 同一份 prompt 再计一次费 + 用户看到前半段文字重复一遍。
+    实测长会话里输入:输出 达到 600–1700:1（健康区间 20–50:1），
+    大头就是这类"断了就从头再来"的重试。带上已产出的规模，让上层
+    能给出"已保留 N 字，再发一句即可续上"的实话。
+    """
+
+    def __init__(self, cause: Exception, emitted_chars: int, emitted_tools: int) -> None:
+        super().__init__(str(cause))
+        self.cause = cause
+        self.emitted_chars = emitted_chars
+        self.emitted_tools = emitted_tools
+
+
 # ======================================================================
 # Agent State
 # ======================================================================
@@ -328,10 +344,13 @@ class AgentRunLoop:
         # 软上限：不管外壳把窗口配多大，单次请求携带的上下文都不超过这个数。
         # 窗口是"模型能吃多少"，不是"我们该喂多少"——喂多少都是按 token 计费的。
         # 0 表示关闭（回到纯按窗口比例的老行为）。
+        # 默认 24000 的依据：线上实测单次调用中位 4.8 万、输入:输出 600–1700:1，
+        # 而 system 提示本身只占 ~6K，其余全是"二十来回合里反复搬运的历史"。
+        # 24K 大约是"system + 最近十条"的合理水位，再往上加只涨账单不涨产出。
         try:
-            self._soft_token_cap: int = int(os.environ.get("NOVA_CONTEXT_SOFT_CAP", "120000"))
+            self._soft_token_cap: int = int(os.environ.get("NOVA_CONTEXT_SOFT_CAP", "24000"))
         except (TypeError, ValueError):
-            self._soft_token_cap = 120000
+            self._soft_token_cap = 24000
         # 上下文预算必须由外壳按模型的真实窗口下发。写死 128000 的后果：
         # 挂 16K 的本地模型（llama.cpp）时压缩永远不会触发，请求超窗后
         # 被服务端静默截断 —— 模型丢掉开头的系统提示，却以为自己还记得。
@@ -1024,6 +1043,30 @@ class AgentRunLoop:
                         tool_calls.extend(chunk.tool_calls)
                     if chunk.usage:
                         chunk_usage = chunk.usage
+            except PartialStreamError as e:
+                # 半截答案已经流给用户了。这里既不能重发（重复计费 + 重复正文），
+                # 也不该报"运行失败"——把已产出的正文落库，明确告诉用户怎么续。
+                self._consecutive_errors = 0
+                self._state = AgentState.DONE
+                await self.event_bus.emit_async(
+                    EventBus.AGENT_ERROR, {"error": str(e.cause), "partial": True}
+                )
+                await self._emit_notice(
+                    "输出中断：模型流在第 %d 字处断开，这段已经保留。"
+                    "为了不把同一段 prompt 再计一次费，不自动重发——回一句「继续」就能接上（原因：%s）"
+                    % (e.emitted_chars, e.cause)
+                )
+                if response_text or reasoning_text:
+                    self.messages.append(Message(
+                        role=Role.ASSISTANT,
+                        content=response_text,
+                        reasoning=reasoning_text if reasoning_text else None,
+                    ))
+                if tool_calls:
+                    # 残缺的 tool_calls 不能执行：参数可能只到一半。
+                    logger.warning("流中断，丢弃 %d 个不完整 tool_calls", len(tool_calls))
+                break
+
             except Exception as e:
                 kind = classify_model_error(e)
 
@@ -1078,6 +1121,15 @@ class AgentRunLoop:
             # Update token usage
             if chunk_usage:
                 self.usage.update(chunk_usage)
+
+            # 逐次调用埋点：单轮成本 = 单次 prompt 大小 × 调用次数，这两个数以前
+            # 都只能靠事后从网关账本反推（输入:输出 600:1 那种异常根本看不出来）。
+            logger.warning(
+                "[llm] #%d msgs=%d 本步出字=%d 工具=%d | 累计 in=%d cache=%d out=%d ¥%.4f",
+                self.iteration, len(self.messages), len(response_text), len(tool_calls),
+                self.usage.input_tokens, self.usage.cached_tokens, self.usage.output_tokens,
+                self.usage.billed_cost,
+            )
 
             # Add assistant message
             # 正文只存 response_text；思维链单独存 reasoning（不兜底进正文，
@@ -1516,8 +1568,14 @@ class AgentRunLoop:
         """Stream from the provider with automatic retry on failure.
 
         Retries up to self.max_retries times with exponential backoff.
+
+        唯一的例外：本轮**已经吐过内容**再断流，不重试。重试要重发整段 prompt
+        （长会话一次就是 5 万 token），用户还会看到前半段答案重复一遍。
+        交给 PartialStreamError，由上层收尾并让用户一句话续上。
         """
         last_error: Exception | None = None
+        emitted_chars = 0
+        emitted_tools = 0
 
         for attempt in range(self.max_retries):
             stream_iter = None
@@ -1530,12 +1588,23 @@ class AgentRunLoop:
                             stream_iter.__anext__(), timeout=self.stream_idle_timeout
                         )
                     except StopAsyncIteration:
+                        if attempt:
+                            logger.warning(
+                                "[llm] 第 %d 次尝试成功（前 %d 次失败），本次已出 %d 字",
+                                attempt + 1, attempt, emitted_chars,
+                            )
                         return  # Success
                     # 有 chunk 但迟迟不产出正文（推理模型无限思考）也要有硬上限
                     if self.model_call_timeout and time.monotonic() - call_started > self.model_call_timeout:
                         raise TimeoutError(
                             f"单次模型调用超过 {self.model_call_timeout:.0f}s 仍未结束（推理未收敛）"
                         )
+                    if chunk.delta:
+                        emitted_chars += len(chunk.delta)
+                    if chunk.reasoning_delta:
+                        emitted_chars += len(chunk.reasoning_delta)
+                    if chunk.tool_calls:
+                        emitted_tools += len(chunk.tool_calls)
                     yield chunk
                 return  # unreachable, kept for clarity
 
@@ -1552,6 +1621,16 @@ class AgentRunLoop:
                         f"模型 {self.stream_idle_timeout:.0f}s 无任何输出（流已静默超时）"
                     )
                     last_error = e
+
+                # 已经产出过内容：重发既重复计费又重复正文，直接交给上层收尾。
+                # 一律转异常，不管错误类型——部分内容已经给到用户了。
+                if emitted_chars or emitted_tools:
+                    logger.warning(
+                        "[llm] 流中断且已产出：字=%d 工具=%d 第 %d 次尝试，不重发（避免重复计费）: %s",
+                        emitted_chars, emitted_tools, attempt + 1, e,
+                    )
+                    raise PartialStreamError(e, emitted_chars, emitted_tools) from e
+
                 error_str = str(e).lower()
 
                 # Non-transient errors — don't retry

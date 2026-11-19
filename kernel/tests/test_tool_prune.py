@@ -121,11 +121,11 @@ class BudgetPruneTest(unittest.TestCase):
         以前 budget 写死 20 万，软上限调到 4.8 万后永远够不着，折叠就永远停在
         "保留 8 条 + 头 400 字"——线上实测单次仍在背 6 万 token 历史。
         """
-        # 默认软上限 12 万 → budget 9.6 万 → 4 万 token 的上下文走最浅一档
-        loop_default = self._loop(self._msgs(20, 8000))
-        self.assertEqual(loop_default._prune_tool_results(), 12, "宽预算下保留最近 8 条")
+        # 默认软上限 2.4 万 → budget 落到下限 2 万 → 2 万 token 的上下文不收紧
+        loop_default = self._loop(self._msgs(20, 4000))
+        self.assertEqual(loop_default._prune_tool_results(), 12, "预算内保留最近 8 条")
 
-        # 软上限压到 4.8 万 → budget 3.84 万 → 同样的上下文必须折得更狠
+        # 20 条更厚（4 万 token）→ 超预算，只留最近 3 条
         loop_tight = self._loop(self._msgs(20, 8000))
         loop_tight._soft_token_cap = 48000
         self.assertEqual(loop_tight._prune_tool_results(), 17, "收预算后只留最近 3 条")
