@@ -503,7 +503,9 @@
   display: block;
   height: 100%;
   border-radius: var(--rf);
-  background: var(--ink);
+  /* 条形是数据背景，不是视觉焦点：用中性灰。之前是 --ink 近黑，
+     五六条粗黑杠压在页面上，比数字还抢眼。 */
+  background: var(--fg-2);
   transition: width var(--d3) var(--ease);
 }
 .us-num {
@@ -1018,3 +1020,167 @@ body.ins-open .nx-inspector { display: flex; }
 .fileitem .fi, .eico { filter: grayscale(1) contrast(.9); opacity: .55; }
 .fileitem .fi { font-size: 14px; line-height: 1; }
 .fileitem:hover .fi { opacity: .85; }
+
+/* ════════════════════════════════════════════════════════════════════════════
+   16. 空状态起点卡（chat.js emptyStateHTML 生成）
+   ------------------------------------------------------------------------\n   注意：这组类原先只写在 v5.css 里，旧样式摘掉后没人管 .nx-es-mark 里的
+   SVG，图标失去尺寸约束被撑满整屏（线上已复现）。所有含 SVG 的容器都必须
+   显式给尺寸。
+   ═══════════════════════════════════════════════════════════════════════════ */
+.nx-empty {
+  align-self: stretch;
+  flex: 1 0 auto;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--s5) var(--s4);
+  text-align: center;
+}
+
+.nx-es-mark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r4);
+  background: var(--ink);
+  color: var(--ink-inv);
+}
+.nx-es-mark .ix { width: 22px; height: 22px; stroke-width: 1.5; vertical-align: 0; }
+
+.nx-es-title {
+  margin: var(--s4) 0 0;
+  font-size: var(--t-24);
+  font-weight: 600;
+  letter-spacing: -.02em;
+  color: var(--fg);
+  line-height: 1.25;
+}
+
+.nx-es-sub {
+  margin: var(--s2) 0 0;
+  max-width: 46ch;
+  font-size: var(--t-13);
+  line-height: var(--lh-body);
+  color: var(--fg-3);
+}
+
+.nx-es-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s2);
+  width: 100%;
+  max-width: 620px;
+  margin-top: var(--s6);
+  text-align: left;
+}
+
+.nx-es-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: var(--s3);
+  row-gap: 2px;
+  align-items: center;
+  min-height: 64px;
+  padding: var(--s3) var(--s5) var(--s3) var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r3);
+  background: var(--surface-1);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--d1) var(--ease), background var(--d1) var(--ease);
+}
+.nx-es-card:hover { border-color: var(--line-strong); background: var(--surface-2); }
+.nx-es-card:active { transform: none; }
+
+.nx-es-ico {
+  grid-row: 1 / 3;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r2);
+  background: var(--surface-3);
+  color: var(--fg-2);
+}
+.nx-es-ico .ix { width: 16px; height: 16px; vertical-align: 0; }
+
+.nx-es-t {
+  font-size: var(--t-13);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--fg);
+}
+.nx-es-d {
+  font-size: var(--t-12);
+  line-height: 1.5;
+  color: var(--fg-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nx-es-go {
+  position: absolute;
+  right: var(--s2);
+  top: 50%;
+  color: var(--fg-3);
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity var(--d1) var(--ease);
+}
+.nx-es-go .ix { width: 13px; height: 13px; vertical-align: 0; }
+.nx-es-card:hover .nx-es-go { opacity: .8; }
+
+.nx-es-hint {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: var(--s5);
+  font-size: var(--t-12);
+  color: var(--fg-3);
+}
+.nx-es-hint i { font-style: normal; opacity: .4; padding: 0 2px; }
+
+@media (max-width: 900px) {
+  .nx-es-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ════════════════════════════════════════════════════════════════════════════
+   17. MCP 适配器生成表单（extensions.js scaffoldFormHtml）
+   ------------------------------------------------------------------------\n   input/textarea 在块级容器里默认只占内容宽度（实测 161px / 容器 836px），
+   长 placeholder 被挤成竖排。这里统一拉满。
+   ═══════════════════════════════════════════════════════════════════════════ */
+.scbox input, .scbox textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  font-family: var(--fs-body, inherit);
+  font-size: var(--t-13);
+}
+.scbox textarea {
+  height: auto;
+  min-height: 62px;
+  padding: var(--s2);
+  line-height: 1.6;
+  resize: vertical;
+}
+.sc-row { display: block; margin-top: var(--s2); }
+.scbox .btn { margin-top: var(--s3); }
+
+/* 用量页条形：原来用 --ink 纯黑粗条，视觉过重；改成中性底 + 细填充 */
+.ubar {
+  flex: 1 1 auto;
+  height: 5px;
+  border-radius: var(--rf);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.ubar-in { height: 100%; border-radius: var(--rf); background: var(--fg-2); }
+.ubar-out { height: 100%; border-radius: var(--rf); background: var(--brand); }
