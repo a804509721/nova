@@ -719,6 +719,36 @@
 }
 #termHost { width: 100%; height: 100%; }
 
+/* 拖文件到终端：整块盖一层提示。终端里没有「附件」这个概念，
+   文件只能先落到服务端磁盘，再把绝对路径写进命令行——所以文案直接说清楚。 */
+.termdrop {
+  position: absolute;
+  top: 38px; left: 4px; right: 4px; bottom: 4px;   /* 空出标题栏，拖拽时仍能看出是终端 */
+  z-index: 8;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  border: 2px dashed color-mix(in srgb, var(--brand) 65%, transparent);
+  border-radius: var(--r3);
+  background: color-mix(in srgb, #0d1117 78%, transparent);
+  backdrop-filter: blur(2px);
+  color: var(--brand);
+  font-size: var(--t-13);
+  letter-spacing: .02em;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--d1) var(--ease), visibility var(--d1) var(--ease);
+  pointer-events: none;
+}
+.termdrop span {
+  padding: 8px 14px;
+  border-radius: var(--r2);
+  background: color-mix(in srgb, var(--brand) 14%, #0d1117);
+  border: 1px solid color-mix(in srgb, var(--brand) 34%, transparent);
+}
+.termdrop.on { opacity: 1; visibility: visible; }
+.termdock.dropping .termwrap { filter: saturate(.5) brightness(.85); }
+
 /* ════════════════════════════════════════════════════════════════════════════
    11. 右侧运行面板
    ═══════════════════════════════════════════════════════════════════════════ */

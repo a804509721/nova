@@ -171,9 +171,12 @@
         <span class="termico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3M13 15h5"/></svg></span>
         <span class="termtitle">终端 · Nova 服务器</span>
         <span class="termstatus" id="termStatus">连接中</span>
+        <button class="termbtn" id="termAttach" title="上传文件到服务器，路径直接落到命令行"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
         <button class="termbtn" id="termClose" title="关闭终端"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
       </div>
       <div class="termwrap" id="termWrap"><div id="termHost"></div></div>
+      <div class="termdrop" id="termDrop" aria-hidden="true"><span>松手即上传，路径自动写进命令行</span></div>
+      <input type="file" id="termFileInput" multiple hidden>
     </section>
     </div><!-- /chatstack -->
 

@@ -21,6 +21,15 @@ const EXT_MIME = {
   '.pdf': 'application/pdf', '.txt': 'text/plain', '.md': 'text/markdown',
 };
 
+// 把绝对路径包成当前 shell 能直接粘贴的形式：
+// - Windows cmd：双引号包住，反斜杠保持字面（cmd 双引号内不做转义）
+// - bash/zsh：单引号包住，内部单引号用 '\'' 断开重开
+function shellQuote(p) {
+  const s = String(p || '');
+  if (process.platform === 'win32') return '"' + s.replace(/"/g, '') + '"';
+  return "'" + s.replace(/'/g, "'\\''") + "'";
+}
+
 function kindOf(mime, ext) {
   const m = String(mime || EXT_MIME[String(ext || '').toLowerCase()] || '').toLowerCase();
   if (m.startsWith('image/')) return 'image';
@@ -59,6 +68,19 @@ function createMedia({ dataDir, maxBytes = MAX_BYTES, now = () => Date.now() }) 
     return (base || 'file').slice(0, 80);
   }
 
+  // Windows 的 cmd 按控制台代码页（中文机器 GBK）解析 stdin，Node 写进去的是 UTF-8。
+  // 中文文件名进了 pty 就是乱码，路径直接失效。所以落盘名在 Windows 上做 ASCII 化：
+  // 原中文名仍留在索引的 name 字段（浏览器里显示的是它），只是磁盘上的名字变纯 ASCII。
+  function asciiStored(name) {
+    if (process.platform !== 'win32') return name;
+    const ext = path.extname(name) || '';
+    const base = name.slice(0, name.length - ext.length)
+      .replace(/[^\x20-\x7E]+/g, '')
+      .replace(/^[_\-.]+|[_\-.\s]+$/g, '')
+      .trim();
+    return (base || 'file') + ext;
+  }
+
   // buf: Buffer 或 base64 字符串
   function put({ name, mime, data }) {
     const buf = Buffer.isBuffer(data) ? data : Buffer.from(String(data || ''), 'base64');
@@ -71,7 +93,7 @@ function createMedia({ dataDir, maxBytes = MAX_BYTES, now = () => Date.now() }) 
     const clean = safeName(name);
     const ext = (path.extname(clean) || '').toLowerCase();
     const type = mime || EXT_MIME[ext] || 'application/octet-stream';
-    const stored = now().toString(36) + '_' + crypto.randomBytes(3).toString('hex') + '_' + clean;
+    const stored = now().toString(36) + '_' + crypto.randomBytes(3).toString('hex') + '_' + asciiStored(clean);
     const file = path.join(dir, stored);
     fs.writeFileSync(file, buf);
 
@@ -79,6 +101,10 @@ function createMedia({ dataDir, maxBytes = MAX_BYTES, now = () => Date.now() }) 
       id: crypto.randomBytes(5).toString('hex'),
       name: clean, stored, mime: type, kind: kindOf(type, ext),
       size: buf.length, url: '/uploads/' + encodeURIComponent(stored), at: now(),
+      // 终端要用：文件名落在服务端磁盘上，命令行里只能靠绝对路径引用。
+      // 顺带把按平台转义好的引号形式也给出——前端不该猜自己是 bash 还是 cmd。
+      path: file,
+      shellPath: shellQuote(file),
     };
     load().unshift(item);
     if (load().length > 500) index.length = 500;

@@ -50,6 +50,45 @@ function makeWindowsDecoder() {
   };
 }
 
+// Windows 的 cmd 走管道 stdin 时只认 CRLF。单个 \r 会被它吞掉：既不回显、也不执行，
+// 浏览器里表现就是「字能打出来、按回车没反应」。xterm 发来的回车是 \r，
+// 所以写进 stdin 之前必须归一成 CRLF。（换行先归一再补，避免 \r\r\n）
+function toWinStdin(data) {
+  return String(data).replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n/g, '\r\n');
+}
+
+// Windows 上 cmd 走的是管道而不是 pty，它只在**收到完整一行**时才把命令打印出来。
+// 于是逐字符输入在浏览器里等于「看不见自己在敲什么」，回车后又「整行突然出现」。
+// 这里由服务端代做本地回显（Linux 有真 pty，不需要这一套）：
+//   - 普通字符：原样回显，记下这一行回显了多少列
+//   - 退格：退一列抹掉
+//   - 回车：把本行回显的字符用空格盖掉再退回行首，接着让 cmd 自己打印整行，
+//     位置正好重合——既不会出现两遍，也不会把提示符擦掉
+function localEcho(s, raw) {
+  const tokens = raw.match(/\x1b\[[0-9;]*[A-Za-z]|\x1bO[A-Za-z]|[\s\S]/g) || [];
+  let out = '';
+  for (const ch of tokens) {
+    const c = ch.charCodeAt(0);
+    if (ch === '\x7f' || ch === '\b') {
+      if (s.echoLen > 0) { s.echoLen--; out += '\b \b'; }
+    } else if (ch === '\x03') {
+      out += '^C';
+      s.echoLen = 0;
+    } else if (ch === '\r' || ch === '\n') {
+      if (s.echoLen > 0) {
+        out += '\b'.repeat(s.echoLen) + ' '.repeat(s.echoLen) + '\b'.repeat(s.echoLen);
+      }
+      s.echoLen = 0;
+    } else if (c === 0x1b) {
+      // 方向键等转义序列：cmd 的管道 stdin 没有行编辑，回显它只会把屏幕搞乱
+    } else if (c >= 32 && c !== 0x7f) {
+      out += ch;
+      s.echoLen++;
+    }
+  }
+  return out;
+}
+
 module.exports = function createTerminalService(config) {
   const sessions = new Map();   // id -> { proc, ws }
   let seq = 0;
@@ -95,18 +134,23 @@ module.exports = function createTerminalService(config) {
       sessions.delete(id);
     });
 
-    sessions.set(id, { proc, ws });
+    sessions.set(id, { proc, ws, echoLen: 0 });   // echoLen：本地回显已占用的列数（仅 Windows）
     return id;
   }
 
   // 用户键盘输入 → 写进 pty
   function input(id, data) {
     const s = sessions.get(id);
-    if (s && s.proc && s.proc.stdin.writable) {
-      s.proc.stdin.write(data);
+    if (!s || !s.proc || !s.proc.stdin.writable) return false;
+    const raw = String(data == null ? '' : data);
+    if (process.platform === 'win32') {
+      const echo = localEcho(s, raw);
+      if (echo) safeSend(s.ws, { type: 'term_out', id, data: echo });
+      s.proc.stdin.write(toWinStdin(raw));
       return true;
     }
-    return false;
+    s.proc.stdin.write(raw);
+    return true;
   }
 
   // 关闭会话（断开连接时清理）
