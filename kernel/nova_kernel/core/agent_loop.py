@@ -136,6 +136,69 @@ def classify_model_error(exc) -> str:
     return "transient"
 
 
+def repair_tool_pairing(messages: list[Message]) -> list[Message]:
+    """把消息序列修成网关能接受的结构。
+
+    OpenAI 协议硬校验两件事：每条 role=tool 都要对应前面某条 assistant 的
+    tool_calls；反过来 assistant 宣布的 tool_calls 也都要有响应。任何一边断了，
+    请求直接 400（tool_call_id does not match a preceding assistant tool call）。
+
+    这种断裂不是模型的问题，是本地裁剪造成的：压缩器按条数硬切窗口、
+    resume 老会话、工具执行被中断，都会把配对切开。校验放在发请求前的
+    唯一入口做，比在每个产生点各修一遍可靠。
+    """
+    out: list[Message] = []
+    pending: dict[str, str] = {}  # tool_call_id -> 工具名，等待结果的调用
+    anchor = 0  # 补齐用的占位插到这个位置之后（紧跟发起调用的 assistant）
+    dropped = 0
+    filled = 0
+
+    def flush(reason: str) -> None:
+        nonlocal pending, filled
+        if not pending:
+            return
+        # 插在 assistant 后面而不是末尾：多条调用只回了一半时，
+        # 补齐的占位要排在已有结果前面，顺序才是调用声明的顺序。
+        out[anchor:anchor] = [
+            Message(
+                role=Role.TOOL,
+                content=f"[工具 {name} 未返回结果：{reason}]",
+                tool_call_id=cid,
+                name=name,
+            )
+            for cid, name in pending.items()
+        ]
+        filled += len(pending)
+        pending = {}
+
+    for msg in messages:
+        if msg.role == Role.TOOL:
+            cid = msg.tool_call_id
+            if cid and cid in pending:
+                pending.pop(cid, None)
+                out.append(msg)
+            else:
+                # 找不到发起调用的那条 assistant：这条结果没有归属，只能丢
+                dropped += 1
+            continue
+
+        # 换到下一条正常消息了，说明上一批工具调用有的压根没回结果
+        if pending:
+            flush("后续消息已开始，该调用被中断")
+        out.append(msg)
+        if msg.role == Role.ASSISTANT and msg.tool_calls:
+            pending = {tc.id: tc.name for tc in msg.tool_calls if tc.id}
+            anchor = len(out)
+
+    if pending:
+        flush("本轮结束前没有返回")
+    if dropped or filled:
+        logger.warning(
+            "修复工具配对：丢弃 %d 条孤立结果，补齐 %d 条缺失结果", dropped, filled
+        )
+    return out
+
+
 class PartialStreamError(RuntimeError):
     """流已经吐出过内容就断了——这种请求不能整段重发。
 
@@ -1441,7 +1504,8 @@ class AgentRunLoop:
             active = tools.list_tools() if hasattr(tools, "list_tools") else tools
             inactive = []
         return self.prompt_builder.build(
-            self.messages, active, inactive_tools=inactive, skills=self._skills_text,
+            repair_tool_pairing(self.messages), active,
+            inactive_tools=inactive, skills=self._skills_text,
         )
 
     async def _maybe_compress(self) -> None:

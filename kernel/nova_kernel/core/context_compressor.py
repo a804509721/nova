@@ -202,6 +202,20 @@ class ContextCompressor:
     # Token Estimation
     # ------------------------------------------------------------------
 
+    def _tail_start(self, messages: list[Message]) -> int:
+        """保留区（tail）的起点，且不能落在工具结果中间。
+
+        从中间硬切会把 assistant(tool_calls) 留在被丢弃的一侧，剩下的
+        role=tool 消息就没有归属了——网关直接 400（tool_call_id does not
+        match a preceding assistant tool call）。线上实测：长会话压缩后
+        第一次请求 0.8s 就挂。所以起点遇到工具结果要往前回退到发起调用的
+        那条 assistant，宁可多留几条。
+        """
+        start = max(self.protect_first_n, len(messages) - self.protect_last_n)
+        while start > self.protect_first_n and messages[start].role == Role.TOOL:
+            start -= 1
+        return start
+
     @staticmethod
     def estimate_tokens(text: str) -> int:
         """Count tokens precisely using tiktoken (CJK-aware)."""
@@ -355,8 +369,9 @@ class ContextCompressor:
 
         # Split into head, middle (to summarize), and tail
         head = messages[:self.protect_first_n]
-        tail = messages[-self.protect_last_n:]
-        middle = messages[self.protect_first_n:-self.protect_last_n]
+        start = self._tail_start(messages)
+        tail = messages[start:]
+        middle = messages[self.protect_first_n:start]
 
         if not middle:
             return messages
@@ -528,10 +543,11 @@ PRIORITIZE preserving all information related to this focus topic."""
             return messages
 
         head = messages[:self.protect_first_n]
-        tail = messages[-self.protect_last_n:]
+        start = self._tail_start(messages)
+        tail = messages[start:]
 
         # Add a marker message
-        dropped_count = len(messages) - self.protect_first_n - self.protect_last_n
+        dropped_count = len(messages) - self.protect_first_n - len(tail)
         marker = Message(
             role=Role.USER,
             content=f"[Context window: {dropped_count} earlier messages were dropped to stay within context limits. The conversation continues from the messages below.]",
@@ -566,8 +582,9 @@ PRIORITIZE preserving all information related to this focus topic."""
             return messages
 
         head = messages[:self.protect_first_n]
-        tail = messages[-self.protect_last_n:]
-        middle = messages[self.protect_first_n:-self.protect_last_n]
+        start = self._tail_start(messages)
+        tail = messages[start:]
+        middle = messages[self.protect_first_n:start]
 
         if not middle:
             return messages
