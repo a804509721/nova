@@ -6,22 +6,16 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <title>Nova · 自托管编码 Agent 工作台</title>
-<link rel="stylesheet" href="css/app.css?v=__NOVA_VER__">
-<link rel="stylesheet" href="css/desktop.css?v=__NOVA_VER__">
-<link rel="stylesheet" href="css/theme.css?v=__NOVA_VER__">
 <link rel="stylesheet" href="vendor/hljs-theme.css?v=__NOVA_VER__">
 <link rel="stylesheet" href="vendor/xterm/xterm.css?v=__NOVA_VER__">
-<!-- 设计令牌 + 现代视觉层：必须最后加载。
-     tokens.css 覆盖 theme.css 里的旧色值（单一真源，改配色只动它）；
-     modern.css 负责组件外观——新样式只往这两个文件加，别再改 theme.css 的颜色。 -->
-<link rel="stylesheet" href="css/tokens.css?v=__NOVA_VER__">
-<link rel="stylesheet" href="css/modern.css?v=__NOVA_VER__">
-<!-- v5：最后一层，最高权威。modern.css 之前出现的结构性问题（四层表面同色、
-     检查器白占 300px、导航吃 259px、全站 9px 小字）在这里统一收口。
-     只要还有 v5 没覆盖到的新组件，就让 modern.css 兜着，别把规则搬回去。 -->
-<link rel="stylesheet" href="css/v5.css?v=__NOVA_VER__">
-<link rel="stylesheet" href="css/ui2.css?v=4">
-<link rel="stylesheet" href="css/ui3.css?v=4">
+<!-- 样式层（2026-11 重做）：只有四层，顺序即优先级，后面不再追加第五层。
+     旧版 app/theme/modern/v5/ui2/ui3/desktop 七个文件互相覆盖（同一组件最多被
+     定义 43 次，字号 23 种、圆角 18 种），这是"怎么改都不好看"的根因。
+     现在按 令牌 → 骨架 → 组件 → 页面 单向依赖，改配色只动 nx-tokens.css。 -->
+<link rel="stylesheet" href="css/nx-tokens.css?v=__NOVA_VER__">
+<link rel="stylesheet" href="css/nx-base.css?v=__NOVA_VER__">
+<link rel="stylesheet" href="css/nx-components.css?v=__NOVA_VER__">
+<link rel="stylesheet" href="css/nx-views.css?v=__NOVA_VER__">
 <script src="vendor/highlight.min.js?v=__NOVA_VER__"></script>
 <script src="vendor/marked.min.js?v=__NOVA_VER__"></script>
 <script src="vendor/xterm/xterm.min.js?v=__NOVA_VER__"></script>

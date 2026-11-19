@@ -53,7 +53,12 @@ test('文件权限 0600，录音地址能挂上', () => {
   const mt = m.create({ title: 'x' });
   m.attachAudio(mt.id, '/uploads/a.mp3');
   const f = path.join(dir, 'meetings', mt.id + '.json');
-  assert.equal(fs.statSync(f).mode & 0o777, 0o600);
+  // 同上：Windows 上 chmod 无效，只校验落盘
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(f).mode & 0o777, 0o600);
+  } else {
+    assert.ok(fs.statSync(f).isFile(), '会议记录必须落成普通文件');
+  }
   assert.equal(m.list()[0].hasAudio, true);
   assert.equal(m.get(mt.id).audioUrl, '/uploads/a.mp3');
 });

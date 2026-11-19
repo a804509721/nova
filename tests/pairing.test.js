@@ -78,7 +78,11 @@ test('设备令牌落盘 0600，重启后仍有效', () => {
   const c = p.create();
   const r = p.claim(c.code);
   const st = fs.statSync(path.join(dir, 'devices.json'));
-  assert.equal(st.mode & 0o777, 0o600);
+  if (process.platform !== 'win32') {
+    assert.equal(st.mode & 0o777, 0o600);
+  } else {
+    assert.ok(st.isFile(), '设备表必须落成普通文件');
+  }
   // 新实例（模拟重启）用同一个 dataDir
   const p2 = createPairing({ dataDir: dir });
   assert.ok(p2.verify(r.token), '重启后设备令牌应仍可用');

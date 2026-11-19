@@ -29,7 +29,12 @@ test('文件权限 0600', () => {
   a.save({ convId: 'c1', kind: 'markdown', title: 'x', body: 'y' });
   const f = path.join(dir, 'artifacts', 'c1');
   const name = fs.readdirSync(f)[0];
-  assert.equal(fs.statSync(path.join(f, name)).mode & 0o777, 0o600);
+  // Windows 没有 Unix 权限位语义，chmod(0600) 是 no-op；只在 POSIX 上断言
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(path.join(f, name)).mode & 0o777, 0o600);
+  } else {
+    assert.ok(fs.statSync(path.join(f, name)).isFile(), '产物必须落成普通文件');
+  }
 });
 
 test('看板 body 会被规范化（列 ≤12、卡 ≤100、字段转字符串）', () => {

@@ -49,8 +49,10 @@ test('落盘后可读回，且权限 600', () => {
     T.finishTrace(tr, { usage: { inTokens: 1 } });
     const file = T.writeTrace(dir, tr);
     assert.ok(file && fs.existsSync(file));
-    const mode = fs.statSync(file).mode & 0o777;
-    assert.equal(mode, 0o600, '轨迹里可能有代码片段，权限要 600');
+    if (process.platform !== 'win32') {
+      const mode = fs.statSync(file).mode & 0o777;
+      assert.equal(mode, 0o600, '轨迹里可能有代码片段，权限要 600');
+    }
     const back = T.readTrace(dir, 'conv-1', 'run-1');
     assert.equal(back.runId, 'run-1');
     assert.equal(back.tools[0].tool, 'terminal');

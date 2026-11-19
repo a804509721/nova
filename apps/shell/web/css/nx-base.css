@@ -1,0 +1,421 @@
+/* ============================================================================
+   Nova · 基础层（重置 / 滚动条 / 焦点 / 外壳布局 / 侧栏 / 顶栏）
+   ----------------------------------------------------------------------------
+   只负责"骨架"：谁在哪、多大、怎么滚动。组件外观在 nx-components.css，
+   各页面在 nx-views.css。这一层不出现任何组件专属的装饰。
+   ========================================================================== */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--f);
+  font-size: var(--t-14);
+  line-height: var(--lh-ui);
+  color: var(--fg);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  overscroll-behavior: none;
+}
+
+h1, h2, h3, h4, h5, h6, p, figure, blockquote, dl, dd { margin: 0; }
+ul, ol { margin: 0; padding: 0; }
+img, svg, video, canvas { display: block; max-width: 100%; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+table { border-collapse: collapse; }
+hr { border: 0; border-top: 1px solid var(--line); margin: var(--s4) 0; }
+[hidden], .hidden { display: none !important; }
+
+::selection { background: color-mix(in srgb, var(--brand) 26%, transparent); }
+
+/* ── 滚动条：细、无轨道、hover 才深 ─────────────────────────────────── */
+* { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: var(--rf);
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); background-clip: content-box; }
+::-webkit-scrollbar-corner { background: transparent; }
+
+/* ── 焦点：黑色描边（WorkBuddy 的做法），不用彩色光晕 ───────────────── */
+:focus { outline: none; }
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--r2);
+}
+input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offset: 0; }
+
+/* ============================================================================
+   外壳
+   ========================================================================== */
+.app {
+  display: flex;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+/* ── 侧栏 ────────────────────────────────────────────────────────────── */
+.convpanel {
+  flex: 0 0 var(--side-w);
+  width: var(--side-w);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-2);
+  border-right: 1px solid var(--line);
+  z-index: 30;
+}
+
+body.panel-hidden .convpanel { display: none; }
+
+.cp-head {
+  flex: 0 0 auto;
+  height: var(--head-h);
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: 0 var(--s3);
+}
+.cp-brand { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.cp-mark {
+  width: 24px; height: 24px;
+  flex: 0 0 24px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r2);
+  background: var(--ink);
+  color: var(--ink-inv);
+  font-size: var(--t-12);
+  font-weight: 700;
+  line-height: 1;
+}
+.cp-name {
+  font-size: var(--t-14);
+  font-weight: 600;
+  letter-spacing: -.01em;
+  color: var(--fg);
+}
+.cp-head .iconbtn { margin-left: auto; }
+
+/* 模型选择行 */
+.cp-model {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: 0 var(--s3) var(--s2);
+}
+.sel {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--h-md);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--line);
+  border-radius: var(--r3);
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color var(--d1) var(--ease), background var(--d1) var(--ease);
+}
+.sel:hover { border-color: var(--line-strong); background: var(--surface); }
+/* 模型选择里的 "Agent" 分组标签在 264px 侧栏里纯属占宽，
+   它把 "Nova 内核" 挤成 "Nova 内…"。隐藏实体，只留名字。 */
+.sel .sec { display: none; }
+.sel .mname {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--t-13);
+  font-weight: 500;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sel .grp { flex: 0 0 auto; font-size: var(--t-11); color: var(--fg-3); }
+.sel .caret { flex: 0 0 auto; display: grid; place-items: center; color: var(--fg-3); }
+.sel .caret svg { width: 14px; height: 14px; }
+
+/* 会话筛选 */
+.nx-side-search {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--h-md);
+  margin: 0 var(--s3) var(--s2);
+  padding: 0 var(--s2);
+  border: 1px solid var(--line);
+  border-radius: var(--r3);
+  background: var(--surface-3);
+  transition: background var(--d1) var(--ease), border-color var(--d1) var(--ease);
+}
+.nx-side-search:focus-within { background: var(--surface); border-color: var(--line-strong); }
+.nx-side-search svg { width: 14px; height: 14px; flex: 0 0 auto; color: var(--fg-3); }
+.nx-side-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--t-13);
+  color: var(--fg);
+  outline: none;
+}
+.nx-side-search input::placeholder { color: var(--fg-3); }
+.nx-side-search kbd {
+  flex: 0 0 auto;
+  font-family: var(--fm);
+  font-size: 10px;
+  line-height: 1;
+  padding: 3px 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r1);
+  color: var(--fg-3);
+  background: var(--surface);
+}
+
+/* 会话列表 */
+.sidelist {
+  flex: 1 1 auto;
+  min-height: 120px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: var(--s1) var(--s2);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* 导航：优先按内容取高，空间不够才收缩并内部滚动
+   （原来写死 max-height:46vh，920px 高的屏幕上「设置/主题/语言」会被挤到
+   折叠线以下，看起来像功能不存在） */
+.cp-nav {
+  flex: 0 1 auto;
+  /* min-height:0 必须写：flex 项默认 min-height:auto，会拒绝收缩到内容高度以下，
+     结果导航把自己撑出面板、设置项直接跑到屏幕外。 */
+  min-height: 0;
+  max-height: 44vh;
+  overflow-y: auto;
+  padding: var(--s1) var(--s2);
+  border-top: 1px solid var(--line);
+  /* 上下渐隐，提示"这一栏还能滚" */
+  mask-image: linear-gradient(to bottom, transparent 0, #000 8px, #000 calc(100% - 8px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 8px, #000 calc(100% - 8px), transparent 100%);
+}
+.navgroup + .navgroup { margin-top: 2px; }
+.navgroup-h {
+  font-size: var(--t-11);
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: var(--fg-3);
+  padding: var(--s2) var(--s2) var(--s1);
+  user-select: none;
+}
+
+/* 侧栏底部 */
+.cp-foot {
+  flex: 0 0 auto;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: 0 var(--s2);
+  border-top: 1px solid var(--line);
+}
+.cp-build {
+  font-family: var(--fm);
+  font-size: 10.5px;
+  color: var(--fg-3);
+  letter-spacing: .02em;
+  user-select: text;
+}
+.flexsp { flex: 1 1 auto; }
+
+/* ── 主区 ────────────────────────────────────────────────────────────── */
+.main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  background: var(--surface);
+  position: relative;
+}
+
+.view {
+  display: none;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+.view.active { display: flex; }
+
+/* 顶栏 */
+.chathead {
+  flex: 0 0 auto;
+  height: var(--head-h);
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: 0 var(--s3);
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: saturate(180%) blur(12px);
+  position: relative;
+  z-index: 10;
+}
+.nx-ch-title {
+  font-size: var(--t-14);
+  font-weight: 600;
+  color: var(--fg);
+  letter-spacing: -.01em;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(42ch, 34vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-left: var(--s2);
+}
+.status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  font-size: var(--t-12);
+  color: var(--fg-3);
+  white-space: nowrap;
+  padding-left: var(--s2);
+}
+
+/* 顶栏的执行器下拉：固定上限，不许跟标题抢宽度 */
+.ch-model {
+  flex: 0 1 auto;
+  max-width: 210px;
+  height: var(--h-sm);
+  font-size: var(--t-12);
+  color: var(--fg-2);
+  background-color: transparent;
+  border-color: transparent;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.ch-model:hover { background-color: var(--surface-3); border-color: transparent; }
+.status .dot {
+  width: 6px; height: 6px;
+  border-radius: var(--rf);
+  background: var(--fg-3);
+  flex: 0 0 auto;
+}
+.status .dot.on { background: var(--ok); }
+.status .dot.bad { background: var(--danger); }
+.status .dot.wait { background: var(--warn); }
+
+/* 主区滚动内容列：与阅读列同宽居中 */
+#msgs {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: var(--s5) max(20px, calc((100% - var(--col-w)) / 2)) var(--s2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  scroll-padding-bottom: 24px;
+}
+
+/* 输入区 */
+.composer {
+  flex: 0 0 auto;
+  padding: var(--s2) max(20px, calc((100% - var(--col-w)) / 2)) var(--s4);
+  background: var(--surface);
+}
+.inputbar {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s2);
+}
+
+/* ── 断线横幅 ────────────────────────────────────────────────────────── */
+.connbanner {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translate(-50%, -140%);
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  height: var(--h-sm);
+  padding: 0 var(--s3);
+  border-radius: var(--rf);
+  background: var(--ink);
+  color: var(--ink-inv);
+  font-size: var(--t-12);
+  font-weight: 500;
+  box-shadow: var(--sh-pop);
+  transition: transform var(--d2) var(--ease);
+  pointer-events: none;
+}
+.connbanner.show { transform: translate(-50%, 0); }
+
+/* ── 遮罩 ────────────────────────────────────────────────────────────── */
+.nx-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  background: rgba(0, 0, 0, .28);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--d2) var(--ease);
+}
+
+/* ============================================================================
+   窄屏：侧栏变抽屉
+   ========================================================================== */
+@media (max-width: 900px) {
+  .convpanel {
+    position: fixed;
+    top: 0; bottom: 0; left: 0;
+    width: min(86vw, var(--side-w));
+    flex-basis: auto;
+    transform: translateX(-102%);
+    transition: transform var(--d3) var(--ease);
+    box-shadow: none;
+  }
+  body:not(.panel-hidden) .convpanel {
+    transform: none;
+    box-shadow: var(--sh-pop);
+  }
+  body.panel-hidden .convpanel { display: flex; }
+  body:not(.panel-hidden) .nx-scrim { opacity: 1; pointer-events: auto; }
+  #msgs, .composer { padding-left: var(--s4); padding-right: var(--s4); }
+  .nx-ch-title { max-width: 30vw; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}

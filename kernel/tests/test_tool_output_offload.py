@@ -12,6 +12,7 @@
 
 import os
 import stat
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,8 +50,11 @@ class OffloadTest(unittest.TestCase):
         path = Path(out.split("完整输出已落盘：")[1].split(" ——")[0].strip())
         self.assertTrue(path.exists(), "全文必须真的落盘")
         self.assertEqual(path.read_text(encoding="utf-8"), body)
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, "工具输出可能有凭据，权限 600")
-        self.assertIn(".nova/tool-output", str(path))
+        if sys.platform != "win32":
+            # Windows 没有 Unix 权限位语义，chmod(0600) 是 no-op
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, "工具输出可能有凭据，权限 600")
+        # Windows 路径分隔符是反斜杠，断言前统一成正斜杠再比
+        self.assertIn(".nova/tool-output", str(path).replace("\\", "/"))
         self.assertIn("terminal", path.name)
 
     def test_switch_off_keeps_everything(self):
