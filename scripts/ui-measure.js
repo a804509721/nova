@@ -167,6 +167,8 @@ const LANG_JS = `(() => {
     const page = await newPage(b.port);
     client = await cdpConnect(page.webSocketDebuggerUrl);
     await client.send('Page.enable');
+    await client.send('Network.enable');
+    await client.send('Network.setCacheDisabled', { cacheDisabled: true });;
     if (LANG) {
       await client.send('Page.addScriptToEvaluateOnNewDocument', {
         source: `try{localStorage.setItem('nova.lang', ${JSON.stringify(LANG)})}catch(e){}`,
