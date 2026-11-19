@@ -1,0 +1,139 @@
+/* ============================================================
+   UI v2 —— 控件系统（按钮先做，其余逐块跟上）
+   ------------------------------------------------------------
+   为什么重写：改之前实测 127 个按钮、14 种样式签名、9 种高度
+   （12/20/21/22/24/28/30/34/36px）。同一个页面里"复制/朗读/删除"
+   是 20px，"×"是 12px，主按钮 30~36px —— 点不准，看着也散。
+
+   这里定三档高度 + 一套状态（hover/active/focus/disabled/loading），
+   所有按钮都从令牌取值，不再各写一套。
+   ============================================================ */
+:root{
+  /* 尺寸阶梯 */
+  --ctl-h-sm:24px; --ctl-h:28px; --ctl-h-lg:32px; --ctl-h-xl:36px;
+  --ctl-r:8px; --ctl-r-sm:6px; --ctl-r-pill:999px;
+  --ctl-px:10px; --ctl-px-lg:14px;
+  --fs-xs:11.5px; --fs-sm:12.5px; --fs-base:13px; --fs-lg:14.5px;
+
+  /* 状态 */
+  --ctl-bg:transparent;
+  --ctl-bg-hover:rgba(148,163,184,.10);
+  --ctl-bg-active:rgba(148,163,184,.18);
+  --ctl-line:var(--border-soft);
+  --ctl-fg:var(--text);
+  --ctl-fg-dim:var(--muted2);
+
+  /* 动效：120ms 是"有反馈但不拖"的点 */
+  --ease:cubic-bezier(.2,.7,.3,1);
+  --dur:120ms;
+}
+
+/* ---------- 基础按钮 ---------- */
+.btn,.btn-primary,.btn-danger,.btn-ghost{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  height:var(--ctl-h-lg);padding:0 var(--ctl-px-lg);
+  border-radius:var(--ctl-r);border:1px solid var(--ctl-line);
+  background:var(--ctl-bg);color:var(--ctl-fg);
+  font-size:var(--fs-base);font-weight:600;line-height:1;letter-spacing:.01em;
+  cursor:pointer;white-space:nowrap;
+  transition:background var(--dur) var(--ease),border-color var(--dur) var(--ease),
+             color var(--dur) var(--ease),transform var(--dur) var(--ease);
+}
+.btn:hover,.btn-ghost:hover{background:var(--ctl-bg-hover);border-color:var(--border)}
+.btn:active,.btn-ghost:active{transform:translateY(.5px)}
+.btn-primary{
+  background:var(--accent);border-color:var(--accent);color:#fff;
+  box-shadow:0 1px 0 rgba(255,255,255,.12) inset,0 6px 16px -12px rgba(0,0,0,.8);
+}
+.btn-primary:hover{filter:brightness(1.06)}
+.btn-primary:active{filter:brightness(.96)}
+.btn-danger{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 40%,transparent)}
+.btn-danger:hover{background:color-mix(in srgb,var(--danger) 12%,transparent)}
+
+/* 尺寸变体：放得下就用，放不下才用 sm/xs，禁止再手写 height */
+.btn.sm,.btn-primary.sm,.btn-ghost.sm{height:var(--ctl-h);padding:0 var(--ctl-px);font-size:var(--fs-sm);border-radius:var(--ctl-r-sm)}
+.btn.xs,.btn-primary.xs,.btn-ghost.xs{height:var(--ctl-h-sm);padding:0 8px;font-size:var(--fs-xs);border-radius:var(--ctl-r-sm)}
+.btn.lg,.btn-primary.lg{height:var(--ctl-h-xl);padding:0 18px;font-size:var(--fs-lg)}
+
+/* 图标按钮：28×28 是能点准的下限 */
+.iconbtn{
+  width:var(--ctl-h);height:var(--ctl-h);padding:0;
+  display:inline-flex;align-items:center;justify-content:center;
+  border-radius:var(--ctl-r);border:1px solid transparent;background:transparent;
+  color:var(--ctl-fg-dim);cursor:pointer;
+  transition:background var(--dur) var(--ease),color var(--dur) var(--ease);
+}
+.iconbtn:hover{background:var(--ctl-bg-hover);color:var(--ctl-fg)}
+.iconbtn:active{background:var(--ctl-bg-active)}
+.iconbtn svg{width:16px;height:16px}
+.iconbtn.sm{width:var(--ctl-h-sm);height:var(--ctl-h-sm);border-radius:var(--ctl-r-sm)}
+.iconbtn.sm svg{width:14px;height:14px}
+
+/* 消息里的操作（复制/朗读/删除/分叉）：统一 24px，平时淡、指向该条消息才亮 */
+#msgs .msg:is(.asst,.user,.sys,.tool,.plan,.logfold,.err) .hd .cpbtn,
+#msgs .msg:is(.asst,.user,.sys,.tool,.plan,.logfold,.err) .hd .ttsbtn,
+#msgs .msg:is(.asst,.user,.sys,.tool,.plan,.logfold,.err) .hd .delbtn,
+#convPanel .convitem .fork,#convPanel .convitem .del,
+.cpbtn,.ttsbtn,.delbtn,.fork,.del{
+  width:var(--ctl-h-sm);height:var(--ctl-h-sm);min-width:var(--ctl-h-sm);
+  padding:0;border-radius:var(--ctl-r-sm);border:1px solid transparent;
+  background:transparent;color:var(--ctl-fg-dim);
+  display:inline-flex;align-items:center;justify-content:center;
+  font-size:var(--fs-xs);opacity:.55;
+  transition:opacity var(--dur) var(--ease),background var(--dur) var(--ease),color var(--dur) var(--ease);
+}
+#msgs .msg:is(.asst,.user,.sys,.tool,.plan,.logfold,.err) .hd .cpbtn svg,
+#msgs .msg:is(.asst,.user,.sys,.tool,.plan,.logfold,.err) .hd .ttsbtn svg,
+#msgs .msg:is(.asst,.user,.sys,.tool,.plan,.logfold,.err) .hd .delbtn svg,
+#convPanel .convitem .fork svg,#convPanel .convitem .del svg{width:14px;height:14px}
+#msgs .msg:hover .cpbtn,#msgs .msg:hover .ttsbtn,#msgs .msg:hover .delbtn,
+#msgs .msg:hover .fork,#msgs .msg:hover .del,
+#convPanel .convitem:hover .fork,#convPanel .convitem:hover .del,
+#convPanel .convitem.active .fork,#convPanel .convitem.active .del{opacity:1}
+.cpbtn:hover,.ttsbtn:hover,.fork:hover,.del:hover{background:var(--ctl-bg-hover);color:var(--ctl-fg)}
+.delbtn:hover,.del:hover{
+  background:color-mix(in srgb,var(--danger) 14%,transparent);color:var(--danger);
+}
+
+/* ---------- 状态：键盘焦点、禁用、加载 ---------- */
+.btn:focus-visible,.btn-primary:focus-visible,.btn-ghost:focus-visible,.btn-danger:focus-visible,
+.iconbtn:focus-visible,#msgs .msg .cpbtn:focus-visible,#msgs .msg .delbtn:focus-visible,
+.tabitem:focus-visible,.railitem:focus-visible,[role="button"]:focus-visible,
+select:focus-visible,input:focus-visible,textarea:focus-visible{
+  outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--ctl-r);
+}
+.btn:disabled,.btn-primary:disabled,.btn-ghost:disabled,.iconbtn:disabled,
+.btn[aria-disabled="true"]{opacity:.45;cursor:not-allowed;transform:none;filter:none}
+.btn.loading,.btn-primary.loading{color:transparent;position:relative;pointer-events:none}
+.btn.loading::after,.btn-primary.loading::after{
+  content:'';position:absolute;width:14px;height:14px;border-radius:50%;
+  border:2px solid rgba(255,255,255,.5);border-top-color:#fff;
+  animation:ctl-spin .7s linear infinite;
+}
+@keyframes ctl-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){
+  .btn,.iconbtn,#msgs .msg .cpbtn,#msgs .msg .ttsbtn{transition:none}
+  .btn.loading::after,.btn-primary.loading::after{animation-duration:2s}
+}
+
+/* 触屏：目标再放大一档（Apple/Google 都建议 ≥44，这里取 36 折中，避免把布局撑破） */
+@media (pointer:coarse){
+  :root{--ctl-h:32px;--ctl-h-sm:28px;--ctl-h-lg:36px;--ctl-h-xl:40px}
+  #msgs .msg:is(.asst,.user,.sys,.tool,.plan,.logfold,.err) .hd .cpbtn,
+#msgs .msg:is(.asst,.user,.sys,.tool,.plan,.logfold,.err) .hd .ttsbtn,
+#msgs .msg:is(.asst,.user,.sys,.tool,.plan,.logfold,.err) .hd .delbtn,
+#convPanel .convitem .fork,#convPanel .convitem .del,
+.cpbtn,.ttsbtn,.delbtn,.fork,.del{opacity:1}
+}
+
+/* ---------- 输入控件同阶 ---------- */
+input[type="text"],input[type="search"],select,textarea,.inp{
+  height:var(--ctl-h-lg);border-radius:var(--ctl-r);border:1px solid var(--ctl-line);
+  background:var(--panel);color:var(--ctl-fg);font-size:var(--fs-base);
+  padding:0 var(--ctl-px);transition:border-color var(--dur) var(--ease),box-shadow var(--dur) var(--ease);
+}
+textarea{height:auto;padding:8px var(--ctl-px);line-height:1.6}
+input:focus,select:focus,textarea:focus,.inp:focus{
+  border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent);outline:none;
+}
+input::placeholder,textarea::placeholder{color:var(--ctl-fg-dim);opacity:1}
