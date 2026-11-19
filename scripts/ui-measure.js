@@ -145,12 +145,12 @@ const LANG_JS = `(() => {
     while ((n = w.nextNode())) {
       const p = n.parentNode;
       if (!p || /^(SCRIPT|STYLE|CODE|PRE)$/.test(p.nodeName)) continue;
-      if (p.closest && p.closest('#msgs')) continue;     // 会话内容是用户数据
+      if (p.closest && p.closest('#msgs,.nx-ch-title')) continue;   // 会话正文/标题是用户数据
       const t = (n.nodeValue || '').trim();
       if (CJK.test(t)) hits.push(t.slice(0, 40));
     }
     sc.querySelectorAll('[title],[placeholder],[aria-label]').forEach(el => {
-      if (el.closest && el.closest('#msgs')) return;
+      if (el.closest && el.closest('#msgs,.nx-ch-title')) return;
       for (const a of ['title', 'placeholder', 'aria-label']) {
         const v = el.getAttribute(a);
         if (v && CJK.test(v)) hits.push(a + '=' + v.slice(0, 40) + ' @' + (el.id ? '#' + el.id : el.tagName.toLowerCase() + '.' + (el.className || '').toString().slice(0, 30)));

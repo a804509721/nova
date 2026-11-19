@@ -17,6 +17,14 @@ function shortModelLabel(s){
   return head.slice(0,10);
 }
 export async function loadConvs(){
+// 微信等渠道的会话标题是「微信 · o9cq80xf5a」：渠道前缀做成小标签，
+// 剩下的当主标题 —— 否则十行都以"微信 ·"开头，看起来全是同一个会话。
+function prettyTitle(title){
+  const t = String(title || '未命名会话');
+  const m = t.match(/^(微信|飞书|钉钉|Telegram|Slack|Discord)\s*[·:]\s*(.+)$/);
+  return m ? { main: m[2], tag: m[1] } : { main: t, tag: null };
+}
+
   const r=await api.conversations();state.convs=await r;
   if(!state.convs.length){els.convList.innerHTML='<div class="empty"><span class="eico">'+icon('chat')+'</span>暂无会话，点上方「新建」开始</div>';return}
   els.convList.innerHTML=state.convs.map(c=>{
@@ -38,8 +46,8 @@ export async function loadConvs(){
       : (isKernel ? '' : '<span class="cmodel">' + esc(shortModelLabel(mlabel)) + '</span>');
     return `<div class="convitem ${isGroup?'group':''} ${c.id===state.currentConv?'active':''}" data-id="${c.id}">
       <span class="ci-ico ${c.status==='running'?'is-run':''}">${ico}</span>
-      <div class="ct"><div class="ctitle"><span class="ct-t">${esc(c.title)}</span></div>
-      <div class="cmeta">${statusBadge(c.status)}${mtag}${(mtag)?'<span class="cm-dot">·</span>':''}${c.messageCount} 条<span class="cm-time">${time}</span></div></div>
+      <div class="ct"><div class="ctitle"><span class="ct-t">${esc(prettyTitle(c.title).main)}</span>${prettyTitle(c.title).tag?`<span class="ct-tag">${esc(prettyTitle(c.title).tag)}</span>`:''}</div>
+      <div class="cmeta">${statusBadge(c.status)}${mtag}${(mtag)?'<span class="cm-dot">·</span>':''}<span class="cm-count">${c.messageCount} 条</span><span class="cm-time">${time}</span></div></div>
       <button class="fork" data-fork="${c.id}" title="分支：把这个会话复制成新会话">${icon('git')}</button>
       <button class="del" data-del="${c.id}" title="删除会话">${icon('close')}</button></div>`;
   }).join('');
