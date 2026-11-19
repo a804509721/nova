@@ -23,7 +23,9 @@ const ASSERT = arg('assert', '');
 const PROBE = (arg('probeViews', '') || '').split(',').filter(Boolean);
 const LANG = arg('lang', '');           // zh-CN / en-US：先写 localStorage 再加载
 const ASSERT_LANG = arg('assertLang', '');
-const TOKEN = arg('token', '');          // 配对设备令牌：写进 localStorage 模拟手机
+const TOKEN = arg('token', '');
+const SHOT = arg('shot', '');
+const THEME = arg('theme', '');          // light / dark-blue：截图前先设主题            // 截图输出路径（CDP Page.captureScreenshot）          // 配对设备令牌：写进 localStorage 模拟手机
 const CHROME = arg('chrome', process.env.CHROME_BIN || '/snap/bin/chromium');
 const TIMEOUT = Number(arg('timeout', 30000));
 
@@ -170,6 +172,11 @@ const LANG_JS = `(() => {
         source: `try{localStorage.setItem('nova.lang', ${JSON.stringify(LANG)})}catch(e){}`,
       });
     }
+    if (THEME) {
+      await client.send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `try{localStorage.setItem('nova-theme', ${JSON.stringify(THEME)})}catch(e){}`,
+      });
+    }
     if (TOKEN) {
       await client.send('Page.addScriptToEvaluateOnNewDocument', {
         source: `try{localStorage.setItem('nova.token', ${JSON.stringify(TOKEN)})}catch(e){}`,
@@ -204,9 +211,16 @@ const LANG_JS = `(() => {
     m.overflowX = m.docScrollWidth - m.docClientWidth;
     if (m.overflowX > 1) fails.push(`横向溢出 ${m.overflowX}px`);
     if (m.count < 12) fails.push(`导航条目只有 ${m.count} 个（要求 ≥12）`);
+    // 折叠式导航下"有条目不在视口"是设计而非缺陷，只有全展开时才当失败
     if (ASSERT !== 'nav' && ASSERT !== 'all') {
-      const outside = m.items.filter(i => !i.visible).map(i => i.v);
-      if (outside.length) fails.push(`视口外的条目：${outside.join(', ')}`);
+      const collapsed = await client.send('Runtime.evaluate', {
+        expression: `document.querySelectorAll('.cp-nav .navgroup.collapsed').length`,
+        returnByValue: true,
+      });
+      if (!collapsed.result.value) {
+        const outside = m.items.filter(i => !i.visible).map(i => i.v);
+        if (outside.length) fails.push(`视口外的条目：${outside.join(', ')}`);
+      }
     }
 
     if (ASSERT === 'nav' || ASSERT === 'all') {
@@ -337,6 +351,12 @@ const LANG_JS = `(() => {
       if (!m.mobile.panelShown) fails.push('侧栏抽屉打不开');
       if (m.mobile.navVisible < 10) fails.push('抽屉里只看到 ' + m.mobile.navVisible + ' 个导航项');
       if (m.mobile.touchTargets > 0) fails.push(m.mobile.touchTargets + ' 个导航项点击区小于 28px');
+    }
+
+    if (SHOT) {
+      const cap = await client.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+      fs.writeFileSync(SHOT, Buffer.from(cap.data, 'base64'));
+      m.screenshot = SHOT;
     }
 
     m.ok = fails.length === 0;
