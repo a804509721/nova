@@ -2030,3 +2030,22 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
   .cv-side{flex-direction:row;overflow-x:auto;max-height:none}
   .cv-item{flex:0 0 auto}
 }
+
+/* 导航分组占了太多高度，把会话列表压成 112px（看起来"只有一个对话"）。
+   这里给列表一个下限，导航收紧到 26px 一行并在必要时自己滚。 */
+/* 会话列表优先：分组做成可折叠（默认只展开当前视图所在组），
+   否则 17 个导航项会把列表压到只剩一条。 */
+#convPanel .convlist,
+#convPanel #convList{min-height:40vh;flex:1 1 auto}
+#convPanel .cp-nav{flex:0 0 auto;min-height:0;max-height:none;overflow-y:auto}
+#convPanel .navgroup.collapsed .tabitem{display:none}
+#convPanel .navgroup-h{cursor:pointer;display:flex;align-items:center;gap:6px}
+#convPanel .navgroup-h::after{content:'';width:0;height:0;margin-left:auto;
+  border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor;
+  opacity:.55;transition:transform .15s}
+#convPanel .navgroup.collapsed .navgroup-h::after{transform:rotate(-90deg)}
+#convPanel .navgroup-h:hover{color:var(--text)}
+#convPanel .navgroup-h{padding:5px 8px 1px;font-size:9.5px;line-height:1.15}
+#convPanel .cp-nav .tabitem{height:24px;gap:7px;padding:0 8px}
+#convPanel .cp-nav .tabitem svg{width:14px;height:14px}
+#convPanel .cp-nav .tabitem span{font-size:12.5px}

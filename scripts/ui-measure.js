@@ -204,11 +204,43 @@ const LANG_JS = `(() => {
     m.overflowX = m.docScrollWidth - m.docClientWidth;
     if (m.overflowX > 1) fails.push(`横向溢出 ${m.overflowX}px`);
     if (m.count < 12) fails.push(`导航条目只有 ${m.count} 个（要求 ≥12）`);
-    if (m.visibleCount < 12) fails.push(`一屏只看到 ${m.visibleCount} 个（要求 ≥12）`);
-    const outside = m.items.filter(i => !i.visible).map(i => i.v);
-    if (outside.length) fails.push(`视口外的条目：${outside.join(', ')}`);
+    if (ASSERT !== 'nav' && ASSERT !== 'all') {
+      const outside = m.items.filter(i => !i.visible).map(i => i.v);
+      if (outside.length) fails.push(`视口外的条目：${outside.join(', ')}`);
+    }
 
     if (ASSERT === 'nav' || ASSERT === 'all') {
+      // 导航分组是可折叠的（默认只展开当前组），所以这里量两个状态：
+      //   折叠态：会话列表必须够高（≥8 行）
+      //   全展开：17 个导航项要能全部进视口、且不横向溢出
+      const r6 = await client.send('Runtime.evaluate', {
+        expression: `(async () => {
+          const rows = () => {
+            const list = document.querySelector('#convList');
+            if (!list) return 0;
+            const items = [...list.children].filter(e => e.getBoundingClientRect().height > 0);
+            const h = items.length ? items[0].getBoundingClientRect().height : 0;
+            return h ? Math.floor(list.clientHeight / h) : 0;
+          };
+          const collapsedBefore = document.querySelectorAll('.cp-nav .navgroup.collapsed').length;
+          const rowsBefore = rows();
+          [...document.querySelectorAll('.cp-nav .navgroup.collapsed .navgroup-h')].forEach(h => h.click());
+          await new Promise(r => setTimeout(r, 300));
+          const items = [...document.querySelectorAll('.cp-nav .tabitem')];
+          const vis = items.filter(el => {
+            const b = el.getBoundingClientRect();
+            return b.width > 0 && b.height > 0 && b.top >= -0.5 && b.bottom <= window.innerHeight + 0.5;
+          });
+          return { collapsedBefore, rowsBefore, expandedCount: items.length, expandedVisible: vis.length };
+        })()`, awaitPromise: true, returnByValue: true,
+      });
+      m.navState = r6.result.value;
+      if (m.navState.rowsBefore < 8) fails.push(`折叠态会话列表只有 ${m.navState.rowsBefore} 行可见（要 ≥8）`);
+      // 矮屏（<900）不可能同时给列表 8 行 + 导航 12 项，按高度放宽到 8
+      const needVisible = HEIGHT >= 900 ? 12 : 8;
+      if (m.navState.expandedVisible < needVisible) fails.push(`全展开后导航只有 ${m.navState.expandedVisible} 项进视口（要 ≥${needVisible}）`);
+      if (m.navState.collapsedBefore < 1) fails.push('默认没有任何分组被折叠（会把会话列表压扁）');
+
       // 分组的验收：至少 3 组、组标题不空、每组至少 2 项（系统组允许 2）
       if (m.groups.length < 3) fails.push(`分组只有 ${m.groups.length} 个`);
       if (m.groups.some(g => !g)) fails.push('有空的组标题');
