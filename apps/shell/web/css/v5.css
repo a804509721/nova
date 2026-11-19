@@ -2053,3 +2053,110 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 /* 记忆页：来源标签（USER.md / 手动添加），只读条目不显示删除 */
 .mem-src{font-size:10.5px;font-weight:700;padding:1px 6px;border-radius:5px;
   background:rgba(148,163,184,.16);color:var(--muted2);white-space:nowrap}
+
+/* ============================================================
+   修复：侧栏永远是深底（--side-bg:#111318），但里面的文字用的是
+   主题令牌（浅色主题下 --text 是近黑、--muted 是中灰）→ 深底上的深字，
+   浅色主题里侧栏几乎读不出来（2026-11-19 用户截图实测）。
+   这里给侧栏一套独立令牌，两套主题下都用"深底浅字"。
+   ============================================================ */
+:root{
+  --side-text:#E7EAF0;      /* 侧栏主文字 */
+  --side-dim:#9AA1AC;       /* 次要文字：时间、模型名、分组标题 */
+  --side-line:#23262E;      /* 侧栏分隔线 */
+  --side-hover:rgba(255,255,255,.06);
+  --side-on:rgba(255,255,255,.10);
+}
+#convPanel .navgroup-h{color:var(--side-dim)}
+#convPanel .navgroup-h:hover{color:var(--side-text)}
+#convPanel .cp-nav .tabitem{color:var(--side-dim)}
+#convPanel .cp-nav .tabitem:hover{background:var(--side-hover);color:var(--side-text)}
+#convPanel .cp-nav .tabitem.on{background:var(--side-on);color:#fff}
+#convPanel .cp-nav .tabitem.on svg{stroke:#fff}
+#convPanel .convitem{color:var(--side-text)}
+#convPanel .convitem .ct .cmodel,
+#convPanel .convitem .ct .cmeta,
+#convPanel .convitem .ct .cm-dot,
+#convPanel .convitem .cwhen,
+#convPanel .convitem .ccount{color:var(--side-dim)}
+#convPanel .convitem:hover{background:var(--side-hover)}
+#convPanel .convitem.active{background:var(--side-on)}
+#convPanel .convitem.active .ct .t,
+#convPanel .convitem .ct .t{color:var(--side-text)}
+#convPanel .sidehead h2,
+#convPanel .cp-name{color:var(--side-text)}
+#convPanel .sideinput, #convPanel .convfilter{color:var(--side-text)}
+#convPanel .convfilter::placeholder{color:var(--side-dim);opacity:1}
+
+/* 浅色主题下正文区域的次要文字偏灰，抬一档对比度（原 #72767E 在 #F1F2F4 上 4.2:1） */
+:root[data-theme="light"]{ --muted2:#6A6F78; }
+
+/* ============================================================
+   精致度收口（2026-11-19）
+   目标不是换风格，是把"每一处各写一套"的地方收成一套：
+   字号阶梯 / 圆角 / 内距 / 边框 / 阴影单一来源。
+   ============================================================ */
+:root{
+  --fs-nav:13px; --fs-group:10.5px; --fs-conv:13.5px; --fs-meta:11.5px;
+  --r-card:12px; --r-ctl:9px; --r-pill:999px;
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px;
+  --ring:0 0 0 1px var(--border-soft);
+}
+/* 侧栏：字阶统一 + 时间/条数用等宽数字，避免抖动 */
+#convPanel .cp-nav .tabitem span{font-size:var(--fs-nav);letter-spacing:.01em}
+#convPanel .navgroup-h{font-size:var(--fs-group);letter-spacing:.08em;text-transform:uppercase;font-weight:700}
+#convPanel .convitem .ct .t{font-size:var(--fs-conv);font-weight:600;line-height:1.35}
+#convPanel .convitem .cwhen,#convPanel .convitem .ccount,#convPanel .convitem .ct .cmodel{font-size:var(--fs-meta);font-variant-numeric:tabular-nums}
+#convPanel .convitem{border-radius:var(--r-ctl);padding:8px 10px;gap:8px}
+#convPanel .convitem .ct .cm-dot{display:none}          /* 渠道点与后面的文字重复，去掉噪音 */
+#convPanel .convitem.active{box-shadow:inset 2px 0 0 var(--accent)}
+#convPanel .sidehead h2{font-size:13px;font-weight:700;letter-spacing:.01em}
+
+/* 输入区：去掉底下那条色带（.composer 的底色与消息区不一致 → 一条明显的接缝） */
+.composer{background:transparent}
+.inputbar{border-radius:14px;box-shadow:none}
+#msgs{padding-bottom:var(--sp-3)}
+
+/* 右侧面板：卡片统一 1px 边框、无渐变、标题同阶 */
+.rcard, .runcard, .panel-card, #insPanel .card{
+  border:1px solid var(--border-soft);border-radius:var(--r-card);background:var(--panel);box-shadow:none;
+}
+.rcard-h, .runcard .rc-title, .panel-h h4{font-size:12.5px;font-weight:700;letter-spacing:.01em}
+.rcount, .badge, .pill{border-radius:var(--r-pill);font-variant-numeric:tabular-nums}
+
+/* 右侧「计划 / 命令 / 改动」：统一成三张同构卡片（保留原有的极轻投影，只把圆角/边框统一） */
+.rdcard{
+  border:1px solid var(--border-soft);border-radius:var(--r-card);
+  background:var(--panel);box-shadow:0 1px 2px rgba(16,24,40,.05);overflow:hidden;
+}
+:root[data-theme="dark"] .rdcard,:root[data-theme="dark-blue"] .rdcard{box-shadow:0 10px 24px -18px rgba(0,0,0,.7)}
+
+/* 命令列表：不再是 5 个各自带边框的盒子，合成一张卡里的行（中间一条分隔线） */
+.rd-card-cmd .rd-cmd{border:0;border-radius:0;background:transparent;box-shadow:none}
+.rd-card-cmd .rd-cmd + .rd-cmd{border-top:1px solid var(--border-soft)}
+.rd-card-cmd .rd-cmd:hover{background:rgba(148,163,184,.06)}
+.rdcard + .rdcard{margin-top:var(--sp-2)}
+.rdh{padding:9px 12px;gap:8px}
+.rdh-t{font-size:12.5px;font-weight:700}
+.rdh-n{font-size:11px;font-variant-numeric:tabular-nums;border-radius:var(--r-pill)}
+.rd-body,.rdlist{padding:6px 10px 10px}
+.rd-body .row,.rdlist .row{padding:5px 2px;line-height:1.5}
+
+/* 会话条目：标题一行、超出省略；选中态用左侧竖条而不是整块实心 */
+#convPanel .convitem .ct .t{
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+}
+#convPanel .convitem.active{background:rgba(var(--accentRGB),.10);box-shadow:inset 2px 0 0 var(--accent)}
+#convPanel .convitem .ccount{opacity:.85}
+
+/* 导航：组与组之间留 6px，行高 28px，底部工具行与导航之间一条细线 */
+#convPanel .cp-nav .tabitem{height:28px}
+#convPanel .navgroup + .navgroup{margin-top:6px}
+#convPanel .cp-nav{padding-bottom:6px}
+#convPanel .cp-nav ~ *{border-top:1px solid var(--side-line,var(--border-soft))}
+#convPanel .convactions,#convPanel .sidefoot{border-top:1px solid var(--side-line,var(--border-soft));margin-top:6px;padding-top:8px}
+
+/* 右侧坞：底色比卡片深一档，卡片才"浮"得出来（原来白卡片放在白底上，边界全靠 1px 线） */
+.rdscroll{background:var(--bg);padding:10px 10px 14px;gap:8px;display:flex;flex-direction:column;min-height:0;overflow-y:auto}
+.rdscroll > .rdcard{flex:0 0 auto}
+.rdscroll .rdcard{background:var(--panel)}
