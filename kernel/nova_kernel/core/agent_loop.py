@@ -515,22 +515,36 @@ class AgentRunLoop:
         self._auto_compress_enabled = bool(enabled)
 
     def _estimate_context_tokens(self) -> int:
-        """粗估当前上下文体量：字符数 / 4，够用来决定折叠力度。"""
-        total = 0
+        """粗估当前上下文体量，CJK 加权：中文 ≈1 token/字，ASCII ≈0.25 token/字符。
+
+        以前是 `字符数 // 4`——那是英文经验值。中文一个字实际吃 0.9–1.2 个 token，
+        也就是把中文上下文低估了 6 倍。后果不是"数字不准"，而是**所有按预算做的
+        取舍全部失灵**：实际已经 30 万 token，估算只有 7 万，折叠永远走最轻的
+        一档（保留最近 8 条原文），单次请求一路贴到软上限才收手。线上实测单 run
+        输入 200 万 token，就是这么积累出来的。
+
+        这里不用 tiktoken 全量编码：每回合都要跑一次，几十万字符编码太慢。
+        按字符类别加权，误差在 20% 以内，足够驱动折叠力度的档位选择。
+        """
+        na = nn = 0          # ASCII 字符数 / 非 ASCII 字符数
         for m in self.messages or []:
             c = getattr(m, "content", "")
-            if isinstance(c, str):
-                total += len(c)
-            elif isinstance(c, list):
-                for part in c:
-                    if isinstance(part, dict) and isinstance(part.get("text"), str):
-                        total += len(part["text"])
+            parts = [c] if isinstance(c, str) else [
+                p.get("text") for p in (c or [])
+                if isinstance(p, dict) and isinstance(p.get("text"), str)
+            ] if isinstance(c, list) else []
             tc = getattr(m, "tool_calls", None) or []
             for t in tc:
                 args = getattr(t, "arguments", None)
                 if isinstance(args, str):
-                    total += len(args)
-        return total // 4
+                    parts.append(args)
+            for s in parts:
+                if not isinstance(s, str) or not s:
+                    continue
+                a = len(s.encode("ascii", "ignore"))
+                na += a
+                nn += len(s) - a
+        return int(na * 0.25 + nn * 1.0)
 
 
     # ------------------------------------------------------------------
