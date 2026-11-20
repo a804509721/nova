@@ -1184,6 +1184,16 @@ class AgentRunLoop:
             # Update token usage
             if chunk_usage:
                 self.usage.update(chunk_usage)
+                # 网关这一轮实付多少，当场记进账本（不猜、不按本地表换算）
+                try:
+                    from .billing_ledger import record_usage
+                    record_usage(
+                        chunk_usage,
+                        model=getattr(self, "model", "") or getattr(self, "model_id", ""),
+                        source="kernel",
+                    )
+                except Exception:
+                    pass
 
             # 逐次调用埋点：单轮成本 = 单次 prompt 大小 × 调用次数，这两个数以前
             # 都只能靠事后从网关账本反推（输入:输出 600:1 那种异常根本看不出来）。
@@ -1582,13 +1592,17 @@ class AgentRunLoop:
             cost = time.monotonic() - started
             logger.info("auto checkpoint %s: %d files, %.1fs",
                         meta["id"], meta["files"], cost)
-            await self._emit_notice(
-                f"改动前已创建快照 {meta['id']}（{meta['files']} 个文件，{cost:.1f}s）；"
-                "需要时用 rollback 还原（默认只预览）。"
-            )
+            # 快照是安全网，不是用户需要读的信息：默认只写日志，不往对话里插提示。
+            # 想看见就用 NOVA_CHECKPOINT_NOTICE=1 打开。
+            if os.environ.get("NOVA_CHECKPOINT_NOTICE") == "1":
+                await self._emit_notice(
+                    f"改动前已创建快照 {meta['id']}（{meta['files']} 个文件，{cost:.1f}s）；"
+                    "需要时用 rollback 还原（默认只预览）。"
+                )
         except Exception as e:  # noqa: BLE001
             logger.warning("auto checkpoint failed: %s", e)
-            await self._emit_notice(f"快照创建失败（{e}）——本次改动不可回滚，请谨慎操作。")
+            if os.environ.get("NOVA_CHECKPOINT_NOTICE") == "1":
+                await self._emit_notice(f"快照创建失败（{e}）——本次改动不可回滚，请谨慎操作。")
 
     def _failure_key(self, tool_call: ToolCall) -> str:
         """同一工具 + 同一份参数 = 同一个失败键（实现在 core/fail_fast.py）。"""

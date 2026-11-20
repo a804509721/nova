@@ -59,6 +59,8 @@ module.exports = function createLlm(config) {
             return;
           }
           let buf = '';
+          let billedCost = null;  // 网关实付金额（人民币）：中转站直接在 chunk 顶层给 cost_cny
+          let traceId = null;
           res.setEncoding('utf8');
           res.on('data', chunk => {
             buf += chunk;
@@ -73,6 +75,8 @@ module.exports = function createLlm(config) {
               try {
                 const j = JSON.parse(payload);
                 if (j.usage) providerUsage = j.usage;
+                if (j.cost_cny !== undefined && j.cost_cny !== null) billedCost = +j.cost_cny;
+                if (j.trace_id) traceId = j.trace_id;
                 const delta = j.choices && j.choices[0] && j.choices[0].delta;
                 if (delta && delta.content) { onDelta(delta.content); outChars += delta.content.length; }
               } catch {}
@@ -85,6 +89,7 @@ module.exports = function createLlm(config) {
               out: real ? (providerUsage.completion_tokens ?? providerUsage.output_tokens) : approxTokens(outChars),
               chars: outChars, latency: Date.now() - t0,
               estimated: !real, usageSource: real ? 'provider' : 'approx',
+              costCny: billedCost, traceId,
             });
           });
           res.on('error', err => { err.code = err.code || 'STREAM_ERR'; reject(err); });
@@ -131,8 +136,10 @@ module.exports = function createLlm(config) {
         const ch = channels[k];
         chatOnce(ch, modelId, messages, onDelta).then(stat => {
           // 成功 → 记录用量并落盘
-          const cost = ((stat.in / 1e6) * (ch.costPerM || 0)) + ((stat.out / 1e6) * (ch.costPerMOut || 0));
-          const rec = { ts: Date.now(), model: ch.model || modelId, stream: true, channelIdx: k, baseUrl: ch.baseUrl, bytes: stat.chars || 0, inTokens: stat.in, outTokens: stat.out, latency: stat.latency, fallback: k > 0, cost: +cost.toFixed(5), costPerM: ch.costPerM || 0, costPerMOut: ch.costPerMOut || 0, estimated: !!stat.estimated, usageSource: stat.usageSource || 'approx' };
+          const localCost = ((stat.in / 1e6) * (ch.costPerM || 0)) + ((stat.out / 1e6) * (ch.costPerMOut || 0));
+          // 网关回报的实付金额优先；拿不到才退回本地价目表，且标明来源，不冒充真实扣费
+          const cost = stat.costCny != null ? stat.costCny : localCost;
+          const rec = { ts: Date.now(), model: ch.model || modelId, stream: true, channelIdx: k, baseUrl: ch.baseUrl, bytes: stat.chars || 0, inTokens: stat.in, outTokens: stat.out, latency: stat.latency, fallback: k > 0, cost: +cost.toFixed(6), costCny: stat.costCny != null ? +stat.costCny.toFixed(6) : null, costSource: stat.costCny != null ? 'gateway' : 'local', localCost: +localCost.toFixed(6), traceId: stat.traceId || null, costPerM: ch.costPerM || 0, costPerMOut: ch.costPerMOut || 0, estimated: !!stat.estimated, usageSource: stat.usageSource || 'approx' };
           logUsage(rec);
           if (onUsage) onUsage(rec);
           resolve();
