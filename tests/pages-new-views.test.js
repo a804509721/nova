@@ -105,11 +105,24 @@ test('barPercents：全 0 不除零，最大项 100%', async () => {
   assert.deepEqual(p, [50, 100]);
 });
 
-test('正文里的工具进度行：addToolCall 要落到 #msgs，且带脉冲样式', () => {
+test('工具调用折成一行，明细进右侧面板（不回铺正文）', () => {
   const chat = read('js/views/chat.js');
-  const css = read('css/v5.css');
-  assert.match(chat, /msg toolprog/, 'addToolCall 要往正文插一行 toolprog');
-  assert.match(chat, /_toolprog/, '要有 toolCallId → 行 的映射');
-  assert.match(css, /#msgs \.toolprog/, '缺进度行样式');
-  assert.match(css, /tp-pulse/, '缺呼吸灯动画（让人看出还在跑）');
+
+  // 这条测试原本断言正文里插 `msg toolprog` 进度行。dev 之后改了这个设计：
+  // 一次工具调用会先后收到 running / done 两个事件，逐条铺正文就是**同一条命令
+  // 出现两遍**（注释见 chat.js addToolCall）。现在改成 toolFoldAdd() 折一行，
+  // 明细只在右侧 run 面板。CSS 里的 .toolprog 随之成了死样式。
+  //
+  // 所以断言要跟着设计走，而不是给已删除的功能守灵：
+  //   正：addToolCall 走 dockToolCall（右侧面板）+ toolFoldAdd（正文折叠头）
+  //   反：不要在正文里逐条铺
+  assert.match(chat, /dockToolCall\s*\(/, '工具明细要进右侧运行面板');
+  assert.match(chat, /toolFoldAdd\s*\(/, '正文应保留一行折叠头（右栏收起时仍看得出在干活）');
+
+  // 失败是唯一必须进正文的：断言这个例外还在
+  assert.match(chat, /status\s*===\s*'error'|isError/, '失败的工具调用仍要在正文可见');
+
+  // 回铺禁令：正文里不该再出现逐条的 toolprog 行
+  assert.ok(!/msg\s+toolprog/.test(chat),
+    'addToolCall 不该再往正文铺 toolprog —— 同一条命令会出现两遍');
 });

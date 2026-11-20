@@ -39,9 +39,22 @@ class SemanticMemoryCjkTest(unittest.TestCase):
     def test_chinese_semantic_search_hits(self):
         """TF-IDF 索引必须能建立，且中文查询能命中。"""
         try:
-            from nova_kernel.core.semantic_memory import SemanticMemoryIndex
+            from nova_kernel.core import semantic_memory as sm
+            SemanticMemoryIndex = sm.SemanticMemoryIndex
         except Exception as e:  # pragma: no cover
             self.skipTest(f"semantic_memory 不可用: {e}")
+
+        # 缺 scikit-learn 时模块能正常 import、SemanticMemoryIndex 也能构造，
+        # 只是内部降级成「语义检索停用」的空索引 —— 于是上面那句 try/except
+        # 拦不住，测试会走到断言然后假红。这不是代码坏了，是环境缺**可选**依赖。
+        #
+        # 为什么在这里 skip 而不是让它红：
+        #   scikit-learn 是语义检索的增强项（不装就退回关键词检索），
+        #   没装时"中文必须命中语义检索"这件事无从验证。红着只会训练人
+        #   忽略红。真正该守的是「装了就必须命中」，所以用模块级
+        #   _HAS_SKLEARN 判定：装了却没命中 = 真失败，仍然必须红。
+        if not sm._HAS_SKLEARN:
+            self.skipTest("缺 scikit-learn，语义检索已停用，本题无从验证")
 
         idx = SemanticMemoryIndex()
         idx.add("修复登录接口的空指针异常", source="test")
