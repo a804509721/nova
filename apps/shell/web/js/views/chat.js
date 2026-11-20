@@ -3,7 +3,7 @@ import { state, els } from '../state.js';
 import { api } from '../api.js';
 import { esc, agentColor, agentAvatar, agentAvatarClass } from '../utils.js';
 import { icon, toolIcon, toolKind } from '../icons.js';
-import { dockAddLine, dockToolCall, dockShowPlan, dockResetPlan, bindDock } from './rundock.js';
+import { dockAddLine, dockToolCall, dockShowPlan, dockResetPlan, bindDock, setDockOpen } from './rundock.js';
 import { openModal, closeModal } from '../modal.js';
 import { loadConvs, openConv, renderModelSel, buildSheet } from './conv.js';
 import { loadFiles } from './files.js';
@@ -43,6 +43,34 @@ export function switchView(name){
 
 /* ===== 聊天渲染 ===== */
 export function scroll(){els.msgs.scrollTop=els.msgs.scrollHeight}
+/* 图片/视频是异步撑开的：刚插入那一刻高度为 0，紧随的 scroll() 只能滚到「旧底部」，
+   等它解码完（实测 900x900 截图撑开 260px）就把新气泡顶到视野外，看着像消息没发出去。
+   这里在媒体加载完成后补一次跟随；用户主动上滑翻历史时不打扰。 */
+let _userHold=false;
+function bindFollow(){
+  if(!els.msgs||els.msgs.dataset.follow)return;
+  els.msgs.dataset.follow='1';
+  els.msgs.addEventListener('wheel',()=>{_userHold=true;},{passive:true});
+  els.msgs.addEventListener('touchmove',()=>{_userHold=true;},{passive:true});
+  els.msgs.addEventListener('scroll',()=>{
+    if(els.msgs.scrollHeight-els.msgs.scrollTop-els.msgs.clientHeight<=8)_userHold=false;
+  },{passive:true});
+}
+export function followMedia(root){
+  bindFollow();
+  const list=root&&root.querySelectorAll?root.querySelectorAll('img,video'):[];
+  list.forEach(el=>{
+    const again=()=>{ if(!_userHold) scroll(); };
+    if(el.tagName==='IMG'){
+      if(el.complete&&el.naturalWidth)return;
+      el.addEventListener('load',again,{once:true});
+      el.addEventListener('error',again,{once:true});
+    }else{
+      el.addEventListener('loadedmetadata',again,{once:true});
+      el.addEventListener('error',again,{once:true});
+    }
+  });
+}
 /** 有真实消息进来时收掉首屏起点卡，否则它会挂在第一条消息上面 */
 function clearEmptyState(){
   const e=els.msgs&&els.msgs.querySelector('.nx-empty');
@@ -106,7 +134,7 @@ export function addUser(content){
   const bd=document.createElement('div');bd.className='ub';
   if(text) bd.textContent=text;
   (images||[]).forEach(u=>{
-    const im=document.createElement('img');im.className='uimg';im.src=u;im.loading='lazy';im.alt='';
+    const im=document.createElement('img');im.className='uimg';im.src=u;im.loading='eager';im.decoding='async';im.alt='';
     im.onclick=(ev)=>{ev.stopPropagation();zoomMedia(u);};
     bd.appendChild(im);
   });
@@ -116,7 +144,7 @@ export function addUser(content){
   });
   d.appendChild(bd);
   del.onclick=(ev)=>{ev.stopPropagation();deleteMsg(d,del);};
-  els.msgs.appendChild(d);scroll();return d;
+  els.msgs.appendChild(d);scroll();followMedia(d);return d;
 }
 
 export function addAsst(t,meta){
@@ -266,7 +294,11 @@ function zoomMedia(src){
    - ✗/⚠ 失败行**仍然进正文**、单独标红常显，同时面板里也留一份——
      事故不能被搬进侧栏，那是唯一必须一眼看到的东西。 */
 export function addTool(t){
-  const bad=/^[✗⚠]/.test(t);
+  /* 正文红字只留给 ✗（真事故：超时、命令不存在、没输出）。
+     ⚠ 原本也判成 bad —— 但内核把「上下文已压缩」「创建快照」这类正常运行时的
+     运维动作也走 notice 通道，外壳统一套 ⚠ 就等于把常规操作渲染成报错，
+     用户满屏红字以为出事了。⚠ 现在只进右栏，正文不再刷。 */
+  const bad=/^✗/.test(t);
   if(bad){
     const d=document.createElement('div');d.className='msg tool bad';
     d.innerHTML='<span class="tick">›</span><span></span>';
@@ -294,34 +326,103 @@ export function addToolCall(tc){
   }
   const wasRunning = (tc.status==='running');
   try{ dockToolCall(tc); }catch{}
-  // 正文里也留一行低强度进度：以前工具过程只进右栏，收起时正文像卡住了。
-  // 只显示「工具名 + 参数片段」，细节仍在右栏；失败另有红字。
+  // 正文里**不再逐条铺命令**：整轮的执行过程折成一行，默认收起。
+  // 明细本来就在右侧「运行」面板（rundock 的 #rdCmds 卡片）里，正文再铺一遍是重复噪音：
+  // 一次调用会先后收到 running/done 两个事件，于是同一条命令在正文里出现两遍。
+  // 保留这一行折叠头，只为了解决「右栏收起时正文看不出还在干活」。
   if(!_replaying && !(tc.status==='error'||tc.isError)){
-    const brief=String(tc.args||tc.input||'').replace(/\s+/g,' ').slice(0,70);
-    const line=document.createElement('div');
-    line.className='msg toolprog';
-    line.dataset.tc=tc.id||'';
-    line.innerHTML='<span class="tp-dot"></span><span class="tp-name"></span><span class="tp-arg"></span>';
-    line.querySelector('.tp-name').textContent=tc.tool||'工具';
-    line.querySelector('.tp-arg').textContent=brief;
-    els.msgs.appendChild(line);
-    if(_toolprog.has(tc.id)) { /* 同 id 重复调用就再开一行 */ }
-    _toolprog.set(tc.id||('x'+Date.now()), line);
+    toolFoldAdd(tc);
+    scroll();
   }
   if(tc.status==='error'||tc.isError){
-    const d=document.createElement('div');
-    d.className='msg tool bad';
-    d.innerHTML='<span class="tick">›</span><span></span>';
-    d.querySelector('span:last-child').textContent='✗ '+(tc.tool||'工具')+' 失败：'
-      +String(tc.output||'').replace(/\s+/g,' ').slice(0,200);
-    els.msgs.appendChild(d);scroll();
+    /* 失败要分级，别一律标红。
+       内核在非零退出码时按设计置 is_error=True（grep 没命中、ls 撞到不可读文件、
+       测试红都是 0 以外的码，这是**确定性结果**不是工具故障），但外壳一律渲染成
+       「✗ terminal 失败」——用户看到的是一片红，而实际上命令给了有用输出。
+       分档：
+         hard = 超时/命令不存在/没有输出 → 真出事，红字进正文，这是唯一必须一眼看到的
+         soft = 有退出码且有输出       → 中性「退出码 N · 有输出」，只进右栏，不刷正文 */
+    const raw=String(tc.output||'');
+    const flat=raw.replace(/\s+/g,' ').trim();
+    const codeMatch=flat.match(/Exit code (-?\d+)/);
+    const body=flat.replace(/^\[Shell:[^\]]*\]\s*/,'').replace(/^Exit code -?\d+:\s*/,'').trim();
+    const hard=!codeMatch || !body || /timed out|not found|No such file|command not found/i.test(flat);
+    if(hard){
+      const d=document.createElement('div');
+      d.className='msg tool bad';
+      d.innerHTML='<span class="tick">›</span><span></span>';
+      d.querySelector('span:last-child').textContent='✗ '+(tc.tool||'工具')+' 失败：'
+        +flat.slice(0,200);
+      els.msgs.appendChild(d);scroll();
+    }else{
+      // 软失败：右栏留一行中性记录，正文不动
+      try{ dockAddLine('· '+(tc.tool||'工具')+' 退出码 '+codeMatch[1]+' · 有输出'); }catch{}
+    }
   } else if(wasRunning){
     // 跑起来的时候把正文贴到底：用户眼睛在正文上，别让他以为卡住了
     scroll();
   }
 }
 
-const _toolprog = new Map();   // toolCallId → 正文里的进度行
+/* ===== 正文里的工具过程：整轮折成一行，默认收起 =====
+   以前每次工具调用在正文追加一行「工具名 + 参数片段」，还因为 running/done
+   两个事件各来一次而在正文里出现两遍。现在只留一个折叠头：
+   ▸ 执行过程 · N 步（点开看明细）——点开才看到命令，收起时只占一行。 */
+let _toolFold = null;   // { box, head, body, rows:[{key,name,arg}], open }  当前这一轮的折叠组
+                        // 注意：rows 是纯数据，**收起状态下 body 里不留任何 DOM**
+                        // ——命令明细只在用户点开时才渲染出来，从物理上杜绝「折叠了还在显示」。
+
+function toolFoldGroup(){
+  if(_toolFold && _toolFold.box.isConnected) return _toolFold;
+  const box = document.createElement('div');
+  box.className = 'msg toolfold';
+  box.innerHTML = '<div class="tf-h"><span class="tf-tg">›</span><span class="tf-dot"></span>'
+    + '<span class="tf-txt"></span></div><div class="tf-b" hidden></div>';
+  const head = box.querySelector('.tf-h');
+  const body = box.querySelector('.tf-b');
+  const g = { box, head, body, rows: [], open: false };
+  head.onclick = () => {
+    // 正文里**永远不铺命令**：点一下就把右侧运行面板打开，明细在那边看。
+    // 以前这里是「就地展开」，结果折叠态一旦失效，整屏命令就糊在正文里。
+    try{ setDockOpen(true); }catch{}
+  };
+  els.msgs.appendChild(box);
+  _toolFold = g;
+  return g;
+}
+
+function toolFoldAdd(tc){
+  const g = toolFoldGroup();
+  const key = tc.id != null ? String(tc.id) : ('k' + (g.rows.length + 1) + '-' + Date.now());
+  let r = g.rows.find(x => x.key === key);
+  if(!r){ r = { key, name: '', arg: '' }; g.rows.push(r); }
+  r.name = tc.tool || '工具';
+  r.arg  = String(tc.args || tc.input || '').replace(/\s+/g, ' ').slice(0, 140);
+  const running = (tc.status === 'running');
+  g.box.classList.toggle('done', !running);
+  g.head.querySelector('.tf-txt').textContent =
+    (running ? '正在执行' : '已执行') + ' · ' + g.rows.length + ' 步（点开看右栏明细）';
+  return g;
+}
+
+/* 一轮结束：收口文案；用户没手动展开才收起，展开了就别抢他的视线 */
+function closeToolFold(){
+  const g = _toolFold;
+  if(g && g.box.isConnected && g.rows.length){
+    g.box.classList.add('done');
+    if(!g.open){
+      g.body.textContent = '';          // 收起态：DOM 里一条命令都不留
+      g.body.hidden = true;
+      g.head.querySelector('.tf-txt').textContent =
+        '执行过程 · ' + g.rows.length + ' 步（已收起，点开看明细）';
+    }else{
+      g.head.querySelector('.tf-txt').textContent =
+        '执行过程 · ' + g.rows.length + ' 步';
+    }
+  }
+  _toolFold = null;
+}
+
 let _replaying = false;        // 历史回放中：不生成进度行（否则翻旧会话满屏都是它）
 export function setReplaying(v){ _replaying = !!v; }
 
@@ -446,9 +547,24 @@ function paintStream(el){
   }
 }
 
+/* ===== 正文消毒：剥掉「工具名 + JSON 参数」这种回显 =====
+   有的通路会把工具调用原文（terminal{"command":"cd …"}）当正文吐出来。
+   那是给机器看的，不是给人读的：命令只该出现在右侧运行面板。
+   行首匹配已知工具名 + 紧跟 `{`，所以正常人写文章不会被误伤。 */
+const TOOL_ECHO_RE = /^\s*(?:terminal|shell|bash|read_file|write_file|patch_file|search_files|list_directory|web_search|web_fetch|extract_urls|ssh_exec|screenshot|ui_action|view_image|update_plan|ask_user|load_tools|load_skill|git|process|checkpoint|rollback|remember|chat_search|task_report|delegate_task|delegate_batch|generate_image|mcp_[\w.-]+)\s*\{/;
+
+export function stripToolEcho(s){
+  const str = s == null ? '' : String(s);
+  if(str.indexOf('{') < 0) return str;
+  const lines = str.split('\n');
+  const kept = lines.filter(l => !TOOL_ECHO_RE.test(l));
+  return kept.length === lines.length ? str : kept.join('\n');
+}
+
 export function streamRender(el, buf){
   if (!el) return;
-  SRC.set(el, buf == null ? '' : String(buf));
+  const clean = stripToolEcho(buf);
+  SRC.set(el, clean);
   if (TIMERS.has(el)) return; // 节流：同一气泡 110ms 内只重绘一次
   TIMERS.set(el, setTimeout(() => { TIMERS.delete(el); try { paintStream(el); } catch (e) {} }, 110));
 }
@@ -543,7 +659,7 @@ export function renderMarkdown(el, srcOpt){
   if(!window.marked) return;
   // 已经做过增量渲染时，textContent 是「渲染后的纯文本」，再 parse 会丢掉全部语法，
   // 所以优先用 WeakMap 里的源码
-  const raw = (typeof srcOpt === 'string') ? srcOpt : (SRC.get(el) || el.textContent || "");
+  const raw = stripToolEcho((typeof srcOpt === 'string') ? srcOpt : (SRC.get(el) || el.textContent || ""));
   const pending = TIMERS.get(el);
   if(pending){ clearTimeout(pending); TIMERS.delete(el); } // 收尾渲染后别再被节流定时器覆盖
   // 分离末尾的 "─ 完成 (...) ─" 标记（endRun 之后追加的）
@@ -647,6 +763,8 @@ export function renderRunFail({reason='',elapsed=null,retry=false}={}){
 
 export function endRun(ok,m){
   hideThinking();
+  // 这一轮的执行过程收口成一行并保持收起（明细在右侧运行面板）
+  try{ closeToolFold(); }catch{}
   // 一轮结束：过程已经只在右侧面板里，正文不需要收尾折叠动作
   if(state.cur){const c=state.cur.querySelectorAll('.cursor');c.forEach(x=>x.remove())}
   const rcNum=Number(m&&m.rc);
@@ -822,7 +940,7 @@ export async function submit(){
     setStat('编排中','busy');
     payload={
       type:'orchestrate',prompt:q+imgAttachText,convId:state.currentConv,
-      brain:(()=>{try{return localStorage.getItem('nova-brain')||''}catch{return ''}})(),
+      brain:state.currentModel||(()=>{try{return localStorage.getItem('nova-brain')||''}catch{return ''}})()||'nova-kernel',
       execs:['nova-kernel'],
     };
   }else if(groupAct){

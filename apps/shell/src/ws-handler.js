@@ -17,9 +17,42 @@ const path = require('path');
 // 一律在这里被忽略，保证 relay / discuss / 编排 / 群成员都绕不过去。
 const ACTIVE_EXECUTOR = 'nova-kernel';
 
-module.exports = function createWsHandler({ config, store, models, skills, planner, agents, llm, utils, terminal, orchestrator, availability, getBuildVer, pairing }) {
+module.exports = function createWsHandler({ config, store, models, skills, planner, agents, llm, utils, terminal, orchestrator, availability, getBuildVer, pairing, media }) {
   const { safeSend, findDanger, readJson } = utils;
   const findModel = models.findModel;
+  // 用户图片落盘：base64 传给内核没问题，但历史里留 base64 会把 conversations.json 撑爆，
+  // 只写 "[图片]" 又会让刷新后的历史彻底丢图。折中：存成 /uploads 文件，历史记 image_url。
+  const IMG_SIGS = [
+    ['/9j/', 'jpg', 'image/jpeg'],
+    ['iVBORw0KGgo', 'png', 'image/png'],
+    ['R0lGOD', 'gif', 'image/gif'],
+    ['UklGR', 'webp', 'image/webp'],
+  ];
+  function sniffImage(b64) {
+    const s = String(b64 || '');
+    for (const [sig, ext, mime] of IMG_SIGS) if (s.startsWith(sig)) return { ext, mime };
+    return { ext: 'png', mime: 'image/png' };
+  }
+  function userHistoryContent(text, images) {
+    const list = Array.isArray(images) ? images.filter(x => typeof x === 'string' && x) : [];
+    const urls = [];
+    if (media && list.length) {
+      for (const raw of list) {
+        try {
+          const b64 = raw.includes(',') ? raw.slice(raw.indexOf(',') + 1) : raw;
+          const { ext, mime } = sniffImage(b64);
+          urls.push(media.put({ name: 'msg-' + Date.now() + '.' + ext, mime, data: b64 }).url);
+        } catch (e) {
+          // 单张存盘失败不影响消息入库，只是历史里少这一张
+        }
+      }
+    }
+    if (!urls.length) return text || '[图片]';
+    const parts = [];
+    if (text) parts.push({ type: 'text', text });
+    urls.forEach(u => parts.push({ type: 'image_url', image_url: { url: u } }));
+    return parts;
+  }
   let pluginsHub = null; // 插件加载器（index.js 里 setPlugins 注入），WS 消息先给插件试
   // 模型是否真的能用：apiKey 全空时调下去只会换来 401 刷屏
   // （实测：没配 key 的"火山"被当兜底，日志里连续两条渠道失败）。
@@ -32,11 +65,17 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
 
   // 默认编排大脑：优先找"能真的调通"的便宜模型作拆解/汇总大脑
   function findDefaultBrain() {
-    for (const id of ['huoshan', 'deepseek', 'minimax']) {
+    // 顺序很关键：nova-kernel 与普通对话走同一条通道，必须排第一。
+    // huoshan 的 baseUrl 是空的、指向另一套订阅，订阅过期时整段 400，不能当默认大脑。
+    // 同时跳过 baseUrl 为空的配置——空地址必然打不到正确的网关。
+    for (const id of ['nova-kernel', 'deepseek', 'minimax', 'qwen38max', 'huoshan']) {
       const m = findModel(id);
-      if (m && (m.canChat || m.canAgent) && hasCredentials(m)) return m.id;
+      if (m && m.baseUrl && (m.canChat || m.canAgent) && hasCredentials(m)) return m.id;
     }
-    const anyChat = models.listPublic().find(m => m.canChat && hasCredentials(findModel(m.id)));
+    const anyChat = models.listPublic().find(m => {
+      const full = findModel(m.id);
+      return m.canChat && full && full.baseUrl && hasCredentials(full);
+    });
     return anyChat ? anyChat.id : '';
   }
   // ===== 重启后续跑（谁先接手都行：浏览器重连，或服务端自己兜底）=====
@@ -230,9 +269,9 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         const prompt = execPrompt;
         const convId = (msg.convId && store.getConversation(msg.convId)) ? msg.convId : store.createConversation().id;
         agents.stopDiscuss(convId);
-        // 纯图片消息没有文字：落一条 [图片] 占位，别在历史里留空气泡
-        // （图片本身是 base64，不入会话文件，避免 conversations.json 膨胀）
-        store.appendMessage(convId, { role: 'user', content: rawPrompt || '[图片]', at: Date.now(), model: modelCfg.id, mode: 'agent' });
+        // 用户消息落库：图片存成 /uploads/*.png，历史里记 image_url，不塞 base64
+        // （base64 直接进 conversations.json 会让它暴涨；只写 "[图片]" 占位则刷新后图就没了）
+        store.appendMessage(convId, { role: 'user', content: userHistoryContent(rawPrompt, msg.images), at: Date.now(), model: modelCfg.id, mode: 'agent' });
         // 审批：基于用户原始输入(rawPrompt)检测，弹窗展示也显示原始输入，避免 skill 定义误报
         // 仅"仅危险操作"模式在消息级拦截；全部都要审批在工具调用级逐次拦截
         const appr = skills.getApprovals();
@@ -339,6 +378,12 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
       } else if (msg.type === 'running') {
         // 查询当前所有运行中的任务（看板用）
         safeSend(ws, { type: 'running_list', list: agents.getRunning() });
+        // 上线即补发：手机锁屏/切后台期间 WS 断过的话，ask_user 的提问可能没送到，
+        // 这里把仍挂起的提问重发给这条新连接（否则用户看不到、服务端白等 5 分钟）
+        try {
+          const nAsk = agents.resendPendingAsks ? agents.resendPendingAsks(ws) : 0;
+          if (nAsk) console.log('[ask] 补发挂起提问', nAsk, '条');
+        } catch (e) { console.log('[ask] 补发失败:', e.message); }
         // 重启后自动续跑：前端重连会发 running（"我上线了"的信号）。
         // 若交接文件停在 resume_queued，说明新壳已报备完、正等客户端回来接手，
         // 这里把被中断的问题重新喂给内核，让它把结论说完（不重复已完成的事）。
