@@ -50,3 +50,6 @@ apps/shell/web/uploads/
 
 # WorkBuddy 本地会话数据（不入库）
 .workbuddy/
+
+# 本地渲染产物（不入库）
+/uploads/
