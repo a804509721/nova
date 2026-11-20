@@ -183,7 +183,12 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         // 避免「换个入口又派给挂掉的执行器」）。唯一例外是客户端显式选了 type=node 的
         // 远程节点模型——它是用户明确要的「控制别的客户端」能力，不引入新的本地执行器。
         const rawPrompt = (msg.prompt || '').trim();
-        if (!rawPrompt) return;
+        const incomingImages = Array.isArray(msg.images)
+          ? msg.images.filter(x => typeof x === 'string' && x) : [];
+        // 只贴图片不打字是正常用法（截图后直接 Ctrl+V 就发了）。以前这里
+        // 只判 prompt 为空就 return，前端已经进了"正在思考…"，于是这一轮
+        // 什么都不会发生，用户看到的就是"发了图片他怎么不理我"。
+        if (!rawPrompt && !incomingImages.length) return;
         let modelCfg = findModel(ACTIVE_EXECUTOR);
         if (msg.model && msg.model !== ACTIVE_EXECUTOR) {
           const wanted = findModel(msg.model);
@@ -194,7 +199,8 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
           return;
         }
         // skill 仍把完整定义注入 prompt，但不再借机把执行器切成 hermes
-        let execPrompt = rawPrompt;
+        // 纯图片消息没有文字，给一句明确的默认意图，别让模型收到空 prompt 后瞎猜
+        let execPrompt = rawPrompt || '我发了一张图片，没有额外文字。先看清图片内容，告诉我你看到了什么。';
         if (msg.skill) {
           const hSkill = skills.findHermesSkill(msg.skill);
           if (hSkill) {
@@ -224,7 +230,9 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         const prompt = execPrompt;
         const convId = (msg.convId && store.getConversation(msg.convId)) ? msg.convId : store.createConversation().id;
         agents.stopDiscuss(convId);
-        store.appendMessage(convId, { role: 'user', content: rawPrompt, at: Date.now(), model: modelCfg.id, mode: 'agent' });
+        // 纯图片消息没有文字：落一条 [图片] 占位，别在历史里留空气泡
+        // （图片本身是 base64，不入会话文件，避免 conversations.json 膨胀）
+        store.appendMessage(convId, { role: 'user', content: rawPrompt || '[图片]', at: Date.now(), model: modelCfg.id, mode: 'agent' });
         // 审批：基于用户原始输入(rawPrompt)检测，弹窗展示也显示原始输入，避免 skill 定义误报
         // 仅"仅危险操作"模式在消息级拦截；全部都要审批在工具调用级逐次拦截
         const appr = skills.getApprovals();
