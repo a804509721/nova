@@ -1189,7 +1189,7 @@ class AgentRunLoop:
                     from .billing_ledger import record_usage
                     record_usage(
                         chunk_usage,
-                        model=getattr(self, "model", "") or getattr(self, "model_id", ""),
+                        model=getattr(self.config, "model", "") or "",
                         source="kernel",
                     )
                 except Exception:
