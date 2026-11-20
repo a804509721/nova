@@ -101,7 +101,7 @@ module.exports = function createMcpClient({ config, integrations }) {
     const names = new Set(yamlServers.map(s => s.name));
     const extra = readExtra()
       .filter(s => s && s.name && s.command && !names.has(s.name))
-      .map(s => ({ name: s.name, command: s.command, url: '', args: s.args || [], cwd: '', source: s.source || 'nova-scaffold', desc: s.desc || '' }));
+      .map(s => ({ name: s.name, command: s.command, url: '', args: s.args || [], cwd: '', env: s.env || {}, source: s.source || 'nova-scaffold', desc: s.desc || '' }));
     return yamlServers.concat(extra).map(s => ({
       ...s,
       enabled: isEnabled(s.name),
@@ -128,7 +128,9 @@ module.exports = function createMcpClient({ config, integrations }) {
         proc = spawn(server.command, server.args || [], {
           cwd: server.cwd || process.cwd(),
           stdio: ['pipe', 'pipe', 'pipe'],
-          env: { ...process.env },
+          // 合并注册表里声明的 env（如 GITHUB_PERSONAL_ACCESS_TOKEN），
+          // 否则外壳"试连/试跑"不带 token，内核侧却能连上，表现不一致。
+          env: { ...process.env, ...(server.env || {}) },
           shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(server.command),
         });
       } catch (e) { return resolve({ ok: false, tools: [], error: e.message }); }
@@ -226,7 +228,7 @@ module.exports = function createMcpClient({ config, integrations }) {
         proc = spawn(srv.command, srv.args || [], {
           cwd: srv.cwd || process.cwd(),
           stdio: ['pipe', 'pipe', 'pipe'],
-          env: { ...process.env },
+          env: { ...process.env, ...(srv.env || {}) },
           shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(srv.command),
         });
       } catch (e) {
