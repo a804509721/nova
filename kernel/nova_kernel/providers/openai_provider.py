@@ -463,6 +463,17 @@ class OpenAIProvider(Provider):
             body["tools"] = tools
             body["tool_choice"] = "auto"
 
+        # —— 现场取证（临时）：NOVA_DUMP_BODY=1 时把本轮请求体落盘。
+        # 排查 461 这类网关拦截时，日志里只有截断后的半截 HTML，看不出是被什么规则拦的；
+        # 请求体里才有线索（哪段内容命中了 WAF）。用完记得关掉，body 会含会话内容。
+        if os.environ.get("NOVA_DUMP_BODY"):
+            try:
+                _p = f"/tmp/nova-body-{int(time.time() * 1000)}.json"
+                with open(_p, "w", encoding="utf-8") as _f:
+                    json.dump(body, _f, ensure_ascii=False)
+            except Exception:
+                pass
+
         client = await self._get_client()
 
         last_exc: Exception | None = None
@@ -477,6 +488,15 @@ class OpenAIProvider(Provider):
                     if resp.status_code >= 400:
                         error_bytes = await resp.aread()
                         error_text = error_bytes.decode("utf-8", errors="replace")
+                        # 非 JSON 的错误正文基本都是网关/WAF 拦截页：完整落盘，别只留 200 字
+                        if not error_text.lstrip().startswith("{"):
+                            try:
+                                with open(f"/tmp/nova-gw-{resp.status_code}.html", "w", encoding="utf-8") as _f:
+                                    _f.write(error_text)
+                                    _f.write("\n\n--- headers ---\n")
+                                    _f.write(str(dict(resp.headers)))
+                            except Exception:
+                                pass
                         # Non-retriable client errors — 直接抛出，别假装是一段回答
                         if resp.status_code != 429 and resp.status_code < 500:
                             raise RuntimeError(

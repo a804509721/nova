@@ -221,3 +221,19 @@ input:focus,select:focus,textarea:focus,.inp:focus{border-color:var(--accent);bo
 .apprmode .apm-dot{width:14px;height:14px;border-radius:50%;border:2px solid var(--muted2);flex-shrink:0}
 .ac-body{flex:1;min-width:0}
 .ac-go{font-size:12px;font-weight:700;color:var(--appc);flex-shrink:0}
+
+/* ===== .show 兼容层（必留） ==========================================
+   JS 仍在用 classList.add('show')（modal.js / ws.js / notif.js / conv.js），
+   但 nx 组件层只实现了 .open。这些 .show 规则原先只写在已废弃的 app.css 里，
+   样式层重做后 app.css 不再被 index.html 加载 —— 结果是 .modal / .sheet /
+   .notifpanel 加 .show 后依然 display:none，表现为「提问弹窗、审批弹窗、
+   模型选择面板、通知面板点了没反应」（桌面与手机同样失效）。
+   修复：在兜底层把 .show 映射回 nx 的显示值。改造 JS 前不要删这段。 */
+.modal.show, .sheet.show { display: flex; }
+.notifpanel.show { display: flex; }
+.connbanner.show { display: block; }
+/* 手机上弹窗被软键盘顶掉是另一个坑：限制高度并允许面板内部滚动 */
+@media (max-width: 640px) {
+  .modalpanel, .sheetpanel { max-height: 76dvh; overflow: auto; }
+  .modal, .sheet { align-items: flex-end; }
+}

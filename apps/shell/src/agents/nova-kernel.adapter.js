@@ -469,7 +469,11 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
             // 运行级提示（模型请求失败后重试等）：只进运行日志，不进回答正文
             const text = String(p.text || '').trim();
             if (text) {
-              try { onTool('⚠ ' + text); } catch {}
+              /* 常规运维动作不该披着警告的外衣：内核把「上下文已压缩 N→M」
+                 「创建快照」这类按设计定期发生的事也走 notice，外壳一律套 ⚠
+                 会让用户看到满屏红色报错。这类用中性点号，只落到右栏。 */
+              const routine = /压缩|快照|检查点|回滚|上下文/.test(text);
+              try { onTool((routine ? '· ' : '⚠ ') + text); } catch {}
               E('run.notice', convId, { text: preview(text, 300), runId: handle.streamId || null });
             }
             break;

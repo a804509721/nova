@@ -56,6 +56,9 @@
     if (!tok) return;
     fetch('/api/pair/devices', { headers: { 'x-nova-token': tok } }).then(function (r) {
       if (r.ok) { showGo(); return; }
+      // 只有"这台设备确实无效"才清令牌。服务重启、网关 502、限流这些临时故障
+      // 不能把人踢下线——否则每次发版重启，手机上就得重新配一次对。
+      if (r.status !== 401 && r.status !== 403) { showGo(); return; }
       try { localStorage.removeItem('nova.token'); localStorage.removeItem('nova.device'); } catch (e) {}
       msg.className = 'msg err';
       msg.textContent = li ? 'Previous pairing is invalid, please pair again.' : '已配对失效，请重新输入配对码。';

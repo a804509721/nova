@@ -190,16 +190,19 @@ module.exports = function createWeixinChannel({ config, store, storeV2, models, 
   async function handlePendingAnswer(peer, text, ctxToken) {
     const ap = pendingApproval.get(peer);
     if (ap) {
+      const entry = agents.pendingApprovals && agents.pendingApprovals.get(ap.id);
+      // 审批本身已经不存在了（超时/重启丢了）：这条消息不能再当答案吞掉，
+      // 否则用户每发一句都被"还在等你确认"顶回来，表现为通道哑掉。
+      if (!entry || !entry.resolve) {
+        pendingApproval.delete(peer);
+        send(peer, '（上一条待确认已超时，不再等答复）', ctxToken);
+        return false;
+      }
       const ans = parseApprovalAnswer(text);
       if (ans.handled) {
         pendingApproval.delete(peer);
-        const entry = agents.pendingApprovals && agents.pendingApprovals.get(ap.id);
-        if (entry && entry.resolve) {
-          entry.resolve({ allow: ans.allow, scope: ans.scope });
-          send(peer, ans.allow ? '✅ 已允许（' + (ans.scope === 'always' ? '永久' : ans.scope === 'session' ? '本会话' : '本次') + '）' : '⛔ 已拒绝', ctxToken);
-        } else {
-          send(peer, '这条确认已过期，请重新发起。', ctxToken);
-        }
+        entry.resolve({ allow: ans.allow, scope: ans.scope });
+        send(peer, ans.allow ? '✅ 已允许（' + (ans.scope === 'always' ? '永久' : ans.scope === 'session' ? '本会话' : '本次') + '）' : '⛔ 已拒绝', ctxToken);
         return true;
       }
       // 不是答案：提醒一次，别把它当成新任务悄悄丢掉
@@ -220,10 +223,13 @@ module.exports = function createWeixinChannel({ config, store, storeV2, models, 
         }
         entry.resolve(answer);
         send(peer, '已回复：' + answer, ctxToken);
-      } else {
-        send(peer, '这个问题已经超时了。', ctxToken);
+        return true;
       }
-      return true;
+      // 问题已经超时（run 结束/重启后 pendingAskUsers 里就没这条了）。
+      // 以前这里 return true，把用户接下来每一句都换成"这个问题已经超时了"吃掉，
+      // 2026-11-19 20:10 那次"你不回消息？"就是这么被吞的。改成放行，当新任务处理。
+      send(peer, '（上一条提问已超时，已忽略，按新消息处理）', ctxToken);
+      return false;
     }
     return false;
   }
@@ -321,13 +327,19 @@ module.exports = function createWeixinChannel({ config, store, storeV2, models, 
         onUsage: (u) => { lastUsage = u; },
         onError: (t) => say('run error: ' + t),
         onDone: (ev) => finish(ev.rc === 0 || ev.rc == null ? 'ok' : String(ev.reason || ev.rc)),
+        // 注意：这里必须用 send()，不能用 say()——say 只是写 service.log 的日志函数，
+        // 用它等于"提示只进了日志，微信那头一个字都收不到"（2026-11-19 现场：
+        // Nova 在 20:04 问 NPM 账号密码，日志里有 [weixin] ❓ 但用户没见过这条，
+        // 5 分钟后提问超时，它只好自己去翻 sqlite）。
         onApproval: (ev) => {
           pendingApproval.set(peer, { id: ev.id, at: Date.now() });
-          say(formatApprovalPrompt(ev));
+          say('审批提示已发出 id=' + ev.id);
+          send(peer, formatApprovalPrompt(ev), ctxToken);
         },
         onAskUser: (ev) => {
           pendingAsk.set(peer, { id: ev.id, options: ev.options || [], at: Date.now() });
-          say(formatAskPrompt(ev));
+          say('提问已发出 id=' + ev.id);
+          send(peer, formatAskPrompt(ev), ctxToken);
         },
       });
 

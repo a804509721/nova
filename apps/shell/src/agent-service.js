@@ -547,24 +547,42 @@ module.exports = function createAgentService({ config, store, models, skills, ut
   }
 
   // ===== ask_user 阻塞提问（内核 ask_user 工具 → 前端输入卡片）=====
-  const pendingAskUsers = new Map(); // aid -> { ws, resolve }
+  // aid -> { ws, resolve, payload, convId }
+  // 之所以要存 payload：手机锁屏 / 切后台时 WebSocket 会断，safeSend 直接落空，
+  // 而这条提问又不在 ws-replay 的补发队列里，结果就是用户什么都没看到、
+  // 服务端干等 5 分钟超时。前端重连后会发 {type:'running'}，那时用
+  // resendPendingAsks() 把还没答的提问补发到新连接上。
+  const pendingAskUsers = new Map();
   const ASKUSER_TIMEOUT_MS = 5 * 60 * 1000;
   function makeAskUserHandler(ws, convId) {
     return info => new Promise(resolve => {
       const aid = 'au' + Date.now() + Math.floor(Math.random() * 999);
-      pendingAskUsers.set(aid, { ws, resolve });
-      safeSend(ws, {
+      const payload = {
         type: 'askUser', id: aid, convId,
         question: info.question || '', options: info.options || [],
         secret: !!info.secret,
         // 凭据类弹框要带上"连哪台机器、为什么问"，否则用户只看到一个空密码框
         target: info.target || '', reason: info.reason || '',
         timeoutMs: ASKUSER_TIMEOUT_MS,
-      });
+      };
+      pendingAskUsers.set(aid, { ws, resolve, payload, convId });
+      safeSend(ws, payload);
       setTimeout(() => {
         if (pendingAskUsers.has(aid)) { pendingAskUsers.delete(aid); resolve(null); }
       }, ASKUSER_TIMEOUT_MS);
     });
+  }
+
+  // 客户端（重新）上线时补发仍挂起的提问；带 convId 时只补该会话的
+  function resendPendingAsks(ws, convId) {
+    let n = 0;
+    for (const [, p] of pendingAskUsers) {
+      if (!p || !p.payload) continue;
+      if (convId && p.convId && p.convId !== convId) continue;
+      safeSend(ws, p.payload);
+      n++;
+    }
+    return n;
   }
 
   // 外壳启动清理：上次运行被打断（重启/崩溃）的 running/waiting 会话落定状态，
@@ -1057,6 +1075,7 @@ dpp = `【群聊寒暄】用户向大家问好。请以「${mc.name || mc.id}」
   return {
     buildContext, buildDiscussPrompt, startRun,
     runOneRequest, runRelay, runDiscuss, stopDiscuss, pendingApprovals, pendingAskUsers,
+    resendPendingAsks,
     stopTask, getRunning, isRunning, projectDiff, dispatchRun, registerAgent,
     checkExecutor, availability, firstAvailableAgent,
     approvalGrants: { list: readGrants, clear: () => writeGrants({ always: [], sessions: {} }), check: checkGrant },

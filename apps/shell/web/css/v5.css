@@ -1957,6 +1957,46 @@ body.dock-open .main > .view#viewChat{right:calc(var(--rd-w) + var(--rd-gap) * 2
 #msgs .toolprog.done .tp-dot{animation:none;background:#4ec9a5;opacity:.9}
 @keyframes tp-pulse{0%,100%{transform:scale(.85);opacity:.45}50%{transform:scale(1.15);opacity:1}}
 
+/* 正文里的执行过程折叠组：整轮只占一行，默认收起。
+   明细命令在右侧「运行」面板已经有一份，这里点开才铺开。 */
+#msgs .toolfold{
+  max-width:900px;margin:8px 0 8px 2px;
+  border:1px solid rgba(255,255,255,.09);border-radius:8px;
+  background:rgba(255,255,255,.025);
+  font-size:12px;line-height:1.5;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  overflow:hidden;
+}
+#msgs .toolfold .tf-h{
+  display:flex;align-items:center;gap:7px;
+  padding:5px 10px;cursor:pointer;user-select:none;
+  color:var(--muted2,#8a93a6);
+}
+#msgs .toolfold .tf-h:hover{background:rgba(255,255,255,.04)}
+#msgs .toolfold .tf-tg{
+  flex:0 0 auto;font-size:10px;opacity:.65;
+  transition:transform .15s ease;display:inline-block;
+}
+#msgs .toolfold.open .tf-tg{transform:rotate(90deg)}
+#msgs .toolfold .tf-dot{
+  width:6px;height:6px;border-radius:50%;flex:0 0 6px;
+  background:var(--accent,#6aa9ff);
+  animation:tp-pulse 1.1s ease-in-out infinite;
+}
+#msgs .toolfold.done .tf-dot{animation:none;background:#4ec9a5}
+#msgs .toolfold .tf-txt{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#msgs .toolfold .tf-b{
+  max-height:260px;overflow:auto;
+  border-top:1px solid rgba(255,255,255,.07);
+  padding:5px 0;
+}
+#msgs .toolfold .tf-row{
+  display:flex;gap:8px;padding:2px 10px;
+  white-space:nowrap;overflow:hidden;
+}
+#msgs .toolfold .tf-row .tp-name{flex:0 0 auto;color:var(--text,#e6e9f0);opacity:.85}
+#msgs .toolfold .tf-row .tp-arg{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--muted2,#8a93a6)}
+
 /* ============================================================
    侧栏主导航分组（#12）
    原来是 #convPanel .cp-nav{display:grid} 的 4 列图标阵列：

@@ -107,7 +107,7 @@ const artifacts = createArtifacts({ dataDir: config.dataDir });
 const media = createMedia({ dataDir: config.dataDir });
 const meetings = createMeetings({ dataDir: config.dataDir });
 
-const wsHandler = createWsHandler({ config, store, models, skills, planner, agents, tasks: null, llm, utils, terminal, orchestrator, availability, getBuildVer: () => buildVer, pairing });
+const wsHandler = createWsHandler({ config, store, models, skills, planner, agents, tasks: null, llm, utils, terminal, orchestrator, availability, getBuildVer: () => buildVer, pairing, media });
 
 // ===== 微信通道（扫码登录后自动启动，没登录就静默不启）=====
 // 放在 wsHandler 之后：通道要用 agents.startRun，而它的事件流走 safeSend，
