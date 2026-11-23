@@ -27,9 +27,9 @@ test('WS 归一化 chat 消息时提取 image_url 块，并透传 images', () =>
 });
 
 test('外壳 startRun→dispatchRun→nova-kernel 全程透传 images', () => {
-  assert.match(svc, /function startRun\(ws, modelCfg, prompt, convId, images\)/, 'startRun 未接收 images');
-  assert.match(svc, /dispatchRun\(modelCfg, sendPrompt,[\s\S]*?diffDir, images(?:,\s*\w+)?\)/, 'dispatchRun 未收到 images');
-  assert.match(svc, /novaKernel\.run\(mc, p,[\s\S]*?thinking, images(?:,\s*\w+)?\)/, '适配器 run 未收到 images');
+  assert.match(svc, /function startRun\(ws, modelCfg, prompt, convId, images(?:,\s*\w+)?\)/, 'startRun 未接收 images');
+  assert.match(svc, /dispatchRun\(modelCfg, sendPrompt,[\s\S]*?diffDir, images(?:,\s*\w+)*\)/, 'dispatchRun 未收到 images');
+  assert.match(svc, /novaKernel\.run\(mc, p,[\s\S]*?thinking, images(?:,\s*\w+)*\)/, '适配器 run 未收到 images');
 });
 
 test('适配器把 images 写进 chat/stream 请求', () => {

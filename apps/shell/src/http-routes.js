@@ -1106,6 +1106,8 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       // 续跑次数用于防死循环：自动续跑那一轮若又触发重启，不再续第二次。
       let resumePrompt = '';
       let resumeAttempt = 0;
+      let taskAnchor = '';
+      let sourceTurn = 0;
       let prev = null;
       try {
         prev = JSON.parse(fs.readFileSync(path.join(config.dataDir, 'restart-pending.json'), 'utf8'));
@@ -1115,6 +1117,11 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
         const msgs = (c && c.messages) || [];
         for (let i = msgs.length - 1; i >= 0; i--) {
           if (msgs[i] && msgs[i].role === 'user') { resumePrompt = String(msgs[i].content || '').trim(); break; }
+        }
+        // Task anchor = the FIRST user message of this conversation (the original goal).
+        // Restart resume should re-pin it so the kernel knows what "finish the task" means.
+        for (let i = 0; i < msgs.length; i++) {
+          if (msgs[i] && msgs[i].role === 'user') { taskAnchor = String(msgs[i].content || '').trim().slice(0, 200); sourceTurn = i; break; }
         }
       } catch {}
       // 只有「当前这轮本身就是上次的自动续跑轮」才算续跑轮又重启（attempt+1，不再续）。
@@ -1126,6 +1133,7 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       try {
         writeJson(path.join(config.dataDir, 'restart-pending.json'), {
           convId, ts: Date.now(), resumePrompt, resumeAttempt, phase: 'pending',
+          taskAnchor, sourceTurn,
         });
       } catch {}
       // 即时反馈：往会话落一条"重启中"，并把消息本体推给前端（只推通知看不到）

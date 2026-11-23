@@ -343,7 +343,7 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
   // Nova dispatchRun 的统一签名：
   // run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler)
   // images: base64 字符串数组或 http URL，透传给内核组装成多模态 user 消息
-  function run(mc, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler, onThinking, images, toolMask) {
+  function run(mc, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler, onThinking, images, toolMask, taskAnchor, sourceTurn) {
     const started = Date.now();
     const elapsed = () => ((Date.now() - started) / 1000).toFixed(1);
     const cwd = workspace || process.cwd();
@@ -615,6 +615,8 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
           ...(convId ? { convId } : {}),
           // Intent gate: answer mode passes [] -> kernel discloses zero tool schemas.
           ...(Array.isArray(toolMask) ? { toolMask } : {}),
+          // Task anchor: pin the task across restart/resume.
+          ...(taskAnchor ? { taskAnchor, sourceTurn: Number(sourceTurn) || 0 } : {}),
         }, 30000);
         if (res && res.error) {
           finish(-1, '✗ ' + (res.error.message || 'chat/stream 调用失败'));

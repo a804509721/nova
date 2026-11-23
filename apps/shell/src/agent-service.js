@@ -17,6 +17,7 @@ const { identityText } = require('./identity-bridge');
 const wsReplay = require('./ws-replay');
 const traceStore = require('./trace-store');
 const { classifyIntent, toolMaskFor, systemHintFor } = require('./intent-gate');
+const userAudit = require('./user-audit');
 
 module.exports = function createAgentService({ config, store, models, skills, utils, nodeService, broadcast, storeV2, getLiveWs }) {
   const { safeSend: _rawSafeSend, findDanger } = utils;
@@ -108,8 +109,8 @@ module.exports = function createAgentService({ config, store, models, skills, ut
   // ===== nova-kernel 执行器（独立 Python 内核，走 ACP JSON-RPC over stdio）=====
   // 不把内核代码搬进 Nova 的进程：nova-kernel 崩了只死一个执行器，还能部署到远程节点。
   const novaKernel = createNovaKernelAdapter({ config, utils, getApprovals: () => skills.getApprovals(), storeV2, emitEvent: store.emitEvent });
-  registerAgent('nova-kernel', (mc, p, d, t, tc, o, conv, dh, ws, au, thinking, images, toolMask) =>
-    novaKernel.run(mc, p, d, t, tc, o, conv, dh, ws, au, thinking, images, toolMask));
+  registerAgent('nova-kernel', (mc, p, d, t, tc, o, conv, dh, ws, au, thinking, images, toolMask, taskAnchor, sourceTurn) =>
+    novaKernel.run(mc, p, d, t, tc, o, conv, dh, ws, au, thinking, images, toolMask, taskAnchor, sourceTurn));
 
   // 统一执行：查注册表，未知 type 回退默认 agent
   // 历史类型的静默迁移：codex / hermes / dsh 三条执行路径已删除，用户的 models.json
@@ -122,7 +123,7 @@ module.exports = function createAgentService({ config, store, models, skills, ut
     ['dsh', 'nova-kernel'],
   ]);
   const warnedLegacyTypes = new Set();
-  function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, askUserHandler, onThinking, workspace, images, toolMask) {
+  function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, askUserHandler, onThinking, workspace, images, toolMask, taskAnchor, sourceTurn) {
     let type = (modelCfg && modelCfg.type) || '';
     if (LEGACY_AGENT_TYPES.has(type)) {
       const to = LEGACY_AGENT_TYPES.get(type);
@@ -133,7 +134,7 @@ module.exports = function createAgentService({ config, store, models, skills, ut
       type = to;
     }
     const run = AGENTS.get(type) || AGENTS.get(DEFAULT_AGENT);
-    return run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler, onThinking, images, toolMask);
+    return run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler, onThinking, images, toolMask, taskAnchor, sourceTurn);
   }
 
   // agent 的工作目录：统一用当前项目根（无项目时 = config.defaultProject）。
@@ -621,7 +622,7 @@ module.exports = function createAgentService({ config, store, models, skills, ut
   }
 
   // ===== 单个 agent 任务执行（发出 start、跑 agent、落库+通知）=====
-function startRun(ws, modelCfg, prompt, convId, images) {
+function startRun(ws, modelCfg, prompt, convId, images, opts) {
     // 并发锁：同一会话上一条还没跑完时，新消息进队列等它收尾接力，不再直接丢弃。
     if (convId && runningConvs.has(convId)) {
       const q = pendingRuns.get(convId) || [];
@@ -677,10 +678,15 @@ function startRun(ws, modelCfg, prompt, convId, images) {
     // ===== Intent gate: classify before dispatch (answer/unclear -> no tools) =====
     // Gate is env-toggleable: NOVA_INTENT_GATE=0 restores old "always full tools" behavior.
     let toolMask = null; // null = full tools (execute mode)
+    let runIntent = 'execute'; // for user-audit; overwritten by gate below
     let basePrompt = prompt;
-    if (process.env.NOVA_INTENT_GATE !== '0') {
+    // Resume runs carry forceExecute: skip gating (the wrap prompt looks like
+    // a question but the job is to finish work, so tools must stay available).
+    const forceExecute = !!(opts && opts.forceExecute);
+    if (process.env.NOVA_INTENT_GATE !== '0' && !forceExecute) {
       try {
         const ig = classifyIntent(prompt);
+        runIntent = ig.intent;
         if (ig.intent !== 'execute') {
           toolMask = toolMaskFor(ig.intent); // [] -> kernel discloses zero schemas
           const hint = ig.intent === 'unclear'
@@ -696,6 +702,9 @@ function startRun(ws, modelCfg, prompt, convId, images) {
         console.warn('[intent] classify failed, fallback to execute:', e.message);
       }
     }
+    // Task anchor for this run (from resume marker or caller); forwarded to kernel.
+    const taskAnchor = opts && opts.taskAnchor ? String(opts.taskAnchor) : null;
+    const sourceTurn = opts && opts.sourceTurn ? Number(opts.sourceTurn) : 0;
     const sendPrompt = process.env.NOVA_CONTEXT_INJECT === '1' ? buildContext(convId, basePrompt) : basePrompt;
     store.setConversationStatus(convId, 'running');
     safeSend(ws, { type: 'start', mode: 'agent', model: modelCfg.id, convId });
@@ -771,6 +780,41 @@ function startRun(ws, modelCfg, prompt, convId, images) {
           }
         } catch (e) { console.warn('[cost] 校验失败:', e.message); }
         flushAssistant(code, elapsed, stopNote);
+        // ===== User spot-check (step 4/4): human-in-the-loop tier =====
+        // Only execute runs with real side effects, every Nth turn. Non-blocking.
+        try {
+          const auditEvery = Number(process.env.NOVA_USER_AUDIT_EVERY) || 3;
+          let turnNo = 0;
+          try {
+            const hist = store.getConversation(convId);
+            turnNo = ((hist && hist.messages) || []).filter(m => m && m.role === 'user').length;
+          } catch {}
+          const sideEffectTools = (fileWriteCalls > 0 || shellCalls > 0) ? ['write', 'shell'] : [];
+          if (userAudit.shouldAudit({
+            intent: forceExecute ? 'execute' : runIntent,
+            changedFiles: dNow ? dNow.files : 0,
+            sideEffectTools, turn: turnNo, every: auditEvery,
+          })) {
+            const rec = userAudit.makeRecord({
+              convId, turn: turnNo,
+              intent: forceExecute ? 'execute' : runIntent,
+              gateVerdict: gate.verdict,
+              changedFiles: dNow ? dNow.list : [],
+            });
+            userAudit.writeRecord(config.dataDir, rec);
+            const changedList = (dNow && dNow.list) || [];
+            const card = '🔍 抽检（第 ' + turnNo + ' 轮）：本轮改动了 '
+              + changedList.length + ' 个文件'
+              + (changedList.length ? '（' + changedList.slice(0, 5).join(', ') + '）' : '')
+              + '。确认没问题请回「抽检通过」，有问题请回「抽检有问题」。';
+            store.appendMessage(convId, {
+              role: 'assistant', content: card, at: Date.now(), model: 'system', mode: 'system', rc: 0,
+            });
+            safeSend(ws, { type: 'assistant_flush', convId });
+            try { emitRun('user.audit_pending', convId, { runId, audit: rec }); } catch {}
+            console.log('[audit] 抽检卡片已发 convId=' + convId + ' turn=' + turnNo);
+          }
+        } catch (e) { console.warn('[audit] 触发失败:', e.message); }
         const okRun = (code === 0 || !!stopNote) && gate.ok;
         if (!gate.ok) {
           console.log('[agent] 完成度校验未通过: ' + gate.code + ' — ' + gate.reason);
@@ -964,7 +1008,7 @@ function startRun(ws, modelCfg, prompt, convId, images) {
     // 实测踩到过：受限环境里起子进程，spawn 同步抛 EPERM，服务直接退出。
     let proc;
     try {
-      proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler, askHandler, thinkingCb, diffDir, images, toolMask);
+      proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler, askHandler, thinkingCb, diffDir, images, toolMask, taskAnchor, sourceTurn);
     } catch (e) {
       console.log('[agent] dispatchRun 同步抛错: ' + ((e && e.message) || e));
       try { doneCb(-1, '0'); } catch {}

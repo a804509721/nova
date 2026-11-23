@@ -12,6 +12,7 @@ const { WebSocketServer } = require('ws');
 const wsReplay = require('./ws-replay');
 const fs = require('fs');
 const path = require('path');
+const userAudit = require('./user-audit');
 
 // 当前只由 Nova 内核接单。老协议 / 旧会话 / 外部脚本里残留的其它 agent id
 // 一律在这里被忽略，保证 relay / discuss / 编排 / 群成员都绕不过去。
@@ -97,7 +98,14 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
     const modelCfg = findModel(ACTIVE_EXECUTOR);
     if (!modelCfg || !modelCfg.canAgent) return null;
     console.log('[nova] 重启后续跑会话 ' + q.convId);
-    try { return agents.startRun(ws, modelCfg, wrap, q.convId); } catch { return null; }
+    // Resume runs: force execute (the wrap text reads like a request but the job is
+    // to finish work) and re-pin the original task anchor carried in the marker.
+    const resumeOpts = {
+      forceExecute: true,
+      taskAnchor: q.taskAnchor || '',
+      sourceTurn: Number(q.sourceTurn) || 0,
+    };
+    try { return agents.startRun(ws, modelCfg, wrap, q.convId, [], resumeOpts); } catch { return null; }
   }
 
   const wss = new WebSocketServer({ noServer: true });
@@ -228,6 +236,24 @@ module.exports = function createWsHandler({ config, store, models, skills, plann
         // 只判 prompt 为空就 return，前端已经进了"正在思考…"，于是这一轮
         // 什么都不会发生，用户看到的就是"发了图片他怎么不理我"。
         if (!rawPrompt && !incomingImages.length) return;
+        // ===== User audit reply (step 4/4): resolve a pending spot-check =====
+        // Exact short replies close the audit without spawning a run. Keeps the
+        // human-in-the-loop tier real; anything else falls through to normal run.
+        const auditMatch = /^抽检(通过|没问题|ok|有问题|不通过|不行)$/i.exec(rawPrompt);
+        if (auditMatch) {
+          const accepted = !/问题|不通过|不行/.test(auditMatch[1]);
+          const auditConv = (msg.convId && store.getConversation(msg.convId)) ? msg.convId : null;
+          const ok = auditConv ? userAudit.resolveRecord(config.dataDir, auditConv, accepted) : false;
+          store.appendMessage(auditConv || store.createConversation().id, {
+            role: 'assistant', content: ok
+              ? (accepted ? '✅ 已记录：抽检通过。' : '⚠ 已记录：抽检有问题，后续会重点关注。')
+              : '（没有待处理的抽检记录。）',
+            at: Date.now(), model: 'system', mode: 'system', rc: 0,
+          });
+          safeSend(ws, { type: 'assistant_flush', convId: auditConv });
+          safeSend(ws, { type: 'done', mode: 'agent', rc: 0, elapsed: '0', convId: auditConv });
+          return;
+        }
         let modelCfg = findModel(ACTIVE_EXECUTOR);
         if (msg.model && msg.model !== ACTIVE_EXECUTOR) {
           const wanted = findModel(msg.model);
