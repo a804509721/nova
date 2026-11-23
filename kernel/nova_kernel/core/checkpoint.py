@@ -39,6 +39,9 @@ DEFAULT_IGNORE_DIRS = {
     ".playwright-mcp", ".work",
 }
 
+# 新建文件判定的时间容差（秒）。见 restore() 里 remove_created 分支。
+NEW_FILE_TOLERANCE = 1.0
+
 MAX_FILES = 5000                      # 单次快照文件数上限
 MAX_TOTAL_BYTES = 300 * 1024 * 1024   # 单次快照总字节上限
 MAX_SINGLE_BYTES = 32 * 1024 * 1024   # 单文件上限（更大的只记元信息，不存内容）
@@ -339,7 +342,11 @@ def restore(
     created_now: list[dict[str, Any]] = []
     if remove_created:
         known = {e["path"] for e in meta.get("entries", [])}
-        cutoff = meta.get("created", 0) / 1000.0
+        # 与 created 比较必须留容差。文件系统时间戳与 time.time() 存在亚毫秒级
+        # 误差，实测同一毫秒内新建的文件 mtime 会比 cutoff 早 0.18ms，`>` 直接
+        # 判成旧文件 —— remove_created 于是报告 0 个待删并真的一个都不删。
+        # 放宽 1 秒；误删风险由"文件不在快照清单里"这道前提兜住。
+        cutoff = meta.get("created", 0) / 1000.0 - NEW_FILE_TOLERANCE
         for rel in _iter_files(root, DEFAULT_IGNORE_DIRS):
             if rel in known:
                 continue

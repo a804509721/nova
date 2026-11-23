@@ -22,6 +22,19 @@ def resolve_within_workspace(path: str, root: str | None = None) -> str:
         os.path.abspath(root or os.environ.get(ENV_ROOT) or os.getcwd())
     )
     raw = os.path.expanduser(path or ".")
+    # 盘符/UNC 路径（C:\x、D:/y、\\host\share）在 POSIX 上 os.path.isabs() 判不出来，
+    # 会被当成"工作区内的相对路径"拼到 base 下面 —— 越界路径因此被静默改写成工作区
+    # 里的一个怪文件名，守卫等于不存在（test_tool_workspace_guard 实测踩到）。
+    # 这类路径的意图就是外部路径，一律按越界处理。
+    _is_win_abs = (
+        (len(raw) >= 2 and raw[1] == ":" and raw[0].isalpha())
+        or raw.startswith("\\\\")
+    )
+    if _is_win_abs and os.sep == "/" and os.environ.get(ENV_OPT_OUT) != "1":
+        raise ValueError(
+            f"路径越界：{raw} 不在工作区 {base} 内。"
+            f"如需操作工作区外的路径，请设置 {ENV_OPT_OUT}=1"
+        )
     # 相对路径一律以工作区根解析，避免 cwd 与 NOVA_WORKSPACE 不一致时误判。
     if not os.path.isabs(raw):
         raw = os.path.join(base, raw)
