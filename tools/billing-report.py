@@ -46,6 +46,21 @@ def load_state() -> dict:
         return {}
 
 
+def session_start_from_ledger(recs: list[dict], now_ms: int, gap_ms: int) -> int:
+    """从账本回溯当前会话起点：最后一条往前推，遇到超过 GAP_MINUTES 的空档就停。"""
+    if not recs:
+        return now_ms
+    last_ts = int(recs[-1].get("ts") or 0)
+    if not last_ts or now_ms - last_ts > gap_ms:
+        return now_ms  # 账本里最新的都比空档还旧，说明是陈旧历史，从此刻起算
+    start = last_ts
+    for prev, cur in zip(reversed(recs[:-1]), reversed(recs[1:])):
+        if int(cur.get("ts") or 0) - int(prev.get("ts") or 0) > gap_ms:
+            break
+        start = int(prev.get("ts") or start)
+    return start
+
+
 def main() -> int:
     now_ms = int(time.time() * 1000)
     recs = load_records()
@@ -54,8 +69,10 @@ def main() -> int:
     start = int(st.get("start") or 0)
 
     gap_ms = GAP_MINUTES * 60 * 1000
+    # 会话断裂（空闲超过 GAP_MINUTES 或首次运行）才重定起点；否则沿用，
+    # 保证每次运行统计的是整段会话的累计，而不是「上次报告之后的增量」。
     if not start or (last and now_ms - last > gap_ms):
-        start = now_ms if last else (recs[0].get("ts", now_ms) if recs else now_ms)
+        start = session_start_from_ledger(recs, now_ms, gap_ms)
 
     midnight = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000)
 

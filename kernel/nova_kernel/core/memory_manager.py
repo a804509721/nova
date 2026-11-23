@@ -10,6 +10,7 @@ Each entry is tagged with metadata for search and retrieval.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import time
@@ -22,6 +23,17 @@ import yaml
 from nova_kernel.core.semantic_memory import SemanticMemoryIndex
 
 
+def _stable_entry_id(text: str) -> str:
+    """由文本派生的稳定 id。
+
+    故意不用随机 uuid：老记忆文件里没有 id 字段，重放时必须算出**同一个** id，
+    否则每次启动 id 都会变，撤销路径就废了。
+    """
+    import hashlib
+
+    return hashlib.sha1(text.strip().encode("utf-8")).hexdigest()[:8]
+
+
 @dataclass
 class MemoryEntry:
     """A single memory entry with metadata."""
@@ -30,10 +42,21 @@ class MemoryEntry:
     source: str = ""          # "user", "auto", "session"
     created_at: float = 0.0   # unix timestamp
     priority: int = 0          # higher = more important
+    id: str = ""               # 8 位短 id，用于按 id 撤销（旧数据自动补齐）
+    origin: str = ""           # 来源：会话 id / 抽取规则，撤销时用来判断可信度
+    hits: int = 0              # 被检索选中过多少次（M3-D 淘汰打分用）
+    last_used: float = 0.0     # 最近一次被选中注入的时间戳
 
     def __post_init__(self):
         if not self.created_at:
             self.created_at = time.time()
+        if not self.id:
+            self.id = _stable_entry_id(self.text)
+
+    def touch(self, now: float | None = None) -> None:
+        """记一次命中。淘汰策略靠它区分「常用」和「压箱底」。"""
+        self.hits += 1
+        self.last_used = now if now is not None else time.time()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -42,6 +65,10 @@ class MemoryEntry:
             "source": self.source,
             "created_at": self.created_at,
             "priority": self.priority,
+            "id": self.id,
+            "origin": self.origin,
+            "hits": self.hits,
+            "last_used": self.last_used,
         }
 
     @classmethod
@@ -55,6 +82,10 @@ class MemoryEntry:
             source=data.get("source", ""),
             created_at=data.get("created_at", 0),
             priority=data.get("priority", 0),
+            id=data.get("id", ""),
+            origin=data.get("origin", ""),
+            hits=int(data.get("hits", 0) or 0),
+            last_used=float(data.get("last_used", 0) or 0),
         )
 
 
@@ -71,6 +102,7 @@ class MemoryLayer:
         tags: list[str] | None = None,
         source: str = "",
         priority: int = 0,
+        origin: str = "",
     ) -> MemoryEntry:
         """Add an entry, deduplicating by text."""
         # Deduplicate
@@ -81,23 +113,58 @@ class MemoryLayer:
                     for t in tags:
                         if t not in existing.tags:
                             existing.tags.append(t)
+                if origin and not existing.origin:
+                    existing.origin = origin
                 return existing
 
-        entry = MemoryEntry(text=text, tags=tags or [], source=source, priority=priority)
+        entry = MemoryEntry(
+            text=text, tags=tags or [], source=source, priority=priority, origin=origin
+        )
         self.entries.append(entry)
 
-        # Prune if over limit (remove lowest priority, oldest first)
         if len(self.entries) > self.max_entries:
-            self.entries.sort(key=lambda e: (-e.priority, e.created_at))
-            self.entries = self.entries[: self.max_entries]
+            self.evict()
 
         return entry
+
+    def evict(self) -> list[MemoryEntry]:
+        """超限时按保留分淘汰（M3-D）。
+
+        原来是 `sort(key=(-priority, created_at))` 然后截断——只看优先级和年龄，
+        等于把「被反复命中但优先级不高」的记忆和无用条目一起扔。现在按
+        priority + 命中次数 - 老化 综合打分，且 pinned 标签永不淘汰。
+        """
+        from nova_kernel.core.memory_retrieval import prune_plan
+
+        keep, drop = prune_plan(self.entries, max_entries=self.max_entries)
+        if drop:
+            self.entries = keep
+            logging.getLogger(__name__).info(
+                "记忆层 %s 淘汰 %d 条（超 %d 上限）", self.name, len(drop), self.max_entries
+            )
+        return drop
 
     def remove(self, text: str) -> bool:
         """Remove an entry by text match."""
         before = len(self.entries)
         self.entries = [e for e in self.entries if e.text != text]
         return len(self.entries) < before
+
+    def remove_by_id(self, entry_id: str) -> MemoryEntry | None:
+        """按 id 删除，支持唯一前缀（打前 4 位也行）。
+
+        按文本删除太脆：长条目根本打不全，所以撤销路径必须走 id。
+        前缀有歧义时不猜，直接返回 None 让调用方打全。
+        """
+        if not entry_id or len(entry_id) < 3:
+            return None
+        for i, entry in enumerate(self.entries):
+            if entry.id == entry_id:
+                return self.entries.pop(i)
+        hits = [i for i, entry in enumerate(self.entries) if entry.id.startswith(entry_id)]
+        if len(hits) == 1:
+            return self.entries.pop(hits[0])
+        return None
 
     def search(self, query: str, tags: list[str] | None = None) -> list[MemoryEntry]:
         """Search entries by text content and/or tags."""
@@ -250,6 +317,55 @@ class MemoryManager:
         self._rebuild_semantic_index()
         return entry
 
+    def remove_entry(self, entry_id: str, layer: str | None = None) -> dict[str, Any] | None:
+        """按 id 删除条目——记错了的撤销路径。
+
+        layer 为 None 时按 short_term → project → global 依次查找。
+        返回被删条目的快照（便于回显「删了哪条」），找不到返回 None。
+        """
+        if not entry_id or len(entry_id) < 3:
+            return None
+        targets = {
+            "short_term": (self.short_term, None),
+            "project": (self.project, self.save_project),
+            "global": (self.global_mem, self.save_global),
+        }
+        for name in ([layer] if layer else ["short_term", "project", "global"]):
+            if name not in targets:
+                continue
+            target, save = targets[name]
+            removed = target.remove_by_id(entry_id)
+            if removed is None:
+                continue
+            if save is not None:
+                save()
+            self._rebuild_semantic_index()
+            return {
+                "id": removed.id,
+                "layer": name,
+                "text": removed.text,
+                "tags": removed.tags,
+                "source": removed.source,
+            }
+        return None
+
+    def list_entries(self, layer: str = "project") -> list[dict[str, Any]]:
+        """列出某个层级的条目（含 id），供撤销时查 id。"""
+        target = {"short_term": self.short_term, "project": self.project, "global": self.global_mem}.get(layer)
+        if target is None:
+            return []
+        return [
+            {
+                "id": e.id,
+                "text": e.text,
+                "tags": e.tags,
+                "source": e.source,
+                "priority": e.priority,
+                "created_at": e.created_at,
+            }
+            for e in target.entries
+        ]
+
     def remove_project(self, text: str) -> bool:
         """Remove a project memory entry."""
         result = self.project.remove(text)
@@ -327,8 +443,11 @@ class MemoryManager:
     # Auto-extraction from user messages
     # ------------------------------------------------------------------
 
-    def auto_extract(self, user_message: str) -> list[MemoryEntry]:
+    def auto_extract(self, user_message: str, conv_id: str = "") -> list[MemoryEntry]:
         """Extract facts from a user message and add to short-term memory.
+
+        ``conv_id`` 记进 ``origin``：以后撤销或复核某条自动记忆时，能查到它
+        是从哪个会话抽出来的，而不是只知道「反正是 auto」（G1-M2-A）。
 
         Returns list of newly extracted entries.
         """
@@ -339,23 +458,134 @@ class MemoryManager:
         for pattern, tag in _AUTO_PATTERNS:
             matches = re.findall(pattern, user_message, re.IGNORECASE)
             for match in matches:
+                # 有分组数 >1 的规则（code-pattern）findall 会返回 tuple，
+                # 直接 .strip() 会 AttributeError，让整轮抽取静默失效。
+                if isinstance(match, tuple):
+                    match = next((m for m in match if m), "")
+                if not isinstance(match, str):
+                    continue
                 text = match.strip()
                 if len(text) < 2 or len(text) > 200:
                     continue
-                entry = self.short_term.add(text, tags=[tag, "auto-extracted"], source="auto")
+                origin = f"conv:{conv_id}|{tag}" if conv_id else f"auto|{tag}"
+                entry = self.short_term.add(
+                    text, tags=[tag, "auto-extracted"], source="auto", origin=origin
+                )
                 extracted.append(entry)
         if extracted:
             self._rebuild_semantic_index()
+            # 抽到就落盘：原来只躺在 short_term，进程一退全丢。
+            # promote 内部按 text 去重，重复消息不会写重复行。
+            try:
+                self.promote_short_term()
+            except Exception as exc:
+                import logging
+
+                logging.getLogger(__name__).warning("promote after extract failed: %s", exc)
 
         return extracted
+
+    def prune(self, ttl_days: float | None = None) -> dict[str, int]:
+        """按分层策略清理记忆（G1-M3-D），返回每层淘汰条数。
+
+        - pinned 标签（硬约束/教训/画像/目标）永不清理，无论多老。
+        - 事实流：超过 ``ttl_days`` 天没被命中过且从未被选中 → 清。
+        - 其余超限的按 ``retention_score`` 打分淘汰（由 ``evict`` 负责）。
+        """
+        from .memory_retrieval import FACT_TTL_DAYS, prune_plan
+
+        ttl = FACT_TTL_DAYS if ttl_days is None else ttl_days
+        stats: dict[str, int] = {}
+        for name, mem, saver in (
+            ("short_term", self.short_term, None),
+            ("project", self.project, self.save_project),
+            ("global", self.global_mem, self.save_global),
+        ):
+            keep, drop = prune_plan(mem.entries, ttl_days=ttl)
+            if drop:
+                mem.entries = keep
+                stats[name] = len(drop)
+                if saver:
+                    saver()
+        if stats:
+            self._rebuild_semantic_index()
+        return stats
 
     # ------------------------------------------------------------------
     # Context building (for prompt injection)
     # ------------------------------------------------------------------
 
-    def get_context(self) -> str:
-        """Get all memory as context string for the model."""
-        parts = []
+    def promote_short_term(self, layer: str = "project") -> int:
+        """把短期记忆里够格的事实晋升为长期记忆并落盘（G1-M1-A「炼」）。
+
+        为什么要它：``auto_extract()`` 抽出来的偏好/约束原来只躺在 short_term，
+        进程一退就没了 —— 这就是"只存不学"的根因。这里在每次构建 prompt 前
+        顺带把够格的条目搬到 project/global 层并写盘，靠 text 去重保证幂等，
+        不需要额外的调度器或定时任务。
+
+        保守起见只搬 ``PROMOTE_TAGS`` 里的类别，并打上 ``auto-promoted`` 标记，
+        便于日后按标记批量清理脏记忆。
+        """
+        from .memory_retrieval import PROMOTE_TAGS
+
+        target = self.global_mem if layer == "global" else self.project
+        existing = {(e.text or "").strip() for e in target.entries}
+        promoted = 0
+        for entry in list(self.short_term.entries):
+            text = (entry.text or "").strip()
+            if len(text) < 6 or text in existing:
+                continue
+            if not PROMOTE_TAGS.intersection(entry.tags or ()):
+                continue
+            tags = [t for t in (entry.tags or []) if t != "auto-extracted"]
+            target.add(text, tags=tags + ["auto-promoted"], source="auto-promoted", priority=1)
+            existing.add(text)
+            promoted += 1
+        if promoted:
+            self.save_project()
+            self._rebuild_semantic_index()
+            import logging
+
+            logging.getLogger(__name__).info(
+                "Promoted %d short-term entries into %s", promoted, target.name
+            )
+        return promoted
+
+    def get_context(self, query: str = "", top_k: int = 8, max_chars: int = 2600) -> str:
+        """Get memory as context string for the model.
+
+        - ``query`` 为空：全量注入（历史行为，prompt 缓存前缀稳定）。
+        - ``query`` 非空：按相关度取 top-k，pinned 的教训/硬约束无条件保留
+          （见 ``memory_retrieval.PINNED_TAGS``）。
+
+        两种模式都会先尝试 ``promote_short_term()``：让抽到的偏好/约束
+        自动沉淀成长期记忆 —— 否则短期层一退就丢，等于没学。
+        """
+        try:
+            self.promote_short_term()
+        except Exception as exc:  # 记忆晋升失败绝不能挡住主流程
+            import logging
+
+            logging.getLogger(__name__).warning("promote_short_term failed: %s", exc)
+
+        parts: list[str] = []
+        if query and query.strip():
+            from .memory_retrieval import mark_hits, render, select
+
+            for _name, mem, title in (
+                ("global", self.global_mem, "User Preferences & Patterns"),
+                ("project", self.project, "Project Knowledge"),
+                ("short_term", self.short_term, "Session Context"),
+            ):
+                kept, omitted = select(mem.entries, query, top_k=top_k, max_chars=max_chars)
+                # 记命中：淘汰打分靠它区分「常用」和「压箱底」。只改内存不写盘，
+                # 下次 save_project/save_global 时顺带持久化，避免每轮 IO。
+                mark_hits(kept)
+                text = render(kept, omitted)
+                if text:
+                    parts.append(f"### {title}\n{text}")
+            return "\n\n".join(parts)
+
         if self.global_mem.entries:
             parts.append(f"### User Preferences & Patterns\n{self.global_mem.get_text()}")
         if self.project.entries:

@@ -576,6 +576,8 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
           approvalMode: mode,
           ...(mode !== 'none' ? { denyPatterns: keywords } : {}),
           ...(convId && resumeSid ? { sessionId: resumeSid } : {}),
+          // 画布分区：内核工具上下文需要 convId，save_artifact 才能写对目录
+          ...(convId ? { convId } : {}),
         }, 30000);
         if (res && res.error) {
           finish(-1, '✗ ' + (res.error.message || 'chat/stream 调用失败'));

@@ -988,13 +988,19 @@ class AgentRunLoop:
     # Main Loop
     # ------------------------------------------------------------------
 
-    async def run(self, user_input: str, images: list[str] | None = None) -> AsyncIterator[str]:
+    async def run(
+        self,
+        user_input: str,
+        images: list[str] | None = None,
+        conv_id: str = "",
+    ) -> AsyncIterator[str]:
         """Run the agent loop, yielding output chunks.
 
         Args:
             user_input: The user's message.
             images: Optional base64 data or http URLs attached to this user turn;
                     provider assembles them into image_url content blocks.
+            conv_id: 当前会话标识，只用于给自动抽取的记忆打来源（G1-M2-A）。
 
         Yields:
             Text chunks as they stream from the model.
@@ -1021,6 +1027,16 @@ class AgentRunLoop:
         # Capture original task
         if not self._original_task:
             self._original_task = user_input
+
+        # === G1-M2-A: 自动抽事实 ===
+        # 原来 auto_extract 定义了却没有任何调用点 —— "每轮结束自动抽事实落盘"
+        # 等于从未发生过。这里在每轮开头抽（用户原话是唯一可信来源），
+        # 抽到即按 PROMOTE_TAGS 落盘，并带上本轮 conv_id 便于日后撤销。
+        if self.memory and user_input.strip():
+            try:
+                self.memory.auto_extract(user_input, conv_id=conv_id)
+            except Exception as exc:  # 记忆抽取失败不影响本轮
+                logging.getLogger(__name__).warning("auto_extract failed: %s", exc)
 
         # === SOUL: Retrieve relevant experience ===
         experience_context = ""
@@ -1407,6 +1423,16 @@ class AgentRunLoop:
 
         # Done
         self._state = AgentState.DONE
+
+        # === G1-M3-D: 每轮收尾做一次分层淘汰 ===
+        # prune 只在真删到东西时才落盘，空跑只是遍历内存，成本可忽略。
+        if self.memory:
+            try:
+                dropped = self.memory.prune()
+                if dropped:
+                    logger.info("memory prune: %s", dropped)
+            except Exception as exc:
+                logger.warning("memory prune failed: %s", exc)
         # 先亮结论再收尾：外壳拿到 done 时就已经知道这一轮到底做了什么，
         # 不必再去猜"模型说改了"和"git 说没改"哪个可信。
         verdict = self.get_verdict()

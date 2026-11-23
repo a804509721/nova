@@ -355,9 +355,13 @@ class PromptBuilder:
     # Memory
     # ------------------------------------------------------------------
 
-    def _build_memory_block(self) -> str:
-        """Build memory context from three-layer memory system."""
-        memory_context = self.memory.get_context()
+    def _build_memory_block(self, query: str = "") -> str:
+        """Build memory context from three-layer memory system.
+
+        query 非空时按相关度挑 top-k 注入（pinned 的教训/硬约束永不丢），
+        为空时保持全量——这是历史行为，也保住 prompt 缓存前缀不被每轮查询打散。
+        """
+        memory_context = self.memory.get_context(query=query) if query else self.memory.get_context()
         if not memory_context:
             return ""
         return f"## Memory\n\nYou have persistent memory across sessions.\n{memory_context}"

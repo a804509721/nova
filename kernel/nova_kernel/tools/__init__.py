@@ -33,10 +33,12 @@ from nova_kernel.tools.screenshot_tool import ScreenshotTool
 from nova_kernel.tools.ui_action_tool import UIActionTool
 from nova_kernel.tools.checkpoint_tools import CheckpointTool, RollbackTool
 from nova_kernel.tools.memory_tool import RememberTool
+from nova_kernel.tools.forget_tool import ForgetTool
 from nova_kernel.tools.ssh_tool import SSHTool
 from nova_kernel.tools.load_tools_tool import LoadToolsTool
 from nova_kernel.tools.skill_tool import LoadSkillTool
 from nova_kernel.tools.image_tool import GenerateImageTool
+from nova_kernel.tools.artifact_tool import SaveArtifactTool
 
 __all__ = [
     # File tools
@@ -68,6 +70,7 @@ __all__ = [
     "RollbackTool",
     # 跨会话记忆
     "RememberTool",
+    "ForgetTool",
     # Remote
     "SSHTool",
     # Tool loading (Tool Search 简化版)
@@ -75,6 +78,7 @@ __all__ = [
     # Skill loading (Skill Search：索引常驻、正文按需)
     "LoadSkillTool",
     "GenerateImageTool",
+    "SaveArtifactTool",
     # Web
     "WebSearchTool",
     "WebFetchTool",

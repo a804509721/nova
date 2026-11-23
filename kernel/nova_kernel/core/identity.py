@@ -176,3 +176,66 @@ def append_fact(
         f.write(merged)
     os.replace(tmp, path)
     return {"ok": True, "duplicate": False, "path": path, "bytes": len(merged)}
+
+
+def remove_fact(
+    text: str,
+    workspace: str | None = None,
+    home: str | None = None,
+    scope: str = "workspace",
+) -> dict[str, Any]:
+    """从 USER.md 里删掉一条记错的事实。
+
+    设计上宁可失败也不猜：
+    - 匹配到 0 条 → not_found；
+    - 匹配到多条 → ambiguous，并把候选原样返回，让调用方写得更具体再来一次；
+    - 正好 1 条 → 删除并原子写回。
+
+    为什么要这个函数：USER.md 每轮都会注入 prompt，记错一条会**持续污染**之后
+    所有对话，而且它是人也能编辑的文件——有撤销路径才算闭环。
+    """
+    query = _one_line(text).lower()
+    if not query:
+        raise ValueError("要删掉的内容是空的")
+
+    if scope == "global":
+        base = home or os.path.expanduser("~")
+    else:
+        base = workspace or os.getcwd()
+    path = os.path.join(_nova_dir(base), "USER.md")
+
+    try:
+        with open(path, encoding="utf-8") as f:
+            existing = f.read()
+    except OSError:
+        return {"ok": False, "reason": "not_found", "path": path}
+
+    lines = existing.splitlines()
+    hits = [
+        i
+        for i, line in enumerate(lines)
+        if not line.startswith("# ") and query in fact_of(line)
+    ]
+
+    if not hits:
+        return {"ok": False, "reason": "not_found", "path": path}
+    if len(hits) > 1:
+        return {
+            "ok": False,
+            "reason": "ambiguous",
+            "path": path,
+            "candidates": [lines[i].strip() for i in hits],
+        }
+
+    removed_line = lines.pop(hits[0])
+    merged = "\n".join(lines).rstrip("\n") + "\n" if lines else ""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(merged)
+    os.replace(tmp, path)
+    return {
+        "ok": True,
+        "path": path,
+        "removed": removed_line.strip(),
+        "bytes": len(merged),
+    }

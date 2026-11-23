@@ -176,11 +176,13 @@ def _build_tool_registry() -> ToolRegistry:
         CheckpointTool,
         RollbackTool,
         RememberTool,
+        ForgetTool,
         WebFetchTool,
         URLExtractTool,
         DelegateTaskTool,
         DelegateBatchTool,
         GenerateImageTool,
+        SaveArtifactTool,
     )
 
     # 核心层：几乎每个任务都会用到，缺了就得来回加载，反而更慢
@@ -210,12 +212,14 @@ def _build_tool_registry() -> ToolRegistry:
         CheckpointTool,          # 快照
         RollbackTool,            # 回滚（默认只预览）
         RememberTool,            # 记住用户偏好（跨会话 USER.md）
+        ForgetTool,              # 撤销记错的记忆（记错了得有路可退）
         ProcessManagementTool,   # 进程管理
         ChatSearchTool,          # 搜历史对话
         TaskReportTool,          # 长跑任务汇报
         DelegateTaskTool,        # 派子 agent
         DelegateBatchTool,       # 批量派子 agent
         GenerateImageTool,       # 出图（写进 uploads，前端直接渲染）
+        SaveArtifactTool,        # 画布：产物落成 artifact，右侧面板可改可删
     ]
 
     bus = EventBus()
@@ -718,7 +722,9 @@ class ACPServer:
         response_text = ""
         tool_calls_info: list[dict[str, Any]] = []
 
-        async for chunk in self._agent.run(message, images=images):
+        async for chunk in self._agent.run(
+            message, images=images, conv_id=str(self._active_session_id or "")
+        ):
             response_text += chunk
 
         # Save session
@@ -820,6 +826,13 @@ class ACPServer:
                     approval_stream=stream_id,
                 )
 
+                # 画布按对话分区：把外层的 convId 注进工具上下文，
+                # save_artifact 据此决定写 data/artifacts/<convId>/。
+                # （set_tool_context_extra 是合并语义，不会冲掉 _build_agent 里已注入的键）
+                agent.set_tool_context_extra(
+                    {"conv_id": str(params.get("convId") or "").strip()}
+                )
+
                 # Resume session
                 active_sid = pre_sid
                 if active_sid and self._session_store:
@@ -850,7 +863,7 @@ class ACPServer:
 
                 # Stream chunks as notifications
                 full_text = ""
-                async for chunk in agent.run(message, images=images):
+                async for chunk in agent.run(message, images=images, conv_id=stream_id):
                     full_text += chunk
                     await self._send_notification(
                         "chat/streamChunk",
