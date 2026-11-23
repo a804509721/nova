@@ -72,6 +72,10 @@ class PromptBuilder:
         self._workspace_info_cache: str | None = None
         # 上一次算出的 stable 段 sha256：变了才落盘+告警，不然每轮一次 IO 没意义
         self._last_stable_sha: str | None = None
+        # Task anchor (step 2/4): a pinned "current task" injected at a fixed
+        # position in the context tier. Survives topic drift within a session.
+        self._task_anchor: str = ""
+        self._task_anchor_turn: int = 0
 
     # ------------------------------------------------------------------
     # Public API
@@ -151,6 +155,10 @@ class PromptBuilder:
             stable_parts.append(inactive_block)
 
         context_parts: list[str] = []
+        # Task anchor first: fixed byte position, immediately after the stable zone.
+        anchor_block = self._build_anchor_block()
+        if anchor_block:
+            context_parts.append(anchor_block)
         memory_block = self._build_memory_block()
         if memory_block:
             context_parts.append(memory_block)
@@ -231,6 +239,48 @@ class PromptBuilder:
         Called by agent_loop before build() to inject learned context.
         """
         self._soul_context = context
+
+    def set_task_anchor(self, task: str, source_turn: int = 0) -> None:
+        """Pin the current task. Injected at a fixed byte position in context tier.
+
+        source_turn = index of the user message that issued this task; drift
+        detection uses it to decide whether a later message starts a new task.
+        Empty task clears the anchor.
+        """
+        self._task_anchor = str(task or "").strip()
+        self._task_anchor_turn = int(source_turn or 0)
+
+    @staticmethod
+    def check_drift(new_message: str, anchor: str, threshold: float = 0.15) -> bool:
+        """Return True if a new user message looks like a NEW task vs. a follow-up.
+
+        Heuristic (no extra model call): token Jaccard similarity against the
+        anchor below threshold AND no imperative verb -> likely drift.
+        Conservative: returns False on any doubt (better to stay anchored).
+        """
+        import re
+        if not anchor:
+            return False
+        imperative = ("\u753b|\u5199|\u6539|\u4fee|\u505a|\u5f04|\u641e|\u5efa|\u521b\u5efa|"
+                      "\u751f\u6210|\u5220\u9664|\u67e5|\u641c\u7d22|\u8fd0\u884c|\u8dd1|\u6267\u884c|"
+                      "\u7ee7\u7eed|\u5e2e\u6211|\u7ed9\u6211|fix|build|create|write|run|make|draw")
+        if re.search(imperative, new_message or "", re.I):
+            return False
+        def toks(t):
+            return set(re.findall(r"[\u4e00-\u9fff]{2,}|[a-zA-Z0-9_]{2,}", (t or "").lower()))
+        a, b = toks(anchor), toks(new_message)
+        if not a or not b:
+            return False
+        jac = len(a & b) / len(a | b)
+        return jac < threshold
+
+    def _build_anchor_block(self) -> str:
+        if not self._task_anchor:
+            return ""
+        n = self._task_anchor_turn
+        return ("=== CURRENT TASK (turn " + str(n) + ", pinned) ===\n"
+                + self._task_anchor + "\n"
+                + "=== END CURRENT TASK ===")
 
     def build_with_context(
         self,

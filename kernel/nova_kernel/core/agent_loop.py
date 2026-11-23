@@ -991,6 +991,10 @@ class AgentRunLoop:
     # Main Loop
     # ------------------------------------------------------------------
 
+    def set_task_anchor(self, task: str, source_turn: int = 0) -> None:
+        """Pin the current task (delegates to PromptBuilder context tier)."""
+        self.prompt_builder.set_task_anchor(task, source_turn)
+
     def set_tool_mask(self, mask) -> None:
         """Set per-run tool authorization mask.
         None=all tools; []=no tools (answer mode); named list=only these.
@@ -1041,6 +1045,21 @@ class AgentRunLoop:
         # Capture original task
         if not self._original_task:
             self._original_task = user_input
+
+        # === Step 2/4: task anchor drift notice ===
+        # If a task anchor is pinned and this message looks like a new task rather
+        # than a follow-up, inject a soft notice into volatile (tail) so the model
+        # asks for confirmation instead of silently drifting. Non-blocking.
+        try:
+            anchor = getattr(self.prompt_builder, "_task_anchor", "")
+            if anchor and self.prompt_builder.check_drift(user_input, anchor):
+                self.prompt_builder.set_volatile_context([
+                    "【任务锚点提醒】当前钉住的任务是「" + anchor[:80] + "」。"
+                    "用户这条消息看起来是新任务；先用一句话确认"
+                    "「这是对上一任务的补充，还是新任务？」，再继续。"
+                ])
+        except Exception:
+            pass
 
         # === G1-M2-A: 自动抽事实 ===
         # 原来 auto_extract 定义了却没有任何调用点 —— "每轮结束自动抽事实落盘"

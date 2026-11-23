@@ -773,6 +773,9 @@ class ACPServer:
         tool_mask = params.get("toolMask", None)
         if tool_mask is not None and not isinstance(tool_mask, list):
             tool_mask = None  # malformed -> fall back to full tools (fail-open on schema only)
+        # Task anchor (step 2/4): optional; old callers omit these fields.
+        task_anchor = params.get("taskAnchor", None)
+        source_turn = params.get("sourceTurn", 0)
 
         stream_id = str(uuid.uuid4())
 
@@ -840,6 +843,10 @@ class ACPServer:
                 # Intent gate: answer mode passes [] -> model sees zero tool schemas.
                 if tool_mask is not None:
                     agent.set_tool_mask(tool_mask)
+
+                # Task anchor: pin current task so topic drift can be detected.
+                if task_anchor is not None and hasattr(agent, "set_task_anchor"):
+                    agent.set_task_anchor(str(task_anchor), int(source_turn or 0))
 
                 # Resume session
                 active_sid = pre_sid
