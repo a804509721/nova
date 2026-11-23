@@ -39,6 +39,10 @@ class AcpClient {
     this.stderrTail = '';
     this.inited = null;
     this.seq = 0;
+    // 空闲回收用：最后一次收到内核消息的时间。真正判断"这个进程还有用没"
+    // 看的是活性（有流量），不是"被 spawn 了多久"。
+    this.lastUsed = Date.now();
+    this.createdAt = Date.now();
 
     // spawn 可能同步抛（EPERM/ENOENT），翻成人话再往上抛——
     // 调用方（agent-service 的 dispatchRun try）负责把这一次 run 收尾，不伤服务。
@@ -91,6 +95,7 @@ class AcpClient {
   }
 
   _onData(chunk) {
+    this.lastUsed = Date.now();
     this.buffer += chunk;
     let idx;
     while ((idx = this.buffer.indexOf('\n')) >= 0) {
@@ -152,6 +157,16 @@ class AcpClient {
 
   kill() {
     this.alive = false;
+    // 只 kill 父进程会留下孤儿：内核再 spawn 的 shell 命令（python 跑 pytest、
+    // npm 起服务）都挂在它下面，父进程一死它们继续占端口、占 CPU，越积越多。
+    // Windows 上必须整棵树一起杀。
+    const pid = this.proc && this.proc.pid;
+    if (pid && process.platform === 'win32') {
+      try {
+        const { execFile } = require('child_process');
+        execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 5000 }, () => {});
+      } catch {}
+    }
     try { this.proc.kill(); } catch {}
   }
 }
@@ -266,7 +281,7 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
     // 否则旧进程还拿着旧预算，改了等于没改。
     const key = `${workspace}::${(mc && mc.model) || 'auto'}::${(mc && mc.baseUrl) || ''}::${(mc && mc.contextWindow) || ''}`;
     let client = clients.get(key);
-    if (client && client.alive) return client;
+    if (client && client.alive) { client.lastUsed = Date.now(); return client; }
     if (client) clients.delete(key);
     // 内核以工作区为 cwd 启动，目录不存在会直接 ENOENT
     try { fs.mkdirSync(workspace, { recursive: true }); } catch {}
@@ -351,7 +366,24 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
         const c = handle._client;
         // 通知内核取消对应的 stream，否则 Python 侧仍会跑完并继续写工具/流事件
         if (handle.streamId && c && c.alive) {
-          try { c.request('chat/cancel', { streamId: handle.streamId }, 5000).catch(() => {}); } catch {}
+          // 取消是协议级 task.cancel()：内核若正卡在同步工具里（长命令、大文件 IO），
+          // CancelledError 落不下去，请求会超时或回 cancelled:false。
+          // 这时这个进程已经不可信了（下一条 run 会和它串台），
+          // 但只有它名下没有别的 run 才杀 —— 否则会误伤别人正在跑的任务。
+          const otherRuns = c.activeRuns ? [...c.activeRuns].filter((h) => h !== handle).length : 0;
+          const onUntrusted = (why) => {
+            console.log(`[kernel] 取消未被内核确认（${why}），进程不可信`);
+            if (otherRuns > 0 || !c.alive) return; // 还有人用，先不动
+            try { c.kill(); } catch {}
+          };
+          try {
+            c.request('chat/cancel', { streamId: handle.streamId }, 5000)
+              .then((r) => {
+                const cancelled = !!(r && r.result && r.result.cancelled);
+                if (!cancelled) onUntrusted('cancelled=false');
+              })
+              .catch((e) => onUntrusted((e && e.message) || 'cancel 超时'));
+          } catch (e) { onUntrusted((e && e.message) || 'cancel 发送失败'); }
         }
         // 正在跑的工具必须收口：否则前端永远停在「执行中…」，右侧活动列表
         // 挂着 terminal · running，看着像还在干活。
@@ -613,5 +645,38 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
     clients.clear();
   }
 
-  return { run, stop, shutdown, binPath };
+  // ===== 内核进程池：空闲回收 =====
+  // 池的键是 workspace::model::baseUrl::contextWindow —— 换一个模型或换一个项目
+  // 就是一个新进程，而每个 Python 内核常驻 150~250MB。原来只增不减：
+  // 一天里来回切几次模型，内存就被一堆再也不用的内核吃干净了，
+  // 表现是"用久了越来越卡、最后崩"。
+  // 这里按活性回收：10 分钟没任何流量且名下没有活跃 run 就杀。
+  const IDLE_MS = Number(process.env.NOVA_KERNEL_IDLE_MS) || 10 * 60 * 1000;
+  const evictTimer = setInterval(() => {
+    const now = Date.now();
+    for (const [key, client] of clients) {
+      const active = client.activeRuns ? client.activeRuns.size : 0;
+      if (active > 0) continue;                       // 有 run 在用，绝不回收
+      if (now - (client.lastUsed || client.createdAt || now) < IDLE_MS) continue;
+      clients.delete(key);
+      try { client.kill(); } catch {}
+      try { console.log(`[kernel] 回收空闲内核进程（${key.split('::').slice(0, 2).join('::')}，空闲 ${Math.round((now - client.lastUsed) / 60000)} 分钟）`); } catch {}
+    }
+  }, 60 * 1000);
+  if (evictTimer.unref) evictTimer.unref();
+
+  /** 给 /api/health 用：进程池现状 */
+  function stats() {
+    const now = Date.now();
+    let alive = 0, activeRuns = 0, oldestIdleMin = 0;
+    for (const c of clients.values()) {
+      if (c.alive) alive++;
+      activeRuns += c.activeRuns ? c.activeRuns.size : 0;
+      const idle = Math.round((now - (c.lastUsed || now)) / 60000);
+      if (idle > oldestIdleMin) oldestIdleMin = idle;
+    }
+    return { clients: clients.size, alive, activeRuns, oldestIdleMin, idleEvictMin: Math.round(IDLE_MS / 60000) };
+  }
+
+  return { run, stop, shutdown, binPath, stats };
 };

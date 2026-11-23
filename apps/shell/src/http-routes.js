@@ -14,7 +14,7 @@ const ckpt = require('./checkpoint-store');
 const { isResumeContinuing } = require('./restart-resume');
 const createOnboarding = require('./onboarding');
 
-module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, indexHtml, tts, nodes, llm, plugins, availability, pairing, artifacts, media, meetings, broadcast }) {
+module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, indexHtml, tts, nodes, llm, plugins, availability, pairing, artifacts, media, meetings, broadcast, crashGuard, logger, startedAt }) {
   const { readBody, qp, json, readJson, writeJson } = utils;
   // 首次启动引导：新用户没有 models.json，需要一个不拦路的入口把模型/称呼配上
   const onboarding = createOnboarding({ config, models, llm, saveIdentity, osHomedir: () => os.homedir(), currentProjectRoot });
@@ -71,6 +71,12 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
     try { return new URL(req.url, 'http://localhost').searchParams.get('token') || ''; }
     catch { return ''; }
   }
+  // 健康检查放行给本机：守护进程/桌面端探活时手里不一定有令牌，
+  // 而"能连上 127.0.0.1 端口"本身就已经是本机权限了。
+  function isLoopbackReq(req) {
+    const a = (req.socket && req.socket.remoteAddress) || '';
+    return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
+  }
 
   // 包一层统一兜底：任何一个路由里的同步抛错都不许拖垮整个工作台进程
   async function handle(req, res) {
@@ -121,7 +127,7 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
 
     // REST /api/* 统一校验令牌。此前只有 WebSocket 校验，等于把重启、终端、
     // 文件读写、模型配置等接口裸放在本地甚至公网上。
-    if (!isPublicPath(urlPath) && !urlPath.startsWith('/v1/')) {
+    if (!isPublicPath(urlPath) && !urlPath.startsWith('/v1/') && !(urlPath === '/api/health' && isLoopbackReq(req))) {
       const tok = requestToken(req);
       // 主令牌（本机）或已配对设备的令牌（手机）都放行；
       // 设备令牌单独吊销，泄露一个不用换主令牌。
@@ -132,6 +138,58 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
         return;
       }
       if (dev) res.setHeader('x-nova-device', dev.id);
+    }
+
+    // ===== 健康检查（观测层）=====
+    // 为什么必须有：以前判断"后端死没死"只能靠"页面还能不能点"，
+    // 用户说"崩了"我们连"进程还在、内核死了"和"进程没了"都分不清。
+    // 这里把三件事实一次说清：外壳活着、内核还活着、有没有卡住的 run。
+    if (urlPath === '/api/health' && method === 'GET') {
+      const now = Date.now();
+      const up = startedAt ? Math.round((now - startedAt) / 1000) : Math.round(process.uptime());
+      let kernel = null;
+      try { kernel = agents && agents.kernelStats ? agents.kernelStats() : null; } catch (e) { kernel = { error: String((e && e.message) || e) }; }
+      let running = [];
+      try { running = agents && agents.getRunning ? agents.getRunning() : []; } catch {}
+      let mem = null;
+      try {
+        const m = process.memoryUsage();
+        mem = { rssMB: Math.round(m.rss / 1048576), heapUsedMB: Math.round(m.heapUsed / 1048576) };
+      } catch {}
+      const crash = crashGuard && crashGuard.stats ? crashGuard.stats() : null;
+
+      // checks：给前端/运维一个"哪一项坏了"的明确清单，而不是一个笼统的 ok:false
+      const checks = [];
+      checks.push({ name: 'shell', ok: true, detail: `pid ${process.pid} · 已运行 ${up}s` });
+      if (kernel && typeof kernel.alive === 'number') {
+        checks.push({
+          name: 'kernel',
+          ok: kernel.alive > 0 || kernel.clients === 0,
+          detail: `进程 ${kernel.alive}/${kernel.clients} 存活${kernel.activeRuns ? ' · 活跃 run ' + kernel.activeRuns : ''}`,
+        });
+      } else {
+        checks.push({ name: 'kernel', ok: null, detail: '内核未接入或未探测' });
+      }
+      // 卡住的 run：超过 3 分钟还在跑且没有活动，运维该介入了
+      const stuck = running.filter((r) => Number(r.elapsed) > 180);
+      checks.push({ name: 'runs', ok: stuck.length === 0, detail: running.length ? `运行中 ${running.length} 个${stuck.length ? '，其中 ' + stuck.length + ' 个超过 3 分钟' : ''}` : '空闲' });
+      if (crash) {
+        checks.push({
+          name: 'crashes',
+          ok: crash.crashesInWindow === 0,
+          detail: crash.crashes ? `本进程 ${crash.crashes} 次${crash.crashesInWindow ? '（近 1 分钟 ' + crash.crashesInWindow + ' 次）' : ''}，最近：${crash.lastMessage || '-'}` : '无异常',
+        });
+      }
+      const ok = checks.every((c) => c.ok !== false);
+      json(res, ok ? 200 : 503, {
+        ok, now, pid: process.pid, startedAt: startedAt || null, uptimeSec: up,
+        port: config.listenPort, version: (() => { try { return require('../../../package.json').version; } catch { return null; } })(),
+        memory: mem, kernel, running: running.map((r) => ({ convId: r.convId, model: r.model, elapsed: r.elapsed, type: r.type })),
+        crashes: crash, checks,
+        lastExit: crash ? crash.lastExit : null,
+        logs: logger && logger.logDir ? logger.logDir : path.join(config.dataDir, 'logs'),
+      });
+      return;
     }
 
     // ===== 会议记录（#6 的可落地部分：转录文本落盘 + 纪要备料） =====

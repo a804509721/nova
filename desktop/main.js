@@ -52,6 +52,13 @@ const URL = `http://${HOST}:${PORT}`;
 let child = null;
 let mainWindow = null;
 let ready = false;
+let starting = false;
+// 自动重启记录：后端非正常退出时把窗口救回来，但绝不允许无限重启
+// （配置错了会变成"每秒弹一次窗"，比不重启更烦人）
+const restartStamps = [];
+const RESTART_MAX = 5;              // 5 分钟内最多重启 5 次
+const RESTART_WINDOW_MS = 5 * 60 * 1000;
+let restartTimer = null;
 
 function log(...a) { console.log('[nova-desktop]', ...a); }
 
@@ -76,10 +83,12 @@ function probe(cb, tries = 0) {
 }
 
 // ---- 起后端服务 ------------------------------------------------
-function startBackend() {
+function startBackend(isRestart) {
+  if (starting) return;
+  starting = true;
   const nodeBin = process.execPath; // Electron 自带运行时
   const entry = path.join(ROOT, 'start.js');
-  log('启动后端:', entry, 'port', PORT);
+  log(isRestart ? '重启后端:' : '启动后端:', entry, 'port', PORT);
 
   child = spawn(nodeBin, [entry, '--no-open'], {
     cwd: ROOT,
@@ -102,15 +111,61 @@ function startBackend() {
   child.on('exit', (code, signal) => {
     log('后端退出', { code, signal });
     child = null;
-    if (!app.isQuitting && !ready) {
+    starting = false;
+    if (app.isQuitting) return;
+    if (!ready) {
+      // 首次就起不来：这是环境问题（端口/依赖），重试没意义，直接报
       dialog.showErrorBox('Nova 启动失败', `后端服务退出（code=${code}）。请查看终端日志。`);
       app.quit();
+      return;
     }
+    // 已经开着窗口时后端死了 —— 用户嘴里的"崩了"就是这个。
+    // 以前这里只打一行日志，窗口留着、所有请求都失败，看上去像整个应用废了。
+    scheduleRestart();
   });
   child.on('error', (err) => {
     log('后端启动错误', err.message);
+    starting = false;
     if (!app.isQuitting) dialog.showErrorBox('Nova 启动失败', err.message);
   });
+}
+
+// 非正常退出后的自愈：退避重试 → 就绪 → 刷新窗口
+function scheduleRestart() {
+  const now = Date.now();
+  while (restartStamps.length && now - restartStamps[0] > RESTART_WINDOW_MS) restartStamps.shift();
+  if (restartStamps.length >= RESTART_MAX) {
+    log('5 分钟内已重启', restartStamps.length, '次，停止自动重启');
+    dialog.showErrorBox(
+      'Nova 后端反复退出',
+      `后端在 5 分钟内退出了 ${restartStamps.length} 次，已停止自动重启。\n\n` +
+      `崩溃现场在：${path.join(ROOT, 'data', 'crashes')}\n` +
+      `日志在：${path.join(ROOT, 'data', 'logs')}\n\n` +
+      '请查看后重启应用。'
+    );
+    return;
+  }
+  restartStamps.push(now);
+  const delay = Math.min(1000 * Math.pow(2, restartStamps.length - 1), 15000);
+  log(`后端将在 ${delay}ms 后自动重启（第 ${restartStamps.length}/${RESTART_MAX} 次）`);
+  clearTimeout(restartTimer);
+  restartTimer = setTimeout(() => {
+    startBackend(true);
+    probe((s) => {
+      if (s !== 'nova') {
+        log('重启后探活失败，继续退避重试');
+        starting = false;
+        if (!app.isQuitting) scheduleRestart();
+        return;
+      }
+      log('后端已恢复，刷新窗口');
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        // 刷新而不是只等 WS 重连：崩过一次的页面状态不可信。
+        // 会话内容在服务端（ws-replay + store），刷新不丢消息。
+        mainWindow.webContents.reload();
+      }
+    });
+  }, delay);
 }
 
 // ---- 建窗口 ----------------------------------------------------
@@ -164,10 +219,12 @@ app.whenReady().then(() => {
     startBackend();
     probe((s2) => {
       if (s2 !== 'nova') {
+        starting = false;
         dialog.showErrorBox('Nova 启动超时', `30 秒内 ${URL} 未就绪，请查看终端日志。`);
         app.quit();
         return;
       }
+      starting = false;
       ready = true;
       createWindow();
     });
@@ -180,8 +237,18 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   app.isQuitting = true;
+  clearTimeout(restartTimer);
   if (child && !child.killed) {
     log('关闭我启动的后端 pid=', child.pid);
-    child.kill();
+    // 整棵树一起关：后端下面还挂着 Python 内核，只杀 node 会留下一堆
+    // 孤儿 python.exe 继续占内存和端口，下次启动就"端口被占用"。
+    if (process.platform === 'win32' && child.pid) {
+      try {
+        const { execFileSync } = require('child_process');
+        execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', timeout: 5000 });
+      } catch { try { child.kill(); } catch {} }
+    } else {
+      try { child.kill(); } catch {}
+    }
   }
 });

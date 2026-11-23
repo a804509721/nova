@@ -9,6 +9,25 @@
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
+const { createLogger } = require('./logger');
+
+// ===== 观测层：必须在装配其他模块之前装好 =====
+// 顺序有讲究：日志先接（后面任何一条 console 都落盘），
+// 崩溃守卫再装（装配期抛错也要留现场）。
+// 以前这两件事都没做：data/nova-err.log 永远是 0 字节，
+// 崩了只能靠"用户当时在干什么"反推。
+const logger = createLogger({ logDir: path.join(config.dataDir, 'logs') });
+logger.teeConsole();
+const crashGuard = require('./crash-guard').install({ config, logger });
+// 启动时间戳：/api/health 用它算 uptime，判断"是不是刚被重启过"
+const startedAt = Date.now();
+console.log('[nova] 日志落盘:', path.join(config.dataDir, 'logs'));
+const prevExit = crashGuard.readLastExit();
+if (prevExit && prevExit.reason && prevExit.code) {
+  // 上次不是干净退出的，启动第一句话就说清楚，省得再去翻文件
+  console.log(`[nova] 上次退出：code=${prevExit.code} at=${prevExit.at} reason=${prevExit.reason}`);
+}
+
 const createUtils = require('./utils');
 const createModelsService = require('./models-service');
 const createSkillService = require('./skill-service');
@@ -83,6 +102,14 @@ const storeV2 = createStoreV2({ store, config, models });
 const agents = createAgentService({ config, store, storeV2, models, skills, utils, nodeService: nodes, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} }, getLiveWs: () => { try { return wsHandler.getLiveWs(); } catch { return null; } } });
 const terminal = terminalService(config);
 
+// 崩溃现场快照：崩的那一刻正在跑什么，比 stack 更有用
+crashGuard.setSnapshot(() => {
+  const out = { port: config.listenPort, project: process.cwd() };
+  try { out.running = (agents.getRunning ? agents.getRunning() : []).map((r) => ({ convId: r.convId, model: r.model, elapsed: r.elapsed })); } catch {}
+  try { out.kernel = agents.kernelStats ? agents.kernelStats() : null; } catch {}
+  return out;
+});
+
 // 执行器可用性探测：路由前过滤掉不通的执行器。
 // 不这么做的话，请求会被派给一条不通的路，用户只看到一行 spawn ENOENT。
 const createAgentAvailability = require('./agent-availability');
@@ -142,7 +169,7 @@ const commands = createCommandRegistry({ config, store, storeV2, plugins: plugin
 const mcpScaffold = require('./mcp-scaffold')({ config });
 
 // http-routes 需要 indexHtml + tts + nodes + pluginsHub
-const httpServer = createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, tts: ttsService, nodes, llm, plugins: pluginsHub, availability, pairing, artifacts, media, meetings, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} } });
+const httpServer = createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, tts: ttsService, nodes, llm, plugins: pluginsHub, availability, pairing, artifacts, media, meetings, broadcast: obj => { try { wsHandler.broadcast(obj); } catch {} }, crashGuard, logger, startedAt });
 wsHandler.setPlugins && wsHandler.setPlugins(pluginsHub);
 
 wsHandler.attachWss(httpServer);
