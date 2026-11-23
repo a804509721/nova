@@ -160,3 +160,44 @@
 | 2026-11-22 | 搜代码别只搜一个路径 | 搜 `apps/shell/public` 找不到画布，实际在 `apps/shell/web`，误判「前端没做」 |
 | 2026-11-23 | 自动抽取必须有碎渣门 | 两条半句话被晋升成长期规律，每轮注入白烧 token |
 | 2026-11-23 | 台账不更新等于没做 | M2-A/M3-D 早已落地，台账还写「未开工」，差点重做一遍 |
+
+---
+
+## G3 · 沙箱：三档策略 + 诚实降级（7 条清单第 7 项）
+
+**立项**：2026-11-23（陛下追问「你现在没有沙箱机制是吧」）
+**状态**：🟡 策略层已落地，**隔离后端缺失**（本机实测结论见下）
+**一句话**：把「有没有沙箱」从口头承认变成可查询、可拒绝、可审计的机制。
+
+### 本机实测能力（2026-11-23，容器内）
+| 后端 | 结果 |
+|---|---|
+| bwrap / firejail / nsjail | 全部未安装 |
+| `unshare -Ur` | ✗ `write /proc/self/uid_map: EPERM` |
+| landlock | securityfs 未挂载，无 ABI 可查 |
+| 内核 | 6.8.0-124-generic |
+| **可用** | POSIX rlimit、环境变量收敛、工作目录约束 |
+
+结论：**这台机器做不了内核级隔离**，只做得出策略层。此前 `docs/ROADMAP-codex-parity.md`
+把沙箱列为「零中断前提」，正是因为它决定了「能不能不问就执行」——没有后端时，
+每次都还得靠审批，这个前提没有改变。
+
+### 已落地（kernel/nova_kernel/core/sandbox.py + shell_tool.py 接线）
+| 能力 | 行为 |
+|---|---|
+| 三档语义 | `read-only` / `workspace-write`（默认）/ `full-access`，env `NOVA_SANDBOX_MODE`，也接受调用级 `sandbox_mode` |
+| 后端探测 | `detect_backend()` 只认能真跑的后端；`enforced=False` 一路带到工具 metadata |
+| bwrap 包装 | read-only：`--ro-bind / /` + `--unshare-net`；workspace-write：额外 `--bind <ws> <ws>` |
+| 诚实降级 | 无后端时 `sandbox_note` 说明原因，绝不声称已隔离 |
+| 严格模式 | `NOVA_SANDBOX_STRICT=1` + read-only + 无后端 → **拒绝执行**，不裸跑 |
+| 背景进程 | 后端存在时拒绝（尚未接入 spawn），无后端时照旧 |
+| 环境收敛 | 子进程一律拿不到 `NOVA_TOKEN`；read-only 档清第三方 key |
+| 资源限额 | `NOVA_SANDBOX_MEM_MB/FSIZE_MB` 显式开启（preexec_fn 有线程死锁风险，不默认开） |
+
+**测试**：`kernel/tests/test_sandbox.py` 21/21；全套 38 个测试文件回归全绿。
+
+### 未做（别当成已完成）
+- 真隔离：需要 bwrap 或 Landlock 绑定，本机装不了。
+- 网络出口控制：只有 bwrap 的 `--unshare-net` 一条路。
+- 背景进程的包装：现在选择拒绝而非放行。
+- **改动尚未生效**：内核进程仍跑旧代码，下次重启工作台后才生效（陛下要求本轮不重启）。

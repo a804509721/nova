@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from nova_kernel.core.interfaces import Tool, ToolResult
+from nova_kernel.core import sandbox
 import shutil
 
 import re as _re
@@ -487,6 +488,18 @@ class ShellTool(Tool):
         timeout = min(max(timeout or FOREGROUND_DEFAULT_TIMEOUT, 1), FOREGROUND_MAX_TIMEOUT)
 
         if background:
+            # 背景进程走 ProcessRegistry.spawn（命令字符串 + pty），没接包装器。
+            # 真要隔离时不能悄悄裸跑 —— 宁可直接拒绝，让调用方选前台。
+            bg_policy = sandbox.resolve((context or {}).get("sandbox_mode"), workdir)
+            if bg_policy.enforced:
+                return ToolResult(
+                    content=(
+                        f"已拒绝：background=true 尚未接入沙箱后端（{bg_policy.backend}）。"
+                        "改用前台执行，或显式设 NOVA_SANDBOX_MODE=full-access。"
+                    ),
+                    is_error=True,
+                    metadata={**bg_policy.to_metadata(), "no_retry": True},
+                )
             return self._run_background(_substitute_secrets(command, context), workdir, use_pty)
         else:
             return await self._run_foreground(
@@ -530,14 +543,35 @@ class ShellTool(Tool):
           子进程初始化可能永久挂死，且发生在 wait_for 保护之前；
         - 同步 run + stdin=DEVNULL 与校验器同款模式，已验证可靠。
         """
+        # 沙箱策略：档位决定包装与限额，是否真隔离取决于后端探测结果。
+        policy = sandbox.resolve(
+            (context or {}).get("sandbox_mode"), workdir
+        )
+        if policy.mode is sandbox.SandboxMode.READ_ONLY and not policy.enforced \
+                and os.environ.get("NOVA_SANDBOX_STRICT", "0") == "1":
+            return ToolResult(
+                content=(
+                    "已拒绝执行：当前要求 read-only 隔离，但本机没有可用后端"
+                    f"（{policy.note}）。装 bwrap 或设 NOVA_SANDBOX_STRICT=0 后重试。"
+                ),
+                is_error=True,
+                metadata={**policy.to_metadata(), "no_retry": True},
+            )
+
         env = os.environ.copy()
         env.update(extra_env)
+        env = sandbox.harden_env(env, policy.mode)
         _augment_windows_path(env)
 
         # <SECRET_n> 占位符 → 真值（仅内存，不落日志）
         command = _substitute_secrets(command, context)
 
         argv, shell_name = _build_shell_argv(command)
+
+        # 有后端就包起来；包不上（返回 None）就保留原命令，但 metadata 会标降级。
+        wrapped = sandbox.build_wrapped_argv(command, policy, workdir)
+        if wrapped:
+            argv, shell_name = wrapped, f"{policy.backend}:sh"
 
         def _sync_run() -> "subprocess.CompletedProcess":
             # 不用 subprocess.run：它超时后只 kill 父进程再 communicate()，
@@ -552,6 +586,7 @@ class ShellTool(Tool):
                 cwd=workdir,
                 env=env,
                 start_new_session=os.name != "nt",
+                preexec_fn=sandbox.make_preexec_fn(),
             )
             try:
                 out, _ = proc.communicate(timeout=timeout)
@@ -610,10 +645,11 @@ class ShellTool(Tool):
                 return ToolResult(
                     content=f"Exit code {proc.returncode}:\n{output}",
                     is_error=True,
-                    metadata={"exit_code": proc.returncode, "shell": shell_name, "no_retry": True},
+                    metadata={"exit_code": proc.returncode, "shell": shell_name, "no_retry": True,
+                              **policy.to_metadata()},
                 )
 
-            return ToolResult(content=output, metadata={"exit_code": 0})
+            return ToolResult(content=output, metadata={"exit_code": 0, **policy.to_metadata()})
 
         except Exception as e:
             return ToolResult(content=f"Error executing command: {e}", is_error=True)
