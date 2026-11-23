@@ -661,11 +661,29 @@ class MCPClient:
 
         logger.info("Connecting to %d MCP server(s)...", len(server_configs))
 
-        for name, config in server_configs.items():
+        # 并发连接：串行时一个慢服务会拖住整条启动链。
+        # 实测 @playwright/mcp 首次 `npx -y` 要下载包，冷启动 30~60 秒；
+        # github 二进制则 1 秒内就绪。串起来就是"点开 Nova 半天没反应"。
+        # 单服务失败只记日志，不影响其它服务（gather 用 return_exceptions 语义）。
+        async def _connect_one(name: str, config: dict) -> None:
+            started = time.monotonic()
             try:
                 await self.connect_server(name, config)
-            except Exception as e:
-                logger.error("Failed to connect to MCP server '%s': %s", name, e)
+                logger.info(
+                    "MCP '%s' 已连通（%.1fs，%d 个工具）",
+                    name,
+                    time.monotonic() - started,
+                    len(getattr(self._servers.get(name), "tools", []) or []),
+                )
+            except Exception as e:  # noqa: BLE001 - 单个服务失败不能影响其它
+                logger.error(
+                    "Failed to connect to MCP server '%s' after %.1fs: %s",
+                    name,
+                    time.monotonic() - started,
+                    e,
+                )
+
+        await asyncio.gather(*(_connect_one(n, c) for n, c in server_configs.items()))
 
     async def disconnect_server(self, name: str) -> None:
         """Disconnect a specific server and unregister its tools."""
