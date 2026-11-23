@@ -769,6 +769,10 @@ class ACPServer:
         session_id = params.get("sessionId")
         deny_patterns = params.get("denyPatterns") or None
         approval_mode = params.get("approvalMode") or ""
+        # Intent-gate tool mask: None=all; []=no tools (answer mode).
+        tool_mask = params.get("toolMask", None)
+        if tool_mask is not None and not isinstance(tool_mask, list):
+            tool_mask = None  # malformed -> fall back to full tools (fail-open on schema only)
 
         stream_id = str(uuid.uuid4())
 
@@ -832,6 +836,10 @@ class ACPServer:
                 agent.set_tool_context_extra(
                     {"conv_id": str(params.get("convId") or "").strip()}
                 )
+
+                # Intent gate: answer mode passes [] -> model sees zero tool schemas.
+                if tool_mask is not None:
+                    agent.set_tool_mask(tool_mask)
 
                 # Resume session
                 active_sid = pre_sid

@@ -16,6 +16,7 @@ const { probeBin } = require('./agents/spawn-error');
 const { identityText } = require('./identity-bridge');
 const wsReplay = require('./ws-replay');
 const traceStore = require('./trace-store');
+const { classifyIntent, toolMaskFor, systemHintFor } = require('./intent-gate');
 
 module.exports = function createAgentService({ config, store, models, skills, utils, nodeService, broadcast, storeV2, getLiveWs }) {
   const { safeSend: _rawSafeSend, findDanger } = utils;
@@ -107,8 +108,8 @@ module.exports = function createAgentService({ config, store, models, skills, ut
   // ===== nova-kernel 执行器（独立 Python 内核，走 ACP JSON-RPC over stdio）=====
   // 不把内核代码搬进 Nova 的进程：nova-kernel 崩了只死一个执行器，还能部署到远程节点。
   const novaKernel = createNovaKernelAdapter({ config, utils, getApprovals: () => skills.getApprovals(), storeV2, emitEvent: store.emitEvent });
-  registerAgent('nova-kernel', (mc, p, d, t, tc, o, conv, dh, ws, au, thinking, images) =>
-    novaKernel.run(mc, p, d, t, tc, o, conv, dh, ws, au, thinking, images));
+  registerAgent('nova-kernel', (mc, p, d, t, tc, o, conv, dh, ws, au, thinking, images, toolMask) =>
+    novaKernel.run(mc, p, d, t, tc, o, conv, dh, ws, au, thinking, images, toolMask));
 
   // 统一执行：查注册表，未知 type 回退默认 agent
   // 历史类型的静默迁移：codex / hermes / dsh 三条执行路径已删除，用户的 models.json
@@ -121,7 +122,7 @@ module.exports = function createAgentService({ config, store, models, skills, ut
     ['dsh', 'nova-kernel'],
   ]);
   const warnedLegacyTypes = new Set();
-  function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, askUserHandler, onThinking, workspace, images) {
+  function dispatchRun(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, askUserHandler, onThinking, workspace, images, toolMask) {
     let type = (modelCfg && modelCfg.type) || '';
     if (LEGACY_AGENT_TYPES.has(type)) {
       const to = LEGACY_AGENT_TYPES.get(type);
@@ -132,7 +133,7 @@ module.exports = function createAgentService({ config, store, models, skills, ut
       type = to;
     }
     const run = AGENTS.get(type) || AGENTS.get(DEFAULT_AGENT);
-    return run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler, onThinking, images);
+    return run(modelCfg, prompt, onDelta, onTool, onToolCall, onDone, convId, dangerHandler, workspace, askUserHandler, onThinking, images, toolMask);
   }
 
   // agent 的工作目录：统一用当前项目根（无项目时 = config.defaultProject）。
@@ -673,7 +674,29 @@ function startRun(ws, modelCfg, prompt, convId, images) {
     // 历史注入：nova-kernel 走 ACP session resume（内核 sessions.db 里存着全量历史），
     // 外壳再塞一份【群聊上下文】= 同一段历史计两次费，而且它排在最前面，会把前缀缓存冲掉。
     // 默认不注入；万一某个执行器真的不保留历史，用 NOVA_CONTEXT_INJECT=1 开回来。
-    const sendPrompt = process.env.NOVA_CONTEXT_INJECT === '1' ? buildContext(convId, prompt) : prompt;
+    // ===== Intent gate: classify before dispatch (answer/unclear -> no tools) =====
+    // Gate is env-toggleable: NOVA_INTENT_GATE=0 restores old "always full tools" behavior.
+    let toolMask = null; // null = full tools (execute mode)
+    let basePrompt = prompt;
+    if (process.env.NOVA_INTENT_GATE !== '0') {
+      try {
+        const ig = classifyIntent(prompt);
+        if (ig.intent !== 'execute') {
+          toolMask = toolMaskFor(ig.intent); // [] -> kernel discloses zero schemas
+          const hint = ig.intent === 'unclear'
+            ? '\u3010\u672c\u8f6e\u6a21\u5f0f\uff1a\u5148\u6f84\u6e05\u3011\u610f\u56fe\u4e0d\u660e\u786e\uff0c\u8bf7\u5148\u7528\u4e00\u53e5\u8bdd\u95ee\u6e05\u695a\u7528\u6237\u8981\u4ec0\u4e48\uff0c\u4e0d\u8981\u81ea\u4f5c\u4e3b\u5f20\u5f00\u59cb\u5de5\u4f5c\u3002'
+            : systemHintFor(ig.intent);
+          if (hint) basePrompt = hint + '\n\n' + prompt;
+          console.log('[intent] convId=' + convId + ' intent=' + ig.intent + ' conf=' + ig.confidence + ' reason=' + ig.reason + ' toolMask=' + JSON.stringify(toolMask));
+          try { emitRun('intent.classified', convId, { intent: ig.intent, confidence: ig.confidence, reason: ig.reason, toolMask }); } catch {}
+        } else {
+          console.log('[intent] convId=' + convId + ' intent=execute conf=' + ig.confidence);
+        }
+      } catch (e) {
+        console.warn('[intent] classify failed, fallback to execute:', e.message);
+      }
+    }
+    const sendPrompt = process.env.NOVA_CONTEXT_INJECT === '1' ? buildContext(convId, basePrompt) : basePrompt;
     store.setConversationStatus(convId, 'running');
     safeSend(ws, { type: 'start', mode: 'agent', model: modelCfg.id, convId });
     let full = '';
@@ -894,7 +917,7 @@ function startRun(ws, modelCfg, prompt, convId, images) {
     // 实测踩到过：受限环境里起子进程，spawn 同步抛 EPERM，服务直接退出。
     let proc;
     try {
-      proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler, askHandler, thinkingCb, diffDir, images);
+      proc = dispatchRun(modelCfg, sendPrompt, deltaCb, toolCb, toolCallCb, doneCb, convId, dangerHandler, askHandler, thinkingCb, diffDir, images, toolMask);
     } catch (e) {
       console.log('[agent] dispatchRun 同步抛错: ' + ((e && e.message) || e));
       try { doneCb(-1, '0'); } catch {}

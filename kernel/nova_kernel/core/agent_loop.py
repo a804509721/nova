@@ -320,6 +320,9 @@ class AgentRunLoop:
         self.prompt_builder = PromptBuilder(memory, config)
         self.messages: list[Message] = []
         self.iteration = 0
+        # Per-run tool authorization mask: None=all; []=no tools (answer mode);
+        # named list=only these. Registration is not disclosure is not authorization.
+        self._tool_mask: set[str] | None = None
 
         # Soul modules
         self.experience_engine = experience_engine
@@ -988,6 +991,17 @@ class AgentRunLoop:
     # Main Loop
     # ------------------------------------------------------------------
 
+    def set_tool_mask(self, mask) -> None:
+        """Set per-run tool authorization mask.
+        None=all tools; []=no tools (answer mode); named list=only these.
+        The intent gate passes [] for answer mode so the model cannot even
+        see tool schemas, preventing "ask one thing, write a whole project".
+        """
+        if mask is None:
+            self._tool_mask = None
+        else:
+            self._tool_mask = set(str(x) for x in mask if x)
+
     async def run(
         self,
         user_input: str,
@@ -1096,8 +1110,14 @@ class AgentRunLoop:
 
             self.iteration += 1
 
-            # Get tool schemas
+            # Get tool schemas, filtered by per-run authorization mask.
+            # Registration is not disclosure is not authorization.
             tool_schemas = self.tools.to_openai_schema()
+            if self._tool_mask is not None:
+                tool_schemas = [
+                    t for t in tool_schemas
+                    if (t.get("function") or {}).get("name") in self._tool_mask
+                ]
 
             # Stream from model
             response_text = ""
