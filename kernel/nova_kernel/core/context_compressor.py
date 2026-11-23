@@ -115,6 +115,17 @@ def prune_old_tool_results(
 _SUMMARY_FAILURE_COOLDOWN_SECONDS = 600
 
 
+# 尾部保护按 token 计（见 _tail_start）。条数既不适配长短消息混合，也不适配
+# 不同窗口：50 条短消息可能不到 2k token（白压），2 条工具输出可能 40k（压穿）。
+TAIL_TOKEN_FLOOR = 10_000
+TAIL_TOKEN_CAP = 25_000
+TAIL_WINDOW_FRACTION = 0.20
+
+# 摘要预算硬顶。max_summary_tokens 默认 4096，在 8k/16k 小窗口上等于半个上下文，
+# 摘要比它要替换的原文还大 —— 压缩反而让上下文变长。
+SUMMARY_MAX_FRACTION = 0.20
+
+
 class CompressionStrategy(str, Enum):
     """Available compression strategies."""
     SUMMARY = "summary"          # LLM summarizes old messages
@@ -131,6 +142,8 @@ class CompressionStats:
     tokens_after: int = 0
     strategy: str = ""
     elapsed_seconds: float = 0.0
+    summary_tokens: int = 0
+    trigger_tokens: int = 0
 
     @property
     def reduction_percent(self) -> float:
@@ -184,6 +197,18 @@ class ContextCompressor:
         self.protect_last_n = protect_last_n
         self.summary_model = summary_model
         self.max_summary_tokens = max_summary_tokens
+        # 尾部保护目标（token）：取「10k 保底」「25k 硬帽」「窗口 20%」三者的最小值。
+        # 注意必须取最小：小窗口（8k/16k）上 10k 保底比整个窗口还大，
+        # 会把所有消息锁进保护区，压缩直接空转（实测压完 token 一点没降）。
+        _tail_ratio = int(context_length * TAIL_WINDOW_FRACTION)
+        self.tail_token_target = max(
+            512, min(TAIL_TOKEN_CAP, TAIL_TOKEN_FLOOR, _tail_ratio)
+        )
+        # 摘要预算硬顶：不超过窗口 20%，也不低于 512（再小摘要没信息量）。
+        self.summary_token_cap = max(
+            512, min(max_summary_tokens, int(context_length * SUMMARY_MAX_FRACTION))
+        )
+        self._last_summary_tokens = 0
 
         # Track state
         self.compression_count = 0
@@ -211,8 +236,31 @@ class ContextCompressor:
         第一次请求 0.8s 就挂。所以起点遇到工具结果要往前回退到发起调用的
         那条 assistant，宁可多留几条。
         """
-        start = max(self.protect_first_n, len(messages) - self.protect_last_n)
-        while start > self.protect_first_n and messages[start].role == Role.TOOL:
+        # 从尾部往前按 token 累加，直到吃满 tail_token_target 或碰到上限。
+        # 但不得超过总量的 70%：短对话总量本就远小于 10k，否则会被整段锁进
+        # 尾部保护区，压缩空转、白花一次 LLM 调用。
+        total = self.estimate_messages_tokens(messages)
+        target = max(1, min(self.tail_token_target, int(total * 0.70)))
+        start = len(messages)
+        used = 0
+        while start > self.protect_first_n:
+            keep = len(messages) - start
+            if keep >= self.protect_last_n and used >= target:
+                break
+            nxt = self.estimate_message_tokens(messages[start - 1])
+            # 单条超长消息顶不穿上限：已保留够条数时，宁可把它推进摘要区
+            if keep >= self.protect_last_n and used + nxt > target * 1.5:
+                break
+            used += nxt
+            start -= 1
+        # 条数下限兜底（token 估算偏小时不至于只留一两条）
+        if len(messages) - start < self.protect_last_n:
+            start = max(self.protect_first_n, len(messages) - self.protect_last_n)
+        # 起点不能落在工具结果中间（否则 role=tool 失去归属，网关 400）
+        while (
+            self.protect_first_n < start < len(messages)
+            and messages[start].role == Role.TOOL
+        ):
             start -= 1
         return start
 
@@ -319,11 +367,14 @@ class ContextCompressor:
         stats.messages_after = len(compressed)
         stats.tokens_after = self.estimate_messages_tokens(compressed)
         stats.elapsed_seconds = time.time() - start_time
+        stats.summary_tokens = self._last_summary_tokens
+        stats.trigger_tokens = self.threshold_tokens
 
         self.compression_count += 1
         self._last_stats = stats
 
         logger.info(stats.summary())
+        self._record_stats(stats)
         return compressed, stats
 
     async def auto_compress(
@@ -456,9 +507,10 @@ class ContextCompressor:
 Target ~{budget} tokens. Be specific — include file paths, command outputs, error messages, and concrete values.
 Write only the summary body. Do not include any preamble or prefix."""
 
+        # 1/5 是理想比例，summary_token_cap 是硬顶（防止小窗口上摘要撑爆上下文）
         budget = min(
             max(self.estimate_messages_tokens(messages) // 5, 512),
-            self.max_summary_tokens,
+            self.summary_token_cap,
         )
 
         prompt = f"""{preamble}
@@ -503,7 +555,7 @@ PRIORITIZE preserving all information related to this focus topic."""
             # Create a temporary config for summarization
             summary_config = AgentConfig(
                 model=self.summary_model or self.provider.models()[0].id if self.provider.models() else "",
-                max_tokens=budget * 2,
+                max_tokens=min(budget * 2, self.summary_token_cap * 2),
                 temperature=0.0,
             )
 
@@ -517,6 +569,7 @@ PRIORITIZE preserving all information related to this focus topic."""
                 return None
 
             self._previous_summary = summary
+            self._last_summary_tokens = self.estimate_tokens(summary)
             self._failure_cooldown_until = 0.0
             return f"{SUMMARY_PREFIX}\n{summary}"
 
@@ -695,6 +748,10 @@ PRIORITIZE preserving all information related to this focus topic."""
     # Serialization Helpers
     # ------------------------------------------------------------------
 
+    # 媒体类内容绝不进摘要：base64 图片既烧 token 又无信息量，摘要器还会把
+    # 它当正文复述，把整份摘要预算吃掉，最后摘要里只剩一堆乱码。
+    MEDIA_MARKERS = ("data:image/", "[MEDIA:", "<image", "iVBORw0KGgo", "UEsDB")
+
     def _serialize_for_summary(self, messages: list[Message]) -> str:
         """Serialize messages into text for the summarizer."""
         parts: list[str] = []
@@ -702,6 +759,12 @@ PRIORITIZE preserving all information related to this focus topic."""
             role = msg.role.value if isinstance(msg.role, Role) else str(msg.role)
             content = msg.content if isinstance(msg.content, str) else str(msg.content)
 
+            # 媒体驱逐：命中即摘掉正文，只留开头一点上下文
+            if any(m in content for m in self.MEDIA_MARKERS):
+                content = (
+                    content[:200]
+                    + "\n[媒体内容（图片/截图/base64）已从摘要中移除]"
+                )
             # Truncate very long content
             if len(content) > 6000:
                 content = content[:4000] + "\n...[truncated]...\n" + content[-1500:]
@@ -724,6 +787,38 @@ PRIORITIZE preserving all information related to this focus topic."""
     # ------------------------------------------------------------------
     # Stats
     # ------------------------------------------------------------------
+
+    def _record_stats(self, stats: CompressionStats) -> None:
+        """把每次压缩追加进 JSONL 时间序列，供事后分析触发频率与收益。
+
+        统计失败绝不能影响压缩本身，所以整段包在 try 里。
+        """
+        try:
+            import json as _json
+            import os as _os
+            from pathlib import Path as _Path
+
+            root = _os.environ.get("NOVA_DATA_DIR") or _os.path.join(
+                _os.environ.get("NOVA_WORKSPACE", "."), "data"
+            )
+            out = _Path(root)
+            out.mkdir(parents=True, exist_ok=True)
+            rec = {
+                "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "strategy": stats.strategy,
+                "messages_before": stats.messages_before,
+                "messages_after": stats.messages_after,
+                "tokens_before": stats.tokens_before,
+                "tokens_after": stats.tokens_after,
+                "reduction_pct": round(stats.reduction_percent, 2),
+                "summary_tokens": stats.summary_tokens,
+                "trigger_tokens": stats.trigger_tokens,
+                "elapsed_s": round(stats.elapsed_seconds, 3),
+            }
+            with open(out / "compression_stats.jsonl", "a", encoding="utf-8") as f:
+                f.write(_json.dumps(rec, ensure_ascii=False) + "\n")
+        except Exception as exc:  # noqa: BLE001 - 记账失败不得影响压缩
+            logger.debug("compression stats not recorded: %s", exc)
 
     def get_last_stats(self) -> CompressionStats | None:
         """Get stats from the most recent compression."""

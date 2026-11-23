@@ -206,6 +206,63 @@ class MemoryLayer:
             self.entries.append(MemoryEntry.from_dict(item))
 
 
+# 一次性指令不该变成长期记忆。
+# 用户说「不要再次重启工作台」，那是对**这一轮**的动作约束；存成 avoid 之后，
+# 下次遇到同名动作模型会先犹豫一次——记忆反而在教模型犯错。2026-11-23 实测：
+# 连着三行 avoid 里两行是我自己上一轮的动作（画图、重启），不是用户的禁令。
+_EPHEMERAL_MARKERS = (
+    "这次", "本轮", "这一轮", "本次", "再次", "现在", "刚才", "暂时",
+    "先别", "今天", "这一版", "刚才那",
+)
+_DURABLE_MARKERS = (
+    "以后", "每次", "永远", "一直", "记住", "长期", "始终", "再也",
+    "always", "from now on", "never again",
+)
+
+
+_FRAGMENT_HEAD = ("的", "了", "也", "都", "就", "那", "吗", "呢", "吧", "啊", "嘛")
+_FRAGMENT_TAIL = ("吗", "呢", "吧", "啊", "嘛")
+
+
+def _looks_like_fragment(text: str) -> bool:
+    """碎渣判定：抽出来的到底是一句事实，还是半句话。
+
+    实测踩坑（2026-11-23）：``的也是这样吗`` 与 ``用 path 一次画完整个心``
+    都曾被抽进来并晋升成长期规律，之后每轮注入，纯属噪声。
+    抽取正则只认关键词，不认句子完整性，所以在两道门上都补这一层。
+    """
+    t = (text or "").strip()
+    if not t:
+        return True
+    # 以虚词开头 = 明显被截断的后半句
+    if t[0] in _FRAGMENT_HEAD:
+        return True
+    # 以语气词结尾的短句 = 提问/附和，不是事实
+    if t[-1] in _FRAGMENT_TAIL and len(t) <= 12:
+        return True
+    # 极短且无任何实义符号（英文/数字）→ 多半是口头碎渣
+    # 阈值取 4：3 字以内几乎不可能是完整事实，4 字起要放行（「我叫陛下」）
+    if len(t) < 4 and not re.search(r"[a-zA-Z0-9]", t):
+        return True
+    return False
+
+
+def _is_durable(text: str) -> bool:
+    """判断一句抽取结果是否值得长期保存。
+
+    碎渣 → 不收；有长期信号词 → 收；带一次性时间/重复动作词 → 不收；
+    两者都没有 → 收（保守，避免误杀「别用 jQuery」这类真偏好）。
+    """
+    if _looks_like_fragment(text):
+        return False
+    low = text.lower()
+    if any(m in low for m in _DURABLE_MARKERS):
+        return True
+    if any(m in low for m in _EPHEMERAL_MARKERS):
+        return False
+    return True
+
+
 # Auto-extraction patterns
 _AUTO_PATTERNS = [
     # User preferences
@@ -467,6 +524,8 @@ class MemoryManager:
                 text = match.strip()
                 if len(text) < 2 or len(text) > 200:
                     continue
+                if not _is_durable(text):
+                    continue
                 origin = f"conv:{conv_id}|{tag}" if conv_id else f"auto|{tag}"
                 entry = self.short_term.add(
                     text, tags=[tag, "auto-extracted"], source="auto", origin=origin
@@ -534,6 +593,10 @@ class MemoryManager:
         for entry in list(self.short_term.entries):
             text = (entry.text or "").strip()
             if len(text) < 6 or text in existing:
+                continue
+            # 碎渣永不晋升：晋升是「短期事实 → 长期规律」的关键一跳，
+            # 让半句话成为规律，代价是之后每一轮都被它污染。
+            if _looks_like_fragment(text):
                 continue
             if not PROMOTE_TAGS.intersection(entry.tags or ()):
                 continue

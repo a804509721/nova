@@ -85,7 +85,11 @@ class RepairToolPairingTest(unittest.TestCase):
 
 class TailStartTest(unittest.TestCase):
     def _comp(self):
-        return ContextCompressor(provider=MagicMock(), context_length=128000)
+        c = ContextCompressor(provider=MagicMock(), context_length=128000)
+        # 本类只测「切点合法性」，把 token 目标压到 1 让 _tail_start 走纯条数分支。
+        # 按 token 扩张的行为由 test_compression_v2 覆盖，不要在这里混着测。
+        c.tail_token_target = 1
+        return c
 
     def test_切点落在工具结果上要回退(self):
         """保留 3 条时，第 7 条起的窗口正好是 tool 开头 → 回退到发起调用的 assistant。"""

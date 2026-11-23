@@ -68,6 +68,7 @@ class PromptBuilder:
         self.memory = memory
         self.config = config
         self._git_status_cache: str | None = None
+        self._goals_cache: tuple[float, str] | None = None
         self._workspace_info_cache: str | None = None
         # 上一次算出的 stable 段 sha256：变了才落盘+告警，不然每轮一次 IO 没意义
         self._last_stable_sha: str | None = None
@@ -310,7 +311,9 @@ class PromptBuilder:
             "shapes in prose. Keep it self-contained: a viewBox, plain fills, <text> at "
             "11px or larger, no <script>, no foreignObject, no external images (those are "
             "stripped before rendering). Everything else you write is escaped, so raw HTML "
-            "outside that fence will show up as text.\n\n"
+            "outside that fence will show up as text. Write the elements in painting order, "
+            "one element per line: the UI draws them as the tokens arrive, so whatever you "
+            "emit first appears first. Don't pack a whole picture into one giant path.\n\n"
             "When modifying files, always show a clear diff preview before applying changes.\n"
             "When executing commands, explain what you're doing and why.\n"
             "Be concise but thorough. Prefer action over explanation.\n"
@@ -332,6 +335,14 @@ class PromptBuilder:
             "Every response should either (a) contain tool calls that make progress, or "
             "(b) deliver a final result to the user. Responses that only describe "
             "intentions without acting are not acceptable.\n\n"
+            "Canvas: chat is a stream, the canvas is a drawer — it stays EMPTY unless you "
+            "call save_artifact. Put something there when it will be re-opened, keeps "
+            "evolving, or reads on its own: kind=board (ledgers, checklists, matrices, "
+            "boards carrying state), markdown (plans, retrospectives, specs, long "
+            "conclusions), html (interactive tools). Never put one-off answers, chat "
+            "narrative, code or single facts there. Act at once on "
+            "整理成/列个清单/帮我盯着/做个面板, on 3+ parallel items carrying state, or "
+            "when a topic repeats. Details: skill canvas-policy.\n\n"
             "Self-maintenance: this workbench is yours to operate, with full file and "
             "shell access. You may read your own installation — including "
             "apps/shell/models.json, which holds your model configuration — and edit "
@@ -427,7 +438,36 @@ class PromptBuilder:
         if git_info:
             parts.append(git_info)
 
+        # 长期目标台账：git 只说文件变了，这里说为什么变、走到哪一步
+        goals_info = self._get_goals_info(workspace)
+        if goals_info:
+            parts.append(goals_info)
+
         return "## Workspace Context\n\n" + "\n".join(parts)
+
+    def _get_goals_info(self, workspace: str) -> str:
+        """注入 docs/goals.md 目标台账。按 mtime 缓存，台账一改自动刷新。"""
+        path = os.path.join(workspace, "docs", "goals.md")
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            self._goals_cache = None
+            return ""
+        if self._goals_cache and self._goals_cache[0] == mtime:
+            return self._goals_cache[1]
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                text = f.read(6000)
+        except OSError:
+            return ""
+        text = text.strip()
+        if not text:
+            return ""
+        if len(text) > 4000:
+            text = text[:4000].rstrip() + "\n...（台账已截断，完整见 docs/goals.md）"
+        block = "## 长期目标台账（docs/goals.md）\n\n" + text
+        self._goals_cache = (mtime, block)
+        return block
 
     def _get_git_info(self, workspace: str) -> str:
         """Get git branch and status info for the workspace."""
