@@ -1,5 +1,7 @@
 # 依赖
 node_modules/
+# agent-node 只依赖 ws，lock 文件每次 npm install 都会重生成，不入库
+apps/shell/agent-node/package-lock.json
 kernel/.venv/
 __pycache__/
 *.pyc
