@@ -77,6 +77,7 @@ function classifyTool(name) {
  * @param {number} input.changedFiles    projectDiff 算出的真实改动文件数
  * @param {number} input.fileWriteCalls  本次成功调用文件写入类工具的次序
  * @param {number} input.shellCalls      本次调用 shell 类工具的次数
+ * @param {boolean} input.prevTurnHadChanges 上一轮是否真的改过文件（判据 7b 用）
  * @returns {{verdict:string, ok:boolean, code:string, reason:string, message:string}}
  */
 function verifyCompletion(input) {
@@ -88,6 +89,7 @@ function verifyCompletion(input) {
   const changedFiles = Number(o.changedFiles || 0);
   const fileWriteCalls = Number(o.fileWriteCalls || 0);
   const shellCalls = Number(o.shellCalls || 0);
+  const prevTurnHadChanges = !!o.prevTurnHadChanges;
 
   const pass = (verdict, code, reason, message) =>
     ({ verdict, ok: true, code, reason, message: message || '' });
@@ -138,6 +140,18 @@ function verifyCompletion(input) {
 
   // 6. 有真实改动
   if (changedFiles > 0) return pass('verified', 'changed', '工作区有 ' + changedFiles + ' 个文件的变化');
+
+  // 7b. 声称改了，但本轮一次写入工具都没调，且上一轮有真实改动 —— 洞。
+  // 典型：模型在续接上下文里把上一轮的成果复述成「已改好」，本轮其实什么都没做。
+  // 只有当上一轮确有改动时才判失败：纯确认类问答（上一轮也无改动）仍走 chat-only 放行，
+  // 避免重演 2026-11-17「嗯 好了吗」被误判的事故。
+  if (claimsEdit && changedFiles === 0 && fileWriteCalls === 0 && prevTurnHadChanges) {
+    return fail('contradiction', 'claimed-no-action',
+      '声称已修改，但本轮零写入动作（上一轮有改动，疑似复述旧成果）',
+      '✗ 未通过完成度校验：回答里声称「已修改 / 已应用」，但本次运行**一次写文件工具都没调用**，'
+      + '工作区也没有新变化。上一轮确有改动，本轮很可能只是在复述旧成果。'
+      + '（请要求它说明本轮到底做了什么，或重发明确指令。）');
+  }
 
   // 7. 纯问答：既没声称改动也没改动
   return pass('no_evidence', 'chat-only', '未声称改动，工作区未变化');

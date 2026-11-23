@@ -734,6 +734,14 @@ function startRun(ws, modelCfg, prompt, convId, images) {
         // 在收尾之前把「模型的声称」和「工作区的真相」对一次账：有矛盾就不认完成。
         // 这一步以前完全不存在——真值只拿去展示，不参与成败判定。
         const dNow = diffBase ? projectDiff(diffDir, diffBase) : null;
+        // 判据 7b 输入：上一轮是否真的落过盘。在 flushAssistant 之前读会话，
+        // 拿到的还是上一轮的历史（本轮 diff 消息要后面才写）。
+        let prevTurnHadChanges = false;
+        try {
+          const hist = store.getConversation(convId);
+          const msgs = (hist && hist.messages) || [];
+          prevTurnHadChanges = msgs.some(m => m && m.mode === 'diff' && (m.diffFiles || []).length > 0);
+        } catch {}
         const gate = verifyCompletion({
           rc: code,
           stopped: !!stopNote,
@@ -742,7 +750,26 @@ function startRun(ws, modelCfg, prompt, convId, images) {
           changedFiles: dNow ? dNow.files : 0,
           fileWriteCalls,
           shellCalls,
+          prevTurnHadChanges,
         });
+        // ===== 成本真值校验（step 3/4，缺口 4）：模型报了钱但网关没真值 → 提示不采信 =====
+        // 不判失败：这是话术层幻觉，不该让整个 run 挂掉。只在正文后追加一条系统说明。
+        try {
+          if (/[¥$]\s?\d+(\.\d+)?/.test(full)) {
+            const costEvents = require('./event-bus').query({ types: ['usage'], since: trace.startedAt - 1000 }) || [];
+            const gatewayReal = costEvents.some(e => {
+              const d = e.data || {};
+              return (d.costSource === 'gateway' || d.costSource === 'real') && Number(d.costCny) > 0;
+            });
+            if (!gatewayReal) {
+              const costNote = '\n\n> 系统提示：本轮网关未提供成本真值，以上金额由模型自行表述，不作为计费依据。';
+              full += costNote;
+              liveText += costNote;
+              console.log('[agent] 成本幻觉拦截：模型报了金额但无网关真值，已追加提示');
+              try { emitRun('cost.unverified', convId, { runId, model: modelCfg.id }); } catch {}
+            }
+          }
+        } catch (e) { console.warn('[cost] 校验失败:', e.message); }
         flushAssistant(code, elapsed, stopNote);
         const okRun = (code === 0 || !!stopNote) && gate.ok;
         if (!gate.ok) {
@@ -805,10 +832,30 @@ function startRun(ws, modelCfg, prompt, convId, images) {
         // 轨迹收尾：用量、校验结论、结束时间一起落盘（单文件上限 200KB）
         try {
           // 用量事件里带 runId，直接从事件流取本轮那条（不用额外穿参）
+          // 注意：内核发 usage 时 data.runId 是它自己的 UUID，跟外壳的 rm... 短 id 不是一个体系，
+          // 精确匹配永远落空（实测 trace.usage 全是 null）。所以按「本会话 + 本轮时间窗」累计。
           let usageForRun = null;
           try {
             const evs = require('./event-bus').query({ types: ['usage'], since: trace.startedAt - 1000 }) || [];
-            usageForRun = (evs.filter(e => (e.data || {}).runId === runId).pop() || {}).data || null;
+            const mine = evs.filter(e => (!convId || e.convId === convId) && (e.at || 0) >= trace.startedAt - 1000);
+            if (mine.length) {
+              const acc = { inTokens: 0, outTokens: 0, cachedTokens: 0, totalTokens: 0, cost: 0, costCny: 0, calls: 0 };
+              for (const e of mine) {
+                const d = e.data || {};
+                acc.inTokens += d.inTokens || 0;
+                acc.outTokens += d.outTokens || 0;
+                acc.cachedTokens += d.cachedTokens || 0;
+                acc.totalTokens += d.totalTokens || 0;
+                acc.cost += d.cost || 0;
+                acc.calls += 1;
+                if (d.model) acc.model = d.model;
+                if (d.costCurrency) acc.costCurrency = d.costCurrency;
+                if (d.latencyMs) acc.latencyMs = (acc.latencyMs || 0) + d.latencyMs;
+              }
+              acc.cost = +acc.cost.toFixed(6);
+              acc.costCny = acc.cost;
+              usageForRun = acc;
+            }
           } catch {}
           traceStore.finishTrace(trace, {
             usage: usageForRun,
