@@ -11,7 +11,7 @@
 //
 // 环境变量：
 //   NOVA_CENTER_URL      控制中心地址，默认 ws://127.0.0.1:53888/node-ws
-//   NOVA_TOKEN    Nova 令牌（必须与控制中心一致）
+//   NOVA_NODE_TOKEN      节点令牌（与控制中心 NOVA_NODE_TOKEN 一致；兼容 NOVA_TOKEN）
 //   NODE_ID          本节点唯一 id，默认 node-1
 //   NODE_NAME        显示名，默认 远程节点1
 //   HERMES_BIN       hermes 二进制路径
@@ -23,18 +23,44 @@ const WebSocketClass = (typeof WebSocket !== 'undefined') ? WebSocket : require(
 const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+
+// 加载同目录 .env（零依赖）：README 教 cp .env.example .env 后直接 node server.js，
+// 但 Node 不会自动读 .env —— 之前配置写了却不生效，节点一直用默认值连错端口。
+// 只填没设置过的变量（显式环境变量优先），跳过注释/空行，剥引号。
+try {
+  const envFile = path.join(__dirname, '.env');
+  if (fs.existsSync(envFile)) {
+    for (const raw of fs.readFileSync(envFile, 'utf8').split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq < 1) continue;
+      const key = line.slice(0, eq).trim();
+      let val = line.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (process.env[key] === undefined) process.env[key] = val;
+    }
+  }
+} catch (e) {
+  console.warn('[node] .env 读取失败（继续用环境变量）:', e.message);
+}
 const {
   resolveBin, spawnTool, buildHermesArgv, writeQueryFile,
   parseHermesEvent, splitLines, buildCodexArgv, explainSpawnError,
 } = require('./lib/streams');
 const { buildChildEnv } = require('./lib/child-env');
 
-// agent 子进程只拿白名单环境变量。process.env 里有 NOVA_TOKEN（主令牌），
-// 全量继承 = 模型一条 `echo $NOVA_TOKEN` 就能提权。见 lib/child-env.js。
+// agent 子进程只拿白名单环境变量。process.env 里有 NOVA_TOKEN / NOVA_NODE_TOKEN，
+// 全量继承 = 模型一条 `echo $TOKEN` 就能提权。见 lib/child-env.js。
 const agentEnv = () => buildChildEnv(process.env, process.env.NODE_ALLOWED_ENV);
 
 const NOVA_CENTER_URL = process.env.NOVA_CENTER_URL || ('ws://127.0.0.1:' + (process.env.NOVA_PORT || '53888') + '/node-ws');
-const NOVA_TOKEN = process.env.NOVA_TOKEN || '';
+// 节点令牌：控制中心自 v-后改为独立 NOVA_NODE_TOKEN（不再借用主令牌）。
+// 优先读新变量；回落到 NOVA_TOKEN 只为兼容老 .env——服务端校验的始终是
+// 它自己的 NOVA_NODE_TOKEN，所以两边必须填同一个值。
+const NOVA_TOKEN = process.env.NOVA_NODE_TOKEN || process.env.NOVA_TOKEN || '';
 const NODE_ID = process.env.NODE_ID || 'node-1';
 const NODE_NAME = process.env.NODE_NAME || '远程节点1';
 const HERMES_BIN = process.env.HERMES_BIN || 'hermes';
@@ -93,8 +119,13 @@ function runHermes(prompt, model, onDelta, onTool, onToolCall, onDone) {
     const { exe, args } = buildHermesArgv({
       bin: resolveBin(HERMES_BIN),
       queryFile,
-      model: model || undefined,
-      source: 'nova-node',
+      // 不把控制中心的 agent id（hermes/codex/openclaw）当模型名传给 --model：
+      // 那不是网关认识的模型 id（会报"模型不可用：hermes"）。跑什么模型由节点
+      // 本机 hermes 配置决定；要覆盖用 HERMES_MODEL 显式配真实模型 id。
+      model: process.env.HERMES_MODEL || undefined,
+      // gateway 的 session_create 契约只认 cli/tui/gui/acp/tool/oneshot；
+      // 'nova-node' 会被拒（Gateway does not support source）。用 tool 语义最贴切。
+      source: process.env.HERMES_SOURCE || 'tool',
     });
     proc = spawnTool(exe, args, { cwd: WORKDIR, env: agentEnv() });
   } catch (e) {

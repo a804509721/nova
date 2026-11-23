@@ -19,7 +19,7 @@
 2. 配置环境变量
    ```bash
    cp .env.example .env
-   vim .env   # 填 NOVA_CENTER_URL / NOVA_TOKEN / NODE_ID 等
+   vim .env   # 填 NOVA_CENTER_URL / NOVA_NODE_TOKEN / NODE_ID 等
    ```
 3. 安装依赖并启动
    ```bash
@@ -33,7 +33,7 @@
 | 变量 | 说明 | 默认 |
 |---|---|---|
 | NOVA_CENTER_URL | Nova 地址（WS），**必须填** | ws://127.0.0.1:53888/node-ws |
-| NOVA_TOKEN | Nova 令牌，**必须填** | 空 |
+| NOVA_NODE_TOKEN | 节点令牌，**必须填**，与控制中心的 `NOVA_NODE_TOKEN` 同值（不是网页主令牌） | 空 |
 | NODE_ID | 节点唯一 id | node-1 |
 | NODE_NAME | 显示名 | 远程节点1 |
 | HERMES_BIN | hermes 路径 | hermes（PATH 中查找，或填目标机器实际路径） |
