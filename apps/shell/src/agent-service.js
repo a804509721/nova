@@ -703,8 +703,20 @@ function startRun(ws, modelCfg, prompt, convId, images, opts) {
       }
     }
     // Task anchor for this run (from resume marker or caller); forwarded to kernel.
-    const taskAnchor = opts && opts.taskAnchor ? String(opts.taskAnchor) : null;
-    const sourceTurn = opts && opts.sourceTurn ? Number(opts.sourceTurn) : 0;
+    // Review fix B2/E3: kernel agent is rebuilt every chat_stream
+    // (acp_server.py:827), so a null anchor means _task_anchor stays empty and
+    // drift detection is dead code in ordinary chats. For EXECUTE turns with no
+    // external anchor, auto-pin the current prompt (truncated) + user index.
+    // answer/unclear turns stay null (nothing to pin; model is tool-less anyway).
+    let taskAnchor = opts && opts.taskAnchor ? String(opts.taskAnchor) : null;
+    let sourceTurn = opts && opts.sourceTurn ? Number(opts.sourceTurn) : 0;
+    if (!taskAnchor && runIntent === 'execute') {
+      taskAnchor = String(prompt || '').slice(0, 300);
+      try {
+        const ah = store.getConversation(convId);
+        sourceTurn = ((ah && ah.messages) || []).filter(m => m && m.role === 'user').length;
+      } catch { sourceTurn = 0; }
+    }
     const sendPrompt = process.env.NOVA_CONTEXT_INJECT === '1' ? buildContext(convId, basePrompt) : basePrompt;
     store.setConversationStatus(convId, 'running');
     safeSend(ws, { type: 'start', mode: 'agent', model: modelCfg.id, convId });
@@ -749,7 +761,28 @@ function startRun(ws, modelCfg, prompt, convId, images, opts) {
         try {
           const hist = store.getConversation(convId);
           const msgs = (hist && hist.messages) || [];
-          prevTurnHadChanges = msgs.some(m => m && m.mode === 'diff' && (m.diffFiles || []).length > 0);
+          // Review fix C1/C2: only the IMMEDIATELY PRECEDING turn counts.
+          // Old .some() over whole history -> true in any mature conversation
+          // -> 7b degenerated to "any edit claim fails", reintroducing the
+          // 11-17 "嗯 好了吗" false alarm. At doneCb time the current turn's
+          // user msg is already stored: last user = this turn, second-to-last
+          // = previous turn start. Previous turn = messages in between.
+          const userIdx = [];
+          for (let i = 0; i < msgs.length; i++) {
+            if (msgs[i] && msgs[i].role === 'user') userIdx.push(i);
+          }
+          if (userIdx.length >= 2) {
+            const start = userIdx[userIdx.length - 2];
+            const end = userIdx[userIdx.length - 1];
+            for (let i = start + 1; i < end; i++) {
+              const m = msgs[i];
+              if (m && m.mode === 'diff' && (m.diffFiles || []).length > 0) {
+                prevTurnHadChanges = true;
+                break;
+              }
+            }
+          }
+          // First turn (no previous user) -> false -> chat-only pass.
         } catch {}
         const gate = verifyCompletion({
           rc: code,
@@ -783,6 +816,8 @@ function startRun(ws, modelCfg, prompt, convId, images, opts) {
         // ===== User spot-check (step 4/4): human-in-the-loop tier =====
         // Only execute runs with real side effects, every Nth turn. Non-blocking.
         try {
+          // Review fix E3: expire stale pending audits before adding new ones.
+          try { userAudit.expirePending(config.dataDir || '.', 180000); } catch {}
           const auditEvery = Number(process.env.NOVA_USER_AUDIT_EVERY) || 3;
           let turnNo = 0;
           try {
