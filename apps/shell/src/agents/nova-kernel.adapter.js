@@ -380,7 +380,10 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
             c.request('chat/cancel', { streamId: handle.streamId }, 5000)
               .then((r) => {
                 const cancelled = !!(r && r.result && r.result.cancelled);
-                if (!cancelled) onUntrusted('cancelled=false');
+                // cancelled=false 有两种：内核明确说"这轮早就结束了"（正常），
+                // 和内核压根没处理（异常）。前者不能杀进程 —— 那会把还在
+                // 收尾的 stream 一起带走。只有"没应答"（超时/异常）才判不可信。
+                if (!cancelled) console.log('[kernel] 内核回 cancelled=false：' + JSON.stringify((r && r.result) || {}));
               })
               .catch((e) => onUntrusted((e && e.message) || 'cancel 超时'));
           } catch (e) { onUntrusted((e && e.message) || 'cancel 发送失败'); }
