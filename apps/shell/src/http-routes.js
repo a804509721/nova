@@ -12,9 +12,12 @@ const { resolveInside } = require('./path-guard');
 const { readIdentityRaw, saveIdentity } = require('./memory-files');
 const ckpt = require('./checkpoint-store');
 const { isResumeContinuing } = require('./restart-resume');
+const createOnboarding = require('./onboarding');
 
 module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, indexHtml, tts, nodes, llm, plugins, availability, pairing, artifacts, media, meetings, broadcast }) {
   const { readBody, qp, json, readJson, writeJson } = utils;
+  // 首次启动引导：新用户没有 models.json，需要一个不拦路的入口把模型/称呼配上
+  const onboarding = createOnboarding({ config, models, llm, saveIdentity, osHomedir: () => os.homedir(), currentProjectRoot });
   // Webhook 入口：外部系统推消息进会话（自带令牌，见 hooks.js 注释）
   const hooks = require('./hooks').createHooks({ config, store, models, agents, log: console.log });
   // 对外 LLM 网关（octopus 协议端点 /v1/chat/completions + /v1/messages）
@@ -414,6 +417,27 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
         user: b.user,
       });
       json(res, r.ok ? 200 : 400, r);
+      return;
+    }
+
+    // ===== 首次启动引导（不拦路：状态 + 测连接 + 一键完成 + 跳过）=====
+    if (urlPath === '/api/onboarding' && method === 'GET') {
+      json(res, 200, onboarding.status());
+      return;
+    }
+    if (urlPath === '/api/onboarding/test' && method === 'POST') {
+      const b = await readBody(req);
+      json(res, 200, await onboarding.test(b || {}));
+      return;
+    }
+    if (urlPath === '/api/onboarding/complete' && method === 'POST') {
+      const b = await readBody(req);
+      const r = onboarding.complete(b || {});
+      json(res, r.ok ? 200 : 400, r);
+      return;
+    }
+    if (urlPath === '/api/onboarding/skip' && method === 'POST') {
+      json(res, 200, onboarding.skip());
       return;
     }
 

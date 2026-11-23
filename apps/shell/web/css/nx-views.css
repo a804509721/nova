@@ -1379,3 +1379,111 @@ body.ins-open .nx-inspector { display: flex; }
 }
 .ubar-in { height: 100%; border-radius: var(--rf); background: var(--fg-2); }
 .ubar-out { height: 100%; border-radius: var(--rf); background: var(--brand); }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   首次启动引导卡片（onboarding.js 生成）
+   塞在空态里、不弹窗、不拦路；风格沿用空态变量，缺变量时给 fallback。
+   ═══════════════════════════════════════════════════════════════════════════ */
+.nx-ob {
+  width: min(640px, 100%);
+  margin-bottom: var(--s5);
+  text-align: left;
+  border: 1px solid var(--line, rgba(255,255,255,.1));
+  border-radius: var(--r4, 12px);
+  background: linear-gradient(180deg, var(--surface-2, rgba(255,255,255,.04)), var(--surface-1, transparent));
+  box-shadow: 0 12px 40px rgba(0,0,0,.28);
+  overflow: hidden;
+  animation: nx-ob-in .28s ease both;
+}
+@keyframes nx-ob-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.nx-ob-top { position: relative; padding: var(--s4) var(--s4) 0; }
+.nx-ob-brand { display: inline-flex; align-items: center; gap: 7px; font-weight: 700; font-size: var(--t-14, 14px); }
+.nx-ob-brand b {
+  display: inline-grid; place-items: center; width: 24px; height: 24px;
+  border-radius: 7px; color: #fff; font-size: 13px;
+  background: linear-gradient(135deg, var(--brand, #3b82f6), #2563eb);
+}
+.nx-ob-brand i { font-style: normal; font-weight: 400; color: var(--fg-3); }
+.nx-ob-skip {
+  position: absolute; right: var(--s4); top: var(--s4);
+  border: 0; background: none; color: var(--fg-3); font-size: var(--t-12, 12px); cursor: pointer;
+}
+.nx-ob-skip:hover { color: var(--fg-1); }
+.nx-ob-steps { display: flex; gap: 7px; margin-top: var(--s3); }
+.nx-ob-steps span { flex: 1; height: 4px; border-radius: 4px; background: var(--surface-3, #22385a); transition: background .3s; }
+.nx-ob-steps span.on { background: linear-gradient(90deg, var(--brand, #3b82f6), #60a5fa); }
+.nx-ob-steps span.done { background: var(--brand, #3b82f6); opacity: .7; }
+.nx-ob-hd { padding: var(--s4) var(--s4) 0; }
+.nx-ob-hd h2 { margin: 0; font-size: 20px; font-weight: 700; }
+.nx-ob-hd p { margin: 6px 0 0; color: var(--fg-2); font-size: var(--t-12, 12px); }
+.nx-ob-body { padding: var(--s4) var(--s4) var(--s2); min-height: 240px; }
+.nx-ob-presets { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.nx-ob-opt {
+  display: flex; flex-direction: column; gap: 3px; text-align: left;
+  padding: 11px 12px; cursor: pointer;
+  border: 1px solid var(--line, rgba(255,255,255,.1)); border-radius: var(--r3, 9px);
+  background: rgba(255,255,255,.02); color: var(--fg-1); transition: .18s;
+}
+.nx-ob-opt:hover { border-color: var(--brand, #3b82f6); background: rgba(59,130,246,.06); }
+.nx-ob-opt.sel { border-color: var(--brand, #3b82f6); background: rgba(59,130,246,.13); box-shadow: 0 0 0 1px var(--brand, #3b82f6) inset; }
+.nx-ob-nm { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; }
+.nx-ob-nm i { width: 7px; height: 7px; border-radius: 50%; background: var(--fg-3); }
+.nx-ob-opt.sel .nx-ob-nm i { background: var(--brand, #3b82f6); }
+.nx-ob-nm em { font-style: normal; font-size: 10px; color: var(--brand, #3b82f6); border: 1px solid currentColor; border-radius: 4px; padding: 0 5px; }
+.nx-ob-ds { color: var(--fg-3); font-size: 11px; padding-left: 14px; }
+.nx-ob-fields { margin-top: var(--s3); }
+.nx-ob-row { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.nx-ob-fld { display: flex; flex-direction: column; gap: 5px; margin-bottom: var(--s3); }
+.nx-ob-fld label { font-size: var(--t-12, 12px); color: var(--fg-2); font-weight: 600; }
+.nx-ob-fld input {
+  width: 100%; box-sizing: border-box; padding: 8px 10px;
+  border: 1px solid var(--line, rgba(255,255,255,.1)); border-radius: var(--r2, 7px);
+  background: var(--surface-1, rgba(0,0,0,.15)); color: var(--fg-1); font-size: 13px;
+}
+.nx-ob-fld input:focus { outline: none; border-color: var(--brand, #3b82f6); }
+.nx-ob-hint { color: var(--fg-3); font-size: 11px; }
+.nx-ob-test { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.nx-ob-testmsg { font-size: 11px; color: var(--fg-3); }
+.nx-ob-testmsg.wait { color: var(--fg-2); }
+.nx-ob-testmsg.ok { color: #22c55e; }
+.nx-ob-testmsg.err { color: #ef4444; }
+.nx-ob-btn {
+  border: 1px solid var(--line, rgba(255,255,255,.1)); border-radius: var(--r2, 7px);
+  padding: 7px 14px; font-size: 12px; font-weight: 600; cursor: pointer; transition: .18s;
+}
+.nx-ob-btn.ghost { background: transparent; color: var(--fg-1); }
+.nx-ob-btn.ghost:hover { border-color: var(--brand, #3b82f6); }
+.nx-ob-btn.primary { background: var(--brand, #3b82f6); border-color: var(--brand, #3b82f6); color: #fff; }
+.nx-ob-btn.primary:hover { filter: brightness(1.1); }
+.nx-ob-btn:disabled { opacity: .45; cursor: not-allowed; }
+.nx-ob-callout {
+  padding: 9px 11px; border-radius: var(--r2, 7px); margin-bottom: var(--s3);
+  background: rgba(59,130,246,.08); border: 1px solid rgba(59,130,246,.2);
+  color: var(--fg-2); font-size: 12px; line-height: 1.6;
+}
+.nx-ob-callout b { color: var(--fg-1); }
+.nx-ob-two { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.nx-ob-mcp {
+  display: flex; align-items: center; gap: 11px; padding: 10px 12px; margin-bottom: 8px;
+  border: 1px solid var(--line, rgba(255,255,255,.1)); border-radius: var(--r3, 9px);
+  background: rgba(255,255,255,.02);
+}
+.nx-ob-mico { font-size: 20px; width: 26px; text-align: center; }
+.nx-ob-mtx { display: flex; flex-direction: column; gap: 2px; flex: 1; }
+.nx-ob-mtx b { font-size: 13px; }
+.nx-ob-mtx b em { font-style: normal; font-size: 10px; font-weight: 400; color: #22c55e; margin-left: 5px; }
+.nx-ob-mtx b em.off { color: var(--fg-3); }
+.nx-ob-mtx small { color: var(--fg-3); font-size: 11px; }
+.nx-ob-check { color: #22c55e; font-size: 15px; }
+.nx-ob-check.off { color: var(--fg-3); }
+.nx-ob-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: var(--s3) var(--s4) var(--s4);
+  border-top: 1px solid var(--line, rgba(255,255,255,.07));
+}
+.nx-ob-prog { color: var(--fg-3); font-size: 11px; }
+.nx-ob-prog em { font-style: normal; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; margin-left: 5px; }
+.nx-ob-actions { display: flex; gap: 8px; }
+@media (max-width: 520px) {
+  .nx-ob-presets, .nx-ob-two, .nx-ob-row { grid-template-columns: 1fr; }
+}

@@ -18,6 +18,7 @@ import { loadRuntime } from './runtime.js';
 import { loadChannels } from './channels.js';
 import { initCanvas, loadCanvas } from './canvas.js';
 import { connect, enqueue, sendStop } from '../ws.js';
+import { maybeShowOnboarding } from './onboarding.js';
 
 /* ===== 视图切换 ===== */
 export function switchView(name){
@@ -1122,6 +1123,8 @@ export function showEmptyState(){
   if(!els.msgs)return;
   els.msgs.innerHTML=emptyStateHTML();
   bindEmptyState();
+  // 首次启动引导：查后端状态，没跳过且没配模型才插入，失败静默（不挡聊天）
+  try{ maybeShowOnboarding(); }catch(_){}
 }
 // 调试/回归用：控制台或截图脚本可直接铺空状态（沿用 window.__nova_state 的惯例）
 window.__novaShowEmpty=showEmptyState;

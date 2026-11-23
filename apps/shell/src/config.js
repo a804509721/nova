@@ -89,7 +89,8 @@ const config = {
   kernelDir: KERNEL_DIR,
 
   // 数据文件（data 卷）
-  modelsFile: path.join(APP_DIR, 'models.json'),
+  // NOVA_MODELS_FILE 可覆盖：测试/多实例隔离用，默认仍是仓库内的 models.json
+  modelsFile: process.env.NOVA_MODELS_FILE || path.join(APP_DIR, 'models.json'),
   skillsFile: path.join(DATA_DIR, 'skills.json'),
   approvalsFile: path.join(DATA_DIR, 'approvals.json'),
 
