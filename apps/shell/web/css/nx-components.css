@@ -1091,3 +1091,25 @@ select option { background: var(--surface); color: var(--fg); }
   overflow: auto;
 }
 .mdsvg svg { display: block; width: 100%; height: auto; margin: 0 auto; }
+
+/* ===== 活的图：能点的 SVG =====
+   图里只写 data-nx-*，行为全在 chat.js 的 bindLiveSvg 里实现。
+   不许 script —— 这里也绝不出现 <script> 或 javascript: 的余地。 */
+.nxlive [data-nx-tip] { cursor: help; }
+.nxlive [data-nx-ask], .nxlive [data-nx-toggle] { cursor: pointer; }
+.nxlive [data-nx-ask]:hover, .nxlive [data-nx-toggle]:hover {
+  filter: drop-shadow(0 0 5px rgba(120, 180, 255, 0.65));
+}
+.nxlive .nx-hidden { display: none !important; }
+.nxlive [data-nx-toggle].nx-on { opacity: 0.92; }
+.nxlive [data-nx-toggle] .nxlive-caret { transition: transform 0.18s ease; transform-origin: center; }
+.nxlive [data-nx-toggle].nx-on .nxlive-caret { transform: rotate(90deg); }
+.nxlive-tip {
+  position: fixed; z-index: 9999; display: none; pointer-events: none;
+  max-width: 300px; padding: 6px 9px; border-radius: 7px;
+  background: rgba(14, 22, 36, 0.97); color: #dce6f5;
+  border: 1px solid rgba(120, 160, 220, 0.35);
+  font: 12px/1.5 -apple-system, "Segoe UI", "PingFang SC", sans-serif;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  white-space: pre-wrap;
+}

@@ -13,6 +13,7 @@ const { readIdentityRaw, saveIdentity } = require('./memory-files');
 const ckpt = require('./checkpoint-store');
 const { isResumeContinuing } = require('./restart-resume');
 const createOnboarding = require('./onboarding');
+const createAssistantChat = require('./assistant-chat');
 
 module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, indexHtml, tts, nodes, llm, plugins, availability, pairing, artifacts, media, meetings, broadcast, crashGuard, logger, startedAt }) {
   const { readBody, qp, json, readJson, writeJson } = utils;
@@ -20,6 +21,7 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
   const onboarding = createOnboarding({ config, models, llm, saveIdentity, osHomedir: () => os.homedir(), currentProjectRoot });
   // Webhook 入口：外部系统推消息进会话（自带令牌，见 hooks.js 注释）
   const hooks = require('./hooks').createHooks({ config, store, models, agents, log: console.log });
+  const assistantChat = createAssistantChat({ config, models, llm });
   // 对外 LLM 网关（octopus 协议端点 /v1/chat/completions + /v1/messages）
   const createGatewayEndpoints = require('./gateway-endpoints');
   let gw = null;
@@ -43,7 +45,7 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
   // chat-layout.html 是布局 fixture：死的示例消息 + 真实 CSS，给"改完到底对没对齐"
   // 一个可截图、可量像素的靶子（同样不碰任何接口）。
   // /v1/* 走网关自己的 GATEWAY_TOKEN 校验，不走这里。
-  const STATIC_PREFIXES = ['/css/', '/js/', '/vendor/', '/uploads/'];
+  const STATIC_PREFIXES = ['/css/', '/js/', '/vendor/', '/uploads/', '/assets/'];
   // persona-plan.html 是纯静态计划页（无数据、无接口），同上。
   // catchup-plan.html 是「追赶与超越计划 · 人格优先」的静态版（带实测状态列），同上。
   const PUBLIC_PAGES = new Set(['/', '/m.html', '/index.html', '/promo.html', '/report.html', '/preview.html', '/chat-layout.html', '/persona-plan.html', '/catchup-plan.html']);
@@ -138,6 +140,13 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
         return;
       }
       if (dev) res.setHeader('x-nova-device', dev.id);
+    }
+
+    // 桌面助手轻量问答（纯聊天，不进 agent 循环）
+    if (urlPath === '/api/assistant/chat' && method === 'POST') {
+      const body = await readBody(req);
+      await assistantChat(req, res, body || {});
+      return;
     }
 
     // ===== 健康检查（观测层）=====

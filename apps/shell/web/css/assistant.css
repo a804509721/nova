@@ -1,0 +1,438 @@
+/* ===== Nova 桌面助手 v4 样式：气泡吐字 / 说话律动 / 画板 / 拖动 / mood 动作 ===== */
+.na-root {
+  position: fixed;
+  right: 22px;
+  bottom: 20px;
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  font-family: var(--f, inherit);
+  pointer-events: none;
+}
+.na-root.na-dragging { user-select: none; }
+
+/* ---- 头像 + 待机动画 ---- */
+.na-avatar {
+  pointer-events: auto;
+  position: relative;
+  width: 104px;
+  height: 138px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: grab;
+  flex: 0 0 auto;
+  touch-action: none;
+  order: 3;
+  /* 视线跟随：朝鼠标方向轻挪几像素（待机动作播放时由动画接管） */
+  transform: translate(var(--gx, 0px), var(--gy, 0px));
+  transition: transform .42s cubic-bezier(.25,.9,.3,1);
+}
+.na-dragging .na-avatar { cursor: grabbing; }
+.na-avatar img {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: bottom;
+  filter: drop-shadow(0 6px 12px rgba(0,0,0,.3));
+  display: block;
+  user-select: none;
+  animation: na-float 3.4s ease-in-out infinite;
+  transition: filter .25s;
+}
+.na-avatar:hover img { filter: drop-shadow(0 6px 16px rgba(92,224,255,.55)) brightness(1.05); }
+.na-halo {
+  position: absolute;
+  left: 50%; bottom: 8px;
+  width: 74px; height: 16px;
+  margin-left: -37px;
+  background: radial-gradient(ellipse, rgba(92,224,255,.28), transparent 70%);
+  border-radius: 50%;
+  animation: na-halo 3.4s ease-in-out infinite;
+  z-index: 1;
+}
+.na-dot {
+  position: absolute;
+  top: 8px; right: 10px;
+  width: 11px; height: 11px;
+  border-radius: 50%;
+  border: 2px solid var(--surface, #fff);
+  background: #5ce0ff;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.12);
+  z-index: 3;
+  transition: background .2s;
+}
+.na-dot.na-talk     { background: #5ce0ff; animation: na-pulse .55s infinite; }
+.na-dot.na-think    { background: #ffb648; animation: na-pulse 1s infinite; }
+.na-dot.na-happy    { background: #4ade80; }
+.na-dot.na-error    { background: #ff5c5c; }
+.na-dot.na-idle     { background: #5ce0ff; }
+.na-dot.na-shy      { background: #ff87b4; animation: na-pulse .7s infinite; }
+.na-dot.na-wink     { background: #b98cff; }
+.na-dot.na-surprise { background: #ffd23f; animation: na-pulse .5s infinite; }
+@keyframes na-float { 0%,100%{ transform: translateY(0) } 50%{ transform: translateY(-7px) } }
+@keyframes na-halo  { 0%,100%{ opacity:.55; transform: scaleX(1) } 50%{ opacity:.9; transform: scaleX(.82) } }
+@keyframes na-pulse { 0%,100%{ opacity:1 } 50%{ opacity:.35 } }
+
+/* ---- 气泡（说话逐字吐）---- */
+.na-bubble {
+  pointer-events: none;
+  /* 绝对定位：说话时不再把人物往下顶，人始终站在原位 */
+  position: absolute;
+  right: 6px;
+  bottom: calc(100% + 8px);
+  max-width: 230px;
+  padding: 10px 14px;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--surface, #fff);
+  color: var(--fg, #141414);
+  border: .5px solid var(--line, #e4e6e9);
+  font-size: 13px;
+  line-height: 1.6;
+  box-shadow: 0 4px 16px rgba(0,0,0,.16);
+  opacity: 0;
+  transform: translateY(8px) scale(.96);
+  transition: opacity .2s, transform .2s;
+  word-break: break-word;
+  min-height: 1.6em;
+}
+.na-bubble.show { opacity: 1; transform: translateY(0) scale(1); }
+.na-bubble::after {
+  content: ''; position: absolute; right: 30px; bottom: -5px;
+  width: 10px; height: 10px;
+  background: var(--surface, #fff);
+  border-right: .5px solid var(--line, #e4e6e9);
+  border-bottom: .5px solid var(--line, #e4e6e9);
+  transform: rotate(45deg);
+}
+
+/* ---- 画板（SVG 示意图舞台）---- */
+.na-stage {
+  order: 2;
+  width: 320px;
+  max-width: 76vw;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(13,27,42,.96), rgba(20,40,64,.96));
+  border: 1px solid rgba(92,224,255,.5);
+  box-shadow: 0 10px 32px rgba(0,0,0,.35), 0 0 0 1px rgba(92,224,255,.12) inset;
+  overflow: hidden;
+  opacity: 0;
+  transform: translateY(10px) scale(.95);
+  transform-origin: bottom right;
+  transition: opacity .28s, transform .28s;
+  pointer-events: none;
+  max-height: 0;
+}
+.na-stage.open { opacity: 1; transform: translateY(0) scale(1); max-height: 260px; }
+.na-stage svg { display: block; width: 100%; height: auto; }
+
+/* mood 差异（立绘动作）*/
+.mood-think .na-avatar img { animation: na-float 3.4s ease-in-out infinite, na-think 1.6s ease-in-out infinite; filter: drop-shadow(0 4px 10px rgba(255,182,72,.35)) saturate(.85); }
+.mood-happy .na-avatar img { animation: na-hop .55s ease; filter: drop-shadow(0 6px 16px rgba(74,222,128,.5)) brightness(1.06) saturate(1.1); }
+.mood-error .na-avatar img { animation: na-float 3.4s ease-in-out infinite, na-shake .5s ease; filter: drop-shadow(0 4px 10px rgba(255,92,92,.4)); }
+.mood-shy .na-avatar img      { animation: na-shy 1.1s ease-in-out infinite; filter: drop-shadow(0 4px 12px rgba(255,135,180,.55)) saturate(1.15); }
+.mood-wink .na-avatar img     { animation: na-wink .9s ease; filter: drop-shadow(0 5px 12px rgba(185,140,255,.5)) brightness(1.05); }
+.mood-surprise .na-avatar img { animation: na-pop .45s ease; filter: drop-shadow(0 5px 14px rgba(255,210,63,.5)) brightness(1.1); }
+.mood-talk .na-avatar img { animation: na-float 3.4s ease-in-out infinite; }
+.na-talking .na-avatar img { animation: na-talk .09s ease !important; }
+@keyframes na-think { 0%,100%{ margin-left:0 } 50%{ margin-left:3px } }
+@keyframes na-hop   { 0%{ transform:translateY(0) } 40%{ transform:translateY(-12px) } 100%{ transform:translateY(0) } }
+@keyframes na-shake { 0%,100%{ transform:translateX(0) } 25%{ transform:translateX(-4px) } 75%{ transform:translateX(4px) } }
+@keyframes na-shy   { 0%,100%{ transform:translateY(0) rotate(-2deg) } 50%{ transform:translateY(-2px) rotate(2deg) } }
+@keyframes na-wink  { 0%,100%{ transform:rotate(-3deg) scale(1) } 50%{ transform:rotate(3deg) scale(1.03) } }
+@keyframes na-pop   { 0%{ transform:scale(.9) } 55%{ transform:scale(1.08) translateY(-5px) } 100%{ transform:scale(1) } }
+@keyframes na-talk  { 0%,100%{ transform:translateY(0) scaleY(1) } 50%{ transform:translateY(-2px) scaleY(.985) } }
+
+/* ===== 待机小动作：没干活的时候自己动，别像张静止贴图 =====
+   都作用在 .na-avatar 容器上，与 img 上的 float/mood 动画并存 */
+.na-root.act-glance-l .na-avatar { animation: na-act-glance-l 1.5s ease-in-out; }
+.na-root.act-glance-r .na-avatar { animation: na-act-glance-r 1.5s ease-in-out; }
+/* stretch / doze 是真动作素材（逐帧），由 JS 换成动态 WebP，这里不再叠 CSS 变换 */
+.na-root.act-sway     .na-avatar { animation: na-act-sway 2.8s ease-in-out; }
+.na-root.act-bounce   .na-avatar { animation: na-act-bounce .9s cubic-bezier(.3,.7,.4,1); }
+.na-root.act-tilt     .na-avatar { animation: na-act-tilt 2s ease-in-out; }
+.na-root.act-shiver   .na-avatar { animation: na-act-shiver .9s linear; }
+.na-root.act-peek     .na-avatar { animation: na-act-peek 2.2s ease-in-out; }
+
+/* 左右张望：探出去看一眼再回来 */
+@keyframes na-act-glance-l {
+  0%,100% { transform: translate(0,0) rotate(0) }
+  25%     { transform: translate(-9px,-3px) rotate(-4deg) }
+  60%     { transform: translate(-9px,-1px) rotate(-4deg) }
+}
+@keyframes na-act-glance-r {
+  0%,100% { transform: translate(0,0) rotate(0) }
+  25%     { transform: translate(9px,-3px) rotate(4deg) }
+  60%     { transform: translate(9px,-1px) rotate(4deg) }
+}
+/* 伸懒腰：往上拉长、再松回来 */
+@keyframes na-act-stretch {
+  0%,100% { transform: translate(0,0) scaleY(1) }
+  30%     { transform: translate(0,-10px) scaleY(1.07) scaleX(.98) }
+  55%     { transform: translate(0,-12px) scaleY(1.08) scaleX(.98) }
+  80%     { transform: translate(0,2px)  scaleY(.97) }
+}
+/* 打瞌睡：慢慢矮下去，中间点两下头 */
+@keyframes na-act-doze {
+  0%,100% { transform: translate(0,0) }
+  20%     { transform: translate(0,5px) rotate(2deg) }
+  35%     { transform: translate(0,7px) rotate(5deg) }
+  48%     { transform: translate(0,4px) rotate(2deg) }
+  62%     { transform: translate(0,7px) rotate(5deg) }
+  80%     { transform: translate(0,3px) rotate(1deg) }
+}
+/* 哼歌摇摆 */
+@keyframes na-act-sway {
+  0%,100% { transform: translate(0,0) rotate(0) }
+  20%     { transform: translate(-3px,-2px) rotate(-3.5deg) }
+  45%     { transform: translate(3px,-3px) rotate(3.5deg) }
+  70%     { transform: translate(-2px,-1px) rotate(-2.5deg) }
+}
+/* 原地小跳两下 */
+@keyframes na-act-bounce {
+  0%,100% { transform: translate(0,0) scaleY(1) }
+  18%     { transform: translate(0,1px) scaleY(.94) }
+  40%     { transform: translate(0,-16px) scaleY(1.03) }
+  62%     { transform: translate(0,1px) scaleY(.95) }
+  82%     { transform: translate(0,-7px) scaleY(1.01) }
+}
+/* 歪头好奇 */
+@keyframes na-act-tilt {
+  0%,100% { transform: translate(0,0) rotate(0) }
+  30%,70% { transform: translate(2px,-2px) rotate(7deg) }
+}
+/* 打了个冷战 */
+@keyframes na-act-shiver {
+  0%,100% { transform: translate(0,0) }
+  12%     { transform: translate(-2px,0) }
+  26%     { transform: translate(2px,0) }
+  40%     { transform: translate(-2px,0) }
+  54%     { transform: translate(2px,0) }
+  68%     { transform: translate(-1px,0) }
+}
+/* 往前凑一下看你 */
+@keyframes na-act-peek {
+  0%,100% { transform: translate(0,0) scale(1) }
+  35%,65% { transform: translate(-4px,-6px) scale(1.05) }
+}
+
+/* ===== 小菜单（双击 / 右键头像）===== */
+.na-menu {
+  position: absolute;
+  right: 0;
+  bottom: 146px;   /* 贴在头像正上方，不随气泡/画板高度跑 */
+  order: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px;
+  min-width: 152px;
+  border-radius: 12px;
+  background: var(--surface, #fff);
+  border: .5px solid var(--line, #e4e6e9);
+  box-shadow: 0 10px 30px rgba(0,0,0,.22);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(6px) scale(.96);
+  transform-origin: bottom right;
+  transition: opacity .16s, transform .16s;
+  z-index: 5;
+}
+.na-menu.open { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+.na-menu button {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--fg, #141414);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.na-menu button:hover { background: rgba(92,224,255,.16); }
+.na-menu button:active { transform: scale(.985); }
+
+@media (max-width: 900px) {
+  .na-root { right: 12px; bottom: 12px; transform: scale(.86); transform-origin: bottom right; }
+  .na-stage { width: 280px; }
+}
+
+/* ===== 跑进对话里陪画：俯身弯腰、屁股翘起，笔尖钉在真图上使劲画 ===== */
+.na-root.na-away { opacity: 0; transform: translateY(8px) scale(.9); pointer-events: none; transition: opacity .3s, transform .3s; }
+
+.na-painter {
+  position: fixed;
+  left: 0; top: 0;
+  z-index: 940;
+  width: 104px;
+  height: 150px;
+  pointer-events: none;
+  /* 笔尖相对位置(23.1%,30%)设为变换支点：闪墨光、微动时笔尖都钉在画点上 */
+  transform-origin: 23.1% 30%;
+  opacity: 1;
+  /* 追随笔迹时轻微缓动：坐标是流式跳着来的，加了缓动才像连续运笔而不是一帧一帧闪 */
+  transition: left .12s cubic-bezier(.3,.05,.5,1), top .12s cubic-bezier(.3,.05,.5,1), opacity .28s;
+  filter: drop-shadow(0 6px 14px rgba(0,0,0,.35)) drop-shadow(0 0 5px rgba(92,224,255,.28));
+  will-change: left, top;
+}
+
+/* 身体层：手臂动作由动态立绘自己演，这里只加一点点落笔时的下压感 */
+.na-painter .na-body {
+  width: 100%; height: 100%;
+  transform-origin: 23.1% 30%;
+  will-change: transform;
+}
+.na-painter .na-body.push { animation: na-push .16s ease-out both; }
+.na-painter.done .na-body { animation: na-paint-settle .5s ease-out both; }
+
+.na-painter img {
+  width: 100%; height: 100%;
+  object-fit: contain; object-position: center bottom;
+  display: block;
+  user-select: none;
+}
+
+/* 这一笔使上劲：轻轻压一下再回弹（手臂动作由动态立绘负责，这里只补落笔重量） */
+@keyframes na-push {
+  0%   { transform: translateY(1.6px) scale(1.014) }
+  60%  { transform: translateY(-.6px) scale(.997) }
+  100% { transform: translateY(0) scale(1) }
+}
+@keyframes na-paint-settle { 0%{ transform:rotate(1deg) } 100%{ transform:rotate(0) } }
+
+/* 接地阴影：让她"站"在纸面上，而不是飘着 */
+.na-painter .na-shadow {
+  position: absolute;
+  left: 26%; top: 88%;
+  width: 56%; height: 14%;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(10,25,45,.42) 0%, rgba(10,25,45,.16) 45%, rgba(10,25,45,0) 72%);
+  filter: blur(2px);
+  transform: rotate(-8deg);
+}
+
+/* 笔尖的墨光：落笔时闪一下，像笔尖真的压在纸面上 */
+.na-painter .na-tipglow {
+  position: absolute;
+  width: 26px; height: 26px;
+  margin: -13px 0 0 -13px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle, rgba(168,248,255,.8) 0%, rgba(92,224,255,.28) 45%, rgba(92,224,255,0) 72%);
+  opacity: .34;
+  transition: opacity .2s;
+}
+.na-painter .na-tipglow.flash { animation: na-tipflash .4s ease-out; }
+@keyframes na-tipflash {
+  0%   { opacity: .95; transform: scale(.65) }
+  100% { opacity: .34; transform: scale(1.3) }
+}
+
+/* 落墨粒子层：钉在视口上，跟着笔尖的屏幕坐标喷 */
+.na-ink {
+  position: fixed;
+  left: 0; top: 0;
+  width: 100%; height: 100%;
+  z-index: 941;
+  pointer-events: none;
+  overflow: hidden;
+}
+.na-ink-dot {
+  position: absolute;
+  width: 7px; height: 7px;
+  margin: -3.5px 0 0 -3.5px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #eafeff 0%, #5ce0ff 50%, rgba(92,224,255,0) 76%);
+  box-shadow: 0 0 6px rgba(92,224,255,.75);
+  animation: na-inkfly .72s cubic-bezier(.2,.6,.4,1) forwards;
+}
+@keyframes na-inkfly {
+  0%   { opacity: .95; transform: translate(0,0) scale(var(--s,1)) }
+  70%  { opacity: .5 }
+  100% { opacity: 0;  transform: translate(var(--dx,0), var(--dy,0)) scale(.35) }
+}
+
+.na-painter .na-ghost-bub {
+  position: absolute;
+  left: -2px; top: -34px;
+  max-width: 108px;
+  padding: 4px 8px;
+  border-radius: 10px 10px 10px 3px;
+  background: var(--surface, #fff);
+  color: var(--fg, #141414);
+  border: .5px solid var(--line, #e4e6e9);
+  font-size: 11px; line-height: 1.45;
+  box-shadow: 0 3px 12px rgba(0,0,0,.18);
+  white-space: nowrap;
+  opacity: 0; transform: translateY(5px);
+  transition: opacity .2s, transform .2s;
+}
+.na-painter .na-ghost-bub.show { opacity: 1; transform: translateY(0); }
+
+/* 窄屏只缩气泡，人物尺寸必须与 JS 的 POSE_W/POSE_H 一致，否则笔尖会偏离画点 */
+@media (max-width: 900px){
+  .na-painter .na-ghost-bub { left: 0; top: -26px; max-width: 104px; font-size: 11px; }
+}
+
+/* 真动作素材播放中：停掉静态图的浮动/说话抖动，避免和逐帧动画打架 */
+.na-root.has-vid .na-avatar img,
+.na-root.has-vid.na-talking .na-avatar img { animation: none !important; }
+/* 动作素材首尾都是站姿，切换时用极短淡入，避免边缘跳一下 */
+.na-root.has-vid .na-avatar img { transition: filter .18s ease; }
+
+/* ===== 性格气质：换性格时脚下光晕和描边换色 ===== */
+.na-root.persona-brat .na-halo { background: radial-gradient(ellipse, rgba(255,140,60,.34), transparent 70%); }
+.na-root.persona-brat .na-avatar img { filter: drop-shadow(0 6px 12px rgba(0,0,0,.3)) drop-shadow(0 0 10px rgba(255,140,60,.22)); }
+.na-root.persona-chuni .na-halo { background: radial-gradient(ellipse, rgba(185,140,255,.34), transparent 70%); }
+.na-root.persona-chuni .na-avatar img { filter: drop-shadow(0 6px 12px rgba(0,0,0,.3)) drop-shadow(0 0 10px rgba(185,140,255,.3)); }
+.na-root.persona-lazy .na-halo { background: radial-gradient(ellipse, rgba(120,200,160,.26), transparent 70%); }
+
+/* ===== 砸碎：九块碎片飞散，2.4 秒后原元素弹回来 ===== */
+.na-smash-layer { position: fixed; inset: 0; z-index: 9990; pointer-events: none; }
+.na-shard { animation: na-shard-fly 1.1s cubic-bezier(.25,.7,.3,1) var(--d,0ms) forwards; will-change: transform, opacity; }
+@keyframes na-shard-fly {
+  0%   { transform: translate(0,0) rotate(0deg); opacity: 1; }
+  15%  { transform: translate(calc(var(--dx) * .2), calc(var(--dy) * .2)) rotate(calc(var(--rot) * .18)); }
+  100% { transform: translate(var(--dx), calc(var(--dy) + 300px)) rotate(var(--rot)); opacity: 0; }
+}
+.na-repaired { animation: na-repair .5s cubic-bezier(.3,.9,.3,1); }
+@keyframes na-repair { 0%{ transform: scale(.94) } 55%{ transform: scale(1.025) } 100%{ transform: scale(1) } }
+
+/* ===== 抢鼠标：真光标藏起来，假光标被她拽走 ===== */
+html.na-stealing, html.na-stealing * { cursor: none !important; }
+.na-fake-cursor { position: fixed; z-index: 9995; pointer-events: none; margin: -2px 0 0 -2px; filter: drop-shadow(0 2px 4px rgba(0,0,0,.45)); }
+
+/* 砸中的那一下：冲击波 + 屏幕轻震 */
+.na-smash-wave {
+  position: fixed; margin: 0; pointer-events: none;
+  transform: translate(-50%,-50%);
+  border-radius: 50%;
+  border: 2px solid rgba(255,255,255,.85);
+  box-shadow: 0 0 24px rgba(255,255,255,.5) inset;
+  animation: na-wave-out .52s cubic-bezier(.2,.8,.3,1) forwards;
+}
+@keyframes na-wave-out {
+  0%   { transform: translate(-50%,-50%) scale(.2); opacity: .95; }
+  100% { transform: translate(-50%,-50%) scale(1); opacity: 0; }
+}
+@keyframes na-quake {
+  0%{transform:translate(0,0)} 18%{transform:translate(-4px,2px)}
+  36%{transform:translate(3px,-3px)} 54%{transform:translate(-3px,-1px)}
+  72%{transform:translate(2px,2px)} 100%{transform:translate(0,0)}
+}
+body.na-quake { animation: na-quake .32s ease; }
+
+/* 调试慢放：只在 ?nado=smash 时挂上，方便看清碎片轨迹 */
+body.na-slow .na-shard { animation-duration: 4s !important; }
+body.na-slow .na-smash-wave { animation-duration: 2s !important; }
+/* 冲击波贴着气泡形状走，别做成大圆盘 */
+.na-smash-wave { border-width: 1.5px; border-color: rgba(255,255,255,.7); border-radius: 50%; }

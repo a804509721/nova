@@ -528,6 +528,7 @@ function stableCut(src){
 }
 
 function paintStream(el){
+  LIVE_STREAM = true;
   const buf = SRC.get(el) || '';
   if (!el.isConnected) return;
   ensureMarkdownRenderer();
@@ -538,14 +539,44 @@ function paintStream(el){
   catch { el.textContent = buf; el.style.whiteSpace = 'pre-wrap'; return; }
   el.innerHTML = html;
   el.style.whiteSpace = 'normal';
-  enhanceMdDom(el);
+  const done = enhanceMdDom(el) || 0;
   const tail = buf.slice(cut);
-  if (tail) {
-    const s = document.createElement('span');
-    s.className = 'md-tail';
-    s.textContent = tail;
-    el.appendChild(s);
+  if (!tail) return;
+  // 未闭合的 svg 围栏：源码还在传，但给人看的应该是「图正在长出来」，
+  // 而不是一堆标签或者一句占位。直接把半张图挂进 DOM，边走边画。
+  const fence = /(^|\n)[ \t]*(```+|~~~+)[ \t]*([\w+#.-]*)/.exec(tail);
+  const lang = fence ? String(fence[3] || '').toLowerCase() : '';
+  if (fence && (lang === 'svg' || lang === 'svgxml')) {
+    const head = tail.slice(0, fence.index).trim();
+    if (head) {
+      const t = document.createElement('span');
+      t.style.cssText = 'white-space:pre-wrap';
+      t.textContent = head + '\n';
+      el.appendChild(t);
+    }
+    const body = tail.slice(fence.index + fence[0].length);
+    let map = _livePainters.get(el);
+    if (!map) { map = new Map(); _livePainters.set(el, map); }
+    let p = map.get(done);
+    if (!p) { p = new LiveSvgPaint(); map.set(done, p); }
+    try {
+      p.attach(el);
+      p.feed(body);
+      _liveRoots.add(el);
+    } catch (err) {
+      console.warn('[live-svg] 半张图挂载失败', err);
+      const t = document.createElement('span');
+      t.className = 'md-tail';
+      t.style.cssText = 'color:#94a3b8;font-style:italic;font-size:12px;white-space:pre-wrap';
+      t.textContent = '正在绘制图表…';
+      el.appendChild(t);
+    }
+    return;
   }
+  const s = document.createElement('span');
+  s.className = 'md-tail';
+  s.textContent = tail;
+  el.appendChild(s);
 }
 
 /* ===== 正文消毒：剥掉「工具名 + JSON 参数」这种回显 =====
@@ -628,14 +659,418 @@ function sanitizeSvg(src){
   return box;
 }
 
-function enhanceMdDom(root){
-  if (!root || !root.querySelectorAll) return;
+/* ===== 手绘入场：让图「一笔一笔」长出来 =====
+   SVG 本身是声明式的，没有"笔画"概念——浏览器一次性把整个 DOM 树光栅化。
+   要做出逐笔观感，就是把每条描边先藏起来（stroke-dashoffset = 全长，
+   等于"一笔都没画"），再按顺序补到 0（"这一笔画完了"）。
+   填充与文字排在所有描边之后淡入，否则色块会先于轮廓跳出来。
+   同一张图只入场一次：流式重绘会反复重建 DOM，不拦住就会一直抖。 */
+let _drawTimer = null;
+let LIVE_STREAM = false;   // 流式传输进行中：此间绝不建真图
+function drawInSvg(node){
+  if (!node || typeof node.animate !== 'function') return;
+  try {
+    // ?drawtest=1 强制播放，用来区分「系统开了减少动效」和「代码根本没跑」
+    const force = /(?:^|[?&])drawtest=1/.test(location.search);
+    if (!force && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+    const strokes = [], fades = [];
+    node.querySelectorAll('path,line,polyline,polygon,rect,circle,ellipse').forEach(el => {
+      const stroke = String(el.getAttribute('stroke') || '').toLowerCase();
+      const sw = parseFloat(el.getAttribute('stroke-width') || '1');
+      const fillAttr = el.getAttribute('fill');
+      const hasStroke = !!stroke && stroke !== 'none' && !(sw === 0);
+      const hasFill = fillAttr !== null && String(fillAttr).toLowerCase() !== 'none';
+      // 本来就画着虚线的元素，改 stroke-dasharray 会毁掉它的样式，退化成淡入
+      const dashed = el.hasAttribute('stroke-dasharray');
+      if (hasStroke && !dashed) strokes.push(el);
+      if (hasFill) fades.push(el);
+    });
+    node.querySelectorAll('text,tspan').forEach(t => fades.push(t));
+
+    const step = Math.min(85, Math.max(20, 1400 / Math.max(strokes.length, 1)));
+    console.info('[draw-in]', 'strokes=' + strokes.length, 'fades=' + fades.length, 'step=' + Math.round(step));
+    strokes.forEach((el, i) => {
+      let len = 0;
+      try { len = el.getTotalLength(); } catch (e) { len = 0; }
+      if (!len || !isFinite(len)) {
+        el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, delay: i * step, fill: 'both', easing: 'ease-out' });
+        return;
+      }
+      // 关键：dash 的初始态也写进 keyframe，绝不碰 el.style——
+      // 万一动画没跑起来（浏览器不支持 / 被 GC），元素仍是原样可见，不会凭空消失。
+      const dash = len + ' ' + len;
+      el.animate(
+        [{ strokeDasharray: dash, strokeDashoffset: len }, { strokeDasharray: dash, strokeDashoffset: 0 }],
+        { duration: Math.max(320, Math.min(800, len * 2.6)), delay: 80 + i * step, fill: 'both', easing: 'ease-in-out' }
+      );
+    });
+    const fillDelay = 80 + Math.round(strokes.length * step * 0.55) + 60;
+    fades.forEach((el, i) => {
+      el.animate([{ opacity: 0 }, { opacity: 1 }],
+        { duration: 240, delay: fillDelay + i * 14, fill: 'both', easing: 'ease-out' });
+    });
+  } catch (e) { /* 动不起来就让图静静显示，不能把渲染搞挂 */ }
+}
+
+/* 流式渲染每来一个 token 都会重建这块 DOM。动画若立刻开跑，就会跑在马上被丢弃的
+   旧节点上，用户看到的最终节点则是全新、没有任何动画的 —— 结果就是"完全没动"。
+   所以统一 debounce 到 DOM 稳定后，再对当前仍在文档里的图播放。 */
+/* ===== 活的图（live widget）=====
+   图不止能看，还能点。但执行 script 的口子不能开——sanitizeSvg 那把刀是安全
+   底线，破一次就全破。于是改成「数据属性 + 事件代理」：图里只声明意图
+   （data-nx-*），行为全部由宿主实现，模型在 SVG 里写什么都不可能调到代码。
+     data-nx-tip="说明"      悬停出浮层（触屏点按同样触发）
+     data-nx-ask="一句话"    点一下把这句话填进输入框，光标落到末尾
+     data-nx-toggle="组名"   点一下显隐所有 data-nx-group="组名" 的元素
+   ask 只填空、不代发：图由模型生成，若允许它直接触发发送，等于把「代你说话」
+   的权限交给一份可被内容影响的数据。填好、聚焦，按不按回车仍归人。 */
+const _liveBound = new WeakSet();
+let _liveTipEl = null;
+function showLiveTip(text, x, y){
+  if (!_liveTipEl){
+    _liveTipEl = document.createElement('div');
+    _liveTipEl.className = 'nxlive-tip';
+    document.body.appendChild(_liveTipEl);
+  }
+  _liveTipEl.textContent = text;
+  _liveTipEl.style.display = 'block';
+  const r = _liveTipEl.getBoundingClientRect();
+  let px = x + 14, py = y + 16;
+  if (px + r.width > window.innerWidth - 8) px = window.innerWidth - r.width - 8;
+  if (py + r.height > window.innerHeight - 8) py = y - r.height - 12;
+  _liveTipEl.style.left = Math.max(8, px) + 'px';
+  _liveTipEl.style.top = Math.max(8, py) + 'px';
+}
+function hideLiveTip(){ if (_liveTipEl) _liveTipEl.style.display = 'none'; }
+
+function bindLiveSvg(box){
+  const svg = box && box.querySelector('svg');
+  if (!svg || _liveBound.has(svg)) return;
+  if (!svg.querySelector('[data-nx-tip],[data-nx-ask],[data-nx-toggle]')) return;
+  _liveBound.add(svg);
+  svg.classList.add('nxlive');
+  const hit = (e, attr) => {
+    const el = e.target && e.target.closest ? e.target.closest('[' + attr + ']') : null;
+    return el && svg.contains(el) ? el : null;
+  };
+  svg.addEventListener('pointerover', e => {
+    const el = hit(e, 'data-nx-tip');
+    if (el) showLiveTip(String(el.getAttribute('data-nx-tip') || '').slice(0, 300), e.clientX, e.clientY);
+    else hideLiveTip();
+  });
+  svg.addEventListener('pointerleave', hideLiveTip);
+  svg.addEventListener('click', e => {
+    const ask = hit(e, 'data-nx-ask');
+    if (ask){
+      const q = document.getElementById('q');
+      const text = String(ask.getAttribute('data-nx-ask') || '').slice(0, 500);
+      if (q && text){
+        q.value = text;
+        q.dispatchEvent(new Event('input', { bubbles: true }));
+        q.focus();
+        try { q.setSelectionRange(text.length, text.length); } catch {}
+      }
+      hideLiveTip();
+      return;
+    }
+    const tg = hit(e, 'data-nx-toggle');
+    if (tg){
+      const name = String(tg.getAttribute('data-nx-toggle') || '');
+      if (!name) return;
+      let group = [];
+      try { group = Array.from(svg.querySelectorAll('[data-nx-group="' + CSS.escape(name) + '"]')); } catch { group = []; }
+      if (!group.length) return;
+      // 以组当前真实状态为准，而不是猜「点一下应该反着来」
+      const nowHidden = group.some(n => n.classList.contains('nx-hidden'));
+      const show = nowHidden;
+      group.forEach(n => n.classList.toggle('nx-hidden', !show));
+      tg.classList.toggle('nx-on', show);
+      hideLiveTip();
+    }
+  });
+}
+
+function mountSvgBox(box){
+  const svg = box && box.firstElementChild;
+  if (svg && svg.tagName.toLowerCase() === 'svg') svg.classList.add('nova-draw-pending');
+  bindLiveSvg(box);
+  scheduleDrawIn();
+}
+function flushPendingDraw(){
+  const list = Array.from(document.querySelectorAll('svg.nova-draw-pending'));
+  // 一批冒出超过 3 张 = 历史会话回放。几十张图同时生长不是"手绘"，是故障现场。
+  // 只给真正新画的图播动画，回放一律静态呈现。
+  const bulk = list.length > 3;
+  list.forEach(svg => {
+    svg.classList.remove('nova-draw-pending');
+    if (svg.isConnected && !bulk) drawInSvg(svg);
+  });
+}
+function scheduleDrawIn(){
+  clearTimeout(_drawTimer);
+  _drawTimer = setTimeout(flushPendingDraw, 40);
+}
+
+/* ===== 输出即绘制（live paint）=====
+   流式期间每来一个 token，气泡 DOM 都会被重建一次。过去的做法是挂一句
+   「正在绘制图表…」，等收尾再整图播一遍入场动画——那不是画图，是画完之后
+   补拍的动画，用户看得出来。
+
+   这里改成边到边建：
+     1) 容错解析：把半张图补齐闭合标签，先挂上 DOM；
+     2) 已挂的节点**永不重建**，只增量 append，动画因此不会被重置；
+     3) 正在传输的那一条实时改 d，笔尖用 getPointAtLength 跟着末端走；
+     4) 描边时长按线长算，长笔慢、短笔快。
+   上限：token 流不等于笔迹流，一条 500 字符的 d 没传完，后半截谁都画不出来。
+   所以提示词那边要约束「按绘制顺序、每行一个图元」，让 token 自己按笔序落。 */
+const SVGNS = 'http://www.w3.org/2000/svg';
+const PAINT_SEL = 'path,line,polyline,polygon,rect,circle,ellipse,text';
+const PAINT_ATTRS = ['fill','stroke','stroke-width','stroke-linecap','stroke-linejoin',
+  'rx','ry','x','y','width','height','font-size','font-weight','text-anchor',
+  'dominant-baseline','d','r','cx','cy','points','x1','y1','x2','y2','opacity','transform'];
+const _livePainters = new WeakMap();   // root -> Map(svg 序号 -> LiveSvgPaint)
+const _liveRoots = new WeakSet();      // 流式期间真的边画边建过的气泡
+function reducedMotion(){
+  return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
+/* 把半截 SVG 补成合法文档，只补标签闭合，不补属性——
+   属性还没到的图元，本来就该看起来"没画完"。 */
+function closeSvgTags(s){
+  const stack = [];
+  const re = /<(\/?)([a-zA-Z][\w:-]*)([^>]*?)(\/?)>/g;
+  let m;
+  while ((m = re.exec(s))) {
+    const slash = m[1], tag = m[2].toLowerCase(), self = m[4];
+    if (self || tag === 'svg') continue;
+    if (slash) { const i = stack.lastIndexOf(tag); if (i >= 0) stack.length = i; }
+    else stack.push(tag);
+  }
+  let out = s;
+  for (let i = stack.length - 1; i >= 0; i--) out += '</' + stack[i] + '>';
+  return /<\/svg>\s*$/i.test(out) ? out : out + '</svg>';
+}
+
+/* 未完成的 d：丢掉最后一个数值不够的指令段，只画能连起来的部分。
+   这是"画到哪算哪"的关键——不等属性齐，先拿现有骨架走。 */
+function partialD(d){
+  const seg = String(d || '').match(/[MLCQTAHVmlcqhztaz][^MLCQTAHVZmlcqhztaz]*/g);
+  if (!seg || !seg.length) return d;
+  const last = seg[seg.length - 1].trim();
+  if (!last) return d;
+  const cmd = last[0];
+  const nums = last.slice(1).trim().split(/[\s,]+/).filter(Boolean);
+  const need = /^[MLTml]$/.test(cmd) ? 2 : /^[QqSs]$/.test(cmd) ? 4 : /^[Cc]$/.test(cmd) ? 6 : 0;
+  if (!need) return seg.join('');
+  if (nums.length < need) seg.pop();
+  else seg[seg.length - 1] = cmd + nums.slice(0, Math.floor(nums.length / need) * need).join(' ');
+  return seg.join('');
+}
+
+class LiveSvgPaint {
+  constructor(){
+    this.box = document.createElement('div');
+    this.box.className = 'mdsvg mdsvg-live';
+    const svg = document.createElementNS(SVGNS, 'svg');
+    svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    svg.style.width = '100%';
+    this.g = document.createElementNS(SVGNS, 'g');
+    this.g.appendChild(document.createTextNode(''));
+    this.tip = document.createElementNS(SVGNS, 'circle');
+    this.tip.setAttribute('r', '3');
+    this.tip.setAttribute('fill', '#5eead4');
+    this.tip.setAttribute('opacity', '0');
+    svg.appendChild(this.g);
+    svg.appendChild(this.tip);
+    this.box.appendChild(svg);
+    this.svg = svg;
+    this.mounted = [];      // 已 append 的真实节点，永不重建
+    this.raf = null;
+    this.pending = '';
+  }
+
+  _stroke(el){
+    if (reducedMotion()) return;
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'text') {
+      el.style.opacity = '0';
+      el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, fill: 'both', easing: 'ease-out' });
+      return;
+    }
+    const stroke = String(el.getAttribute('stroke') || '').toLowerCase();
+    if (!stroke || stroke === 'none' || el.hasAttribute('stroke-dasharray')) return;
+    let len = 0;
+    try { len = el.getTotalLength ? el.getTotalLength() : 0; } catch { len = 0; }
+    if (!len || !isFinite(len)) return;
+    const dash = len + ' ' + len;
+    el.animate(
+      [{ strokeDasharray: dash, strokeDashoffset: len }, { strokeDasharray: dash, strokeDashoffset: 0 }],
+      { duration: Math.max(200, Math.min(760, len * 2.8)), fill: 'both', easing: 'cubic-bezier(.4,.1,.25,1)' }
+    );
+  }
+
+  /* 已挂载节点只同步增量，绝不重建；isLive 的那条用半截 d 顶着画 */
+  _sync(el, src, isLive){
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'path') {
+      const raw = src.getAttribute('d') || '';
+      const d = isLive ? partialD(raw) : raw;
+      if (d && el.getAttribute('d') !== d) {
+        el.setAttribute('d', d);
+        if (isLive) this._moveTip(el);
+      }
+    } else if (tag === 'text') {
+      const t = src.textContent || '';
+      if (el.textContent !== t) el.textContent = t;
+    }
+    // rect/circle 的属性极短，一次就到齐，直接保持同步即可
+  }
+
+  _moveTip(el){
+    try {
+      const p = el.getPointAtLength(el.getTotalLength());
+      this.tip.setAttribute('cx', p.x);
+      this.tip.setAttribute('cy', p.y);
+      this.tip.setAttribute('opacity', '1');
+      // 把真图笔尖的屏幕坐标广播出去：助手的画笔直接钉在这里逐笔跟着画，
+      // 而不是在她自己那块假画板上比划。坐标由真图 SVG 的 CTM 换算，天然对齐滚动/缩放。
+      try {
+        const m = this.tip.getScreenCTM();
+        if (m) {
+          const s = new DOMPoint(p.x, p.y).matrixTransform(m);
+          window.dispatchEvent(new CustomEvent('nova-assistant-draw-tip', {
+            detail: { x: s.x, y: s.y, box: this.box }
+          }));
+        }
+      } catch {}
+    } catch { this.tip.setAttribute('opacity', '0'); }
+  }
+
+  /* 气泡每次 innerHTML 重写，box 会被摘下来；这里负责重新挂回去 */
+  attach(parent){
+    this.host = parent;
+    if (this.mounted.length && this.box.parentElement !== parent) parent.appendChild(this.box);
+  }
+
+  feed(text){
+    this.pending = text;
+    if (this.raf) return;
+    this.raf = requestAnimationFrame(() => { this.raf = null; this._paint(this.pending); });
+  }
+
+  _paint(text){
+    const src = String(text || '').trim();
+    if (!/^```?svg|<svg[\s>]/i.test(src) && !/<svg[\s>]/i.test(src)) return;
+    const at = src.indexOf('<svg');
+    if (at < 0) return;
+    // 复用既有白名单：script/foreignObject/on* 等照样被剔除，边画边建不降低安全性
+    const clean = sanitizeSvg(closeSvgTags(src.slice(at)));
+    const srcSvg = clean && clean.firstElementChild;
+    if (!srcSvg) return;
+
+    const vb = srcSvg.getAttribute('viewBox');
+    if (vb && this.svg.getAttribute('viewBox') !== vb) {
+      this.svg.setAttribute('viewBox', vb);
+      const w = parseFloat(String(vb).trim().split(/[\s,]+/)[2] || '0');
+      if (w > 0) this.box.style.maxWidth = Math.round(Math.max(320, Math.min(w, 900))) + 'px';
+    }
+
+    const targets = Array.from(srcSvg.querySelectorAll(PAINT_SEL));
+    if (!targets.length) return;
+    const liveIdx = targets.length - 1;   // 最后一条 = 正在传输
+
+    for (let i = 0; i < targets.length; i++) {
+      const el = targets[i];
+      if (i < this.mounted.length) {
+        this._sync(this.mounted[i], el, i === liveIdx);
+        continue;
+      }
+      const node = document.importNode(el, true);
+      for (const a of Array.from(node.attributes)) {
+        if (!PAINT_ATTRS.includes(a.name.toLowerCase())) node.removeAttribute(a.name);
+      }
+      this.g.appendChild(node);
+      this.mounted.push(node);
+      this._stroke(node);
+    }
+
+    if (!reducedMotion()) this._moveTip(this.mounted[liveIdx]);
+    // 第一笔落下时图才出现，空 box 不占版面
+    const first = this.box.parentElement !== this.host;
+    if (this.host && first) this.host.appendChild(this.box);
+    // 图真正开始画了，通知桌面助手小人跑进这条消息里陪着画
+    if (first) emitDrawStart(this.host);
+  }
+}
+
+/* ===== 助手动画跑进对话框作画 =====
+   回复仍由 Nova 主模型走正常对话流；图由 LiveSvgPaint 逐笔绘出。
+   这里只在「图开始落笔 / 本轮绘制结束」时广播事件，桌面助手据此把小人送进
+   这条消息里陪着画、画完再撤——对话内容归 Nova，动画归助手，互不串台。 */
+function emitDrawStart(hostBox){
+  try{
+    const msg = hostBox && hostBox.closest ? hostBox.closest('.msg.asst') : null;
+    window.dispatchEvent(new CustomEvent('nova-assistant-draw-start',{detail:{msg,box:hostBox}}));
+  }catch{}
+}
+function emitDrawEnd(){
+  try{ window.dispatchEvent(new CustomEvent('nova-assistant-draw-end')); }catch{}
+}
+
+function enhanceMdDom(root, alreadyPainted){
+  if (!root || !root.querySelectorAll) return 0;
+  let svgIdx = -1;
   root.querySelectorAll('pre > code').forEach(code => {
     if (!/\blanguage-(svg|svgxml)\b/.test(code.className || '')) return;
-    const box = sanitizeSvg(code.textContent || '');
+    svgIdx++;
+    const src = code.textContent || '';
     const pre = code.parentElement;
-    if (box && pre && pre.parentElement) pre.replaceWith(box);
+    if (!pre || !pre.parentElement) return;
+    if (LIVE_STREAM) {
+      // 边到边建：同一个围栏复用同一个 painter，已画的节点一个都不重建
+      let map = _livePainters.get(root);
+      if (!map) { map = new Map(); _livePainters.set(root, map); }
+      let painter = map.get(svgIdx);
+      if (!painter) { painter = new LiveSvgPaint(); map.set(svgIdx, painter); }
+      try {
+        painter.feed(src);
+        if (painter.mounted.length && !painter.box.isConnected) pre.replaceWith(painter.box);
+        _liveRoots.add(root);
+        return;
+      } catch (err) {
+        console.warn('[live-svg] 边画边建失败，退回占位', err);
+      }
+      // 兜底仍然保留：画不动就挂占位，绝不把渲染搞挂
+      // 流式传输中绝不建真图：每来一个 token 都会重建 DOM，图就变成
+      // 「代码闪一下 → 整张图蹦出来 → 被打断重画」的死循环，怎么调时序都不对。
+      // 先挂一句占位，等收尾渲染一次性出图 + 立刻开画。
+      const ph = document.createElement('div');
+      ph.className = 'mdsvg-wait';
+      ph.style.cssText = 'color:#94a3b8;font-style:italic;font-size:12px;padding:6px 0';
+      ph.textContent = '正在绘制图表…';
+      pre.replaceWith(ph);
+      // 兜底：万一这轮没走到收尾渲染（中断、异常），2.5s 后自己把图挂上
+      setTimeout(() => {
+        if (!ph.isConnected) return;
+        const late = sanitizeSvg(src);
+        if (!late) return;
+        ph.replaceWith(late);
+        mountSvgBox(late);
+      }, 2500);
+      return;
+    }
+    const box = sanitizeSvg(src);
+    if (box) {
+      pre.replaceWith(box);
+      // 流式期间已经边画边建过：收尾直接定格，绝不重播一遍入场动画
+      if (alreadyPainted || _liveRoots.has(root)) {
+        const s = box.firstElementChild;
+        if (s) s.classList.remove('nova-draw-pending');
+      } else mountSvgBox(box);
+    }
   });
+  return svgIdx + 1;
 }
 
 /* ===== Markdown 渲染（整段解析：流结束 / 历史回放） ===== */
@@ -656,6 +1091,7 @@ function ensureMarkdownRenderer(){
 
 export function renderMarkdown(el, srcOpt){
   if(!el) return;
+  LIVE_STREAM = false;
   ensureMarkdownRenderer();
   if(!window.marked) return;
   // 已经做过增量渲染时，textContent 是「渲染后的纯文本」，再 parse 会丢掉全部语法，
@@ -673,7 +1109,8 @@ export function renderMarkdown(el, srcOpt){
   // 防御：再次整体转义残留的 <script> / on* 事件（marked + renderer.html 已拦截原始 HTML，双保险）
   const wrap = document.createElement("div");
   wrap.innerHTML = html;
-  enhanceMdDom(wrap);   // ```svg 围栏 → 真图（必须在 hljs 之前，替换掉就不再是 code）
+  const alreadyPainted = _liveRoots.has(el);   // 流式期间边画边建过 → 收尾不重播动画
+  enhanceMdDom(wrap, alreadyPainted);   // ```svg 围栏 → 真图（必须在 hljs 之前，替换掉就不再是 code）
   // 视频链接 → 原生播放器（mp4/webm/ogg/mov）
   wrap.querySelectorAll("a").forEach(a => {
     const href = (a.getAttribute("href") || "").trim();
@@ -793,6 +1230,7 @@ export function endRun(ok,m){
   state.cur=null;
   state.running=false;els.send.innerHTML='➤';setStat('已连接','live');
   state.multiMode=false;state.openBubbles={};
+  emitDrawEnd();   // 本轮绘制收尾：小人画完撤回右下角
 }
 
 /* ===== 发送 ===== */
@@ -881,6 +1319,14 @@ function clearPendingImages(){
   }
 
 export async function submit(){
+  // 桌面助手：只有「光喊名字不带内容」才是撒娇互动；带内容的提问一律走 Nova
+  // 主模型（包含 @助手 前缀），图由主对话绘制引擎出，动画小人跑进去陪画。
+  const _raw=els.input.value.trim();
+  const _at=_raw.match(/^@(?:助手|她|nova|小娜|助理)[:：]?\s*$/i);
+  if(_at && window.novaAssistant && window.novaAssistant.available){
+    els.input.value=''; try{autoGrow()}catch(e){}
+    window.novaAssistant.speak('我在呢，你说，我看着 Nova 画～'); return;
+  }
   if(state.running){sendStop();return;}
   const q=els.input.value.trim();
   const hasImg=state.pendingImages.length>0;

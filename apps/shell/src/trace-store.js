@@ -104,26 +104,44 @@ function readTrace(dataDir, convId, runId) {
 }
 
 function listTraces(dataDir, convId) {
-  const dir = path.dirname(tracePath(dataDir, convId, 'x'));
-  try {
-    return fs.readdirSync(dir)
-      .filter((f) => f.endsWith('.json'))
-      .map((f) => {
-        const full = path.join(dir, f);
-        let head = {};
-        try { head = JSON.parse(fs.readFileSync(full, 'utf8')); } catch {}
-        return {
-          runId: head.runId || f.replace(/\.json$/, ''),
-          startedAt: head.startedAt || null,
-          endedAt: head.endedAt || null,
-          tools: (head.tools || []).length,
-          model: head.model || null,
-          prompt: head.prompt || '',
-          size: fs.statSync(full).size,
-        };
-      })
-      .sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
-  } catch { return []; }
+  // 注意：不能拿 tracePath 反推目录 —— convId 为空时它会落到 traces/unknown/，
+  // 而真实轨迹是按会话分目录存的，于是 /api/traces 永远返回空数组（实测踩到的就是这）。
+  const root = path.join(dataDir, 'traces');
+  let dirs;
+  if (convId) {
+    dirs = [path.dirname(tracePath(dataDir, convId, 'x'))];
+  } else {
+    try {
+      dirs = fs.readdirSync(root)
+        .map((d) => path.join(root, d))
+        .filter((d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } });
+    } catch { return []; }
+  }
+  const rows = [];
+  for (const dir of dirs) {
+    let files = [];
+    try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.json')); } catch { continue; }
+    for (const f of files) {
+      const full = path.join(dir, f);
+      let head = {};
+      try { head = JSON.parse(fs.readFileSync(full, 'utf8')); } catch {}
+      let size = 0;
+      try { size = fs.statSync(full).size; } catch {}
+      rows.push({
+        convId: head.convId || path.basename(dir),
+        runId: head.runId || f.replace(/\.json$/, ''),
+        startedAt: head.startedAt || null,
+        endedAt: head.endedAt || null,
+        tools: (head.tools || []).length,
+        model: head.model || null,
+        prompt: head.prompt || '',
+        usage: head.usage || null,
+        verdict: head.verdict || null,
+        size,
+      });
+    }
+  }
+  return rows.sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
 }
 
 module.exports = {

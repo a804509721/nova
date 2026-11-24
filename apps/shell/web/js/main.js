@@ -14,10 +14,13 @@ import { initTasks } from './views/tasks.js';
 import { initMemory, loadMemory } from './views/memory.js';
 import { bindTerm, closeTermOverlay } from './views/terminal.js';
 import { initApps } from './views/apps.js';
+import { initAssistant } from './assistant.js';
 import { initLang, setLang, getLang, applyI18n } from './i18n.js';
 import { renderShelf } from './views/library.js';
 import { initSkillsView, loadMcpView, bindMemoryBack } from './views/extensions.js';
 import { openPairing } from './views/pair.js';
+import './views/replay.js';   // 过程胶片：自带浮动入口，副作用导入
+
 
 /* Android 手机返回键：逐级返回 */
 function handleBack(){
@@ -160,6 +163,7 @@ function init(){
   bindTerm();
   bindDock(); // 运行面板：宽屏默认打开，窄屏默认收起（见 rundock.js）
   initApps();
+  initAssistant();  // 桌面助手：立绘 + 气泡 + 表情
   // 设置视图关闭 → 回聊天
   window.closeFuncDrawer=()=>switchView('Chat');
   initTasks();
@@ -173,6 +177,10 @@ function init(){
   loadSkills();
   loadHermesSkills();
   connect();
+  // 桌面助手请求打开功能视图（解耦事件桥）
+  window.addEventListener('nova-assistant-open',function(e){
+    try{ switchView(e.detail.view); }catch(err){ console.warn('[assistant] open view failed',err); }
+  });
 }
 
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);
