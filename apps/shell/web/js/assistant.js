@@ -8,11 +8,22 @@
 import { state } from './state.js';
 
 const IMG = '/assets/assistant/idle.webp';
-/* 真动作素材：不是 CSS 变换，是逐帧动画（透明动态 WebP），播完切回静态站姿 */
+/* 真动作素材 v5：全身立绘出片 → 透明动态 WebP
+ * 体积控制：素材按「人物身高 480px」定（显示容器 176x240，2x DPR）；
+ *   各动作宽高比不同（站姿 0.39 / 张开双臂 0.71），所以按统一高度缩放、各自裁剪，
+ *   不能用统一裁剪框——否则窄动作一半像素是透明留白白烧流量
+ * 加载策略：idle 是静态图（首屏立刻出），其余动作按需加载 + 空闲时偷偷预热，绝不阻塞首屏
+ */
 const VID_ACT = {
   stretch: { src:'/assets/assistant/stretch.webp', lines:['啊——伸个懒腰…','坐久了腰有点酸。','唔…舒服多了。'] },
   doze:    { src:'/assets/assistant/doze.webp',    lines:['Zzz…','（一点一点往下点）','唔…我没睡着，我醒着呢。'] },
   wave:    { src:'/assets/assistant/wave.webp',    lines:[] },   // 鼠标靠近时打招呼，只动手不说话
+  think:   { src:'/assets/assistant/think.webp',   lines:['嗯…让我想想。','这里好像有点问题。','等一下，我在琢磨。'] },
+  happy:   { src:'/assets/assistant/happy.webp',   lines:['耶！','心情好～','今天真顺利。'] },
+  pat:     { src:'/assets/assistant/pat.webp',     lines:['唔…再摸一下也行。','嘿嘿，舒服。'] },
+  angry:   { src:'/assets/assistant/angry.webp',   lines:['哼！不理你了。','生气中，别惹我。','你再说一遍试试？'] },
+  shy:     { src:'/assets/assistant/shy.webp',     lines:['别、别看我…','脸好烫…','讨厌啦。'] },
+  spin:    { src:'/assets/assistant/spin.webp',    lines:['转一圈～','看我裙子飞起来没。'] },
   fist:    { src:'/assets/assistant/fist.webp',    lines:['一套军体拳，活动活动筋骨。','哼，练练。','别惹我，我会打拳。'] },
 };
 const POS_KEY = 'nova.assistant.pos';
@@ -28,25 +39,30 @@ const POKES = [
 
 /* 待机小动作：没事干的时候自己动，不是一张图永远上下飘
  * 真动作（stretch/doze/fist，逐帧素材）权重最高，CSS 微动在全身像上不明显，降权 */
-const ACT_DUR = { 'glance-l':1500, 'glance-r':1500, stretch:5300, doze:5300, fist:5300, wave:5300, sway:2800, tilt:2000, peek:2200, bounce:900, shiver:900 };
+const ACT_DUR = {
+  'glance-l':1500, 'glance-r':1500,
+  stretch:4600, doze:4600, wave:3600, think:3600, happy:3600,
+  pat:3600, angry:3600, shy:3600, spin:4200, fist:5300,
+  sway:2800, tilt:2000, peek:2200, bounce:900, shiver:900,
+};
 
 /* ===== 性格：不同性格解锁不同动作和骚话 ===== */
 const PERSONAS = {
   sweet: { label:'乖巧', hint:'听话、软软的',
-    acts:{ stretch:5, doze:4, 'glance-l':3, 'glance-r':3, sway:2, tilt:2 },
+    acts:{ happy:4, stretch:3, shy:3, think:2, wave:3, 'glance-l':2, 'glance-r':2, sway:2 },
     say:{ smash:[], steal:[], fist:['我会一点点。'] } },
   brat:  { label:'捣蛋', hint:'砸东西、抢鼠标',
-    acts:{ fist:4, stretch:3, doze:2, tilt:2, bounce:2, 'glance-l':2 },
+    acts:{ angry:3, happy:3, spin:3, fist:3, stretch:2, doze:2, tilt:2 },
     say:{ smash:['哎呀，手滑了。','这个按钮看着就想砸。','碎了？没关系，我修好了。','咣——哦豁。'],
           steal:['鼠标我拿走了～','借用一下。','别动，这是我的了。','你的鼠标归我了。'],
           fist:['看好了，军体拳第一套！','谁不服？'] } },
   chuni: { label:'中二', hint:'念羞耻台词',
-    acts:{ fist:5, stretch:3, tilt:3, 'glance-l':2, 'glance-r':2, sway:2 },
+    acts:{ fist:4, think:3, spin:3, angry:2, 'glance-l':2, 'glance-r':2, sway:2 },
     say:{ smash:['破碎吧，虚妄之物！','这一击，斩断因果。'],
           steal:['我的领域，不容侵犯。','退下。'],
           fist:['封印……解开了。','这具身体的极限，又近了一步。'] } },
   lazy:  { label:'摸鱼', hint:'能躺绝不站',
-    acts:{ doze:9, stretch:4, sway:2, tilt:2 },
+    acts:{ doze:8, stretch:4, shy:2, sway:2, tilt:2 },
     say:{ smash:[], steal:[], fist:['……好累，不想动。'] } },
 };
 const PERSONA_KEY = 'nova.assistant.persona';
@@ -151,11 +167,64 @@ function sayOf(kind){
 function canIdle(){
   return !!root && !chatGhost && !busy && !menuOpen && !root.classList.contains('na-away');
 }
-function setBody(src, isVid){
-  if(!root||!imgEl) return;
-  if(isVid) root.classList.add('has-vid'); else root.classList.remove('has-vid');
-  if(src && imgEl.getAttribute('src')!==src) imgEl.src=src;
+/* 素材加载状态：requested=已发起请求，ready=已确认可渲染
+   两个分开是因为「发起请求」不等于「能立刻显示」——首帧还没下载完就切 src，
+   浏览器会先闪一下旧图。 */
+const requested = new Set();
+const ready = new Set(['/assets/assistant/idle.webp']);
+let preloadQueue = Object.keys(VID_ACT);
+function lazyPreload(){
+  const next = ()=>{
+    if(!preloadQueue.length) return;
+    const name = preloadQueue.shift();
+    const v = VID_ACT[name];
+    if(!v || requested.has(v.src)){ next(); return; }
+    requested.add(v.src);
+    const im = new Image();
+    im.onload = ()=>{ ready.add(v.src); setTimeout(next, 900); };
+    im.onerror = ()=>{ ready.add(v.src); setTimeout(next, 900); };
+    im.src = v.src;
+  };
+  /* 首屏别抢带宽：等页面彻底静下来（load + 6 秒）再开始，
+     之后每 900ms 预热门一个动作 —— 10 个动作约 9 秒铺完，
+     这期间用户多半还在看首屏，等真播动作时早已就绪。 */
+  const kick = ()=>{
+    const go = ()=>setTimeout(next, 6000);
+    if(document.readyState==='complete') go();
+    else window.addEventListener('load', go, {once:true});
+  };
+  if(window.requestIdleCallback) requestIdleCallback(kick, {timeout:9000}); else kick();
 }
+
+/* 真动作要播了才立刻加载（用户点了立刻响应，不等预热队列） */
+function ensureAct(name){
+  const v = VID_ACT[name];
+  if(!v || requested.has(v.src)) return;
+  requested.add(v.src);
+  const im = new Image();
+  im.onload = ()=>{ ready.add(v.src); };
+  im.onerror = ()=>{ ready.add(v.src); };
+  im.src = v.src;
+}
+
+/* 已确认可用的素材地址。首帧播放时若还没下载完，
+   直接换 src 会先闪一下旧图/空白，所以先等 onload。
+   等待期间画面保持原样（idle 站姿），加载完再切——最多等一两百毫秒，无感。 */
+function setBody(src, isVid){
+  if(!root||!imgEl||!src) return;
+  const apply=()=>{
+    if(!root||!imgEl) return;
+    if(isVid) root.classList.add('has-vid'); else root.classList.remove('has-vid');
+    if(imgEl.getAttribute('src')!==src) imgEl.src=src;
+  };
+  if(ready.has(src)){ apply(); return; }
+  const im=new Image();
+  im.onload=()=>{ ready.add(src); apply(); };
+  im.onerror=()=>{ ready.add(src); apply(); };   // 加载失败也别卡住
+  im.src=src;
+}
+
+/* 空闲时逐个预热真动作素材：不抢首屏带宽，用 requestIdleCallback 卡在浏览器空档 */
 function clearAct(){
   if(actEndTimer){ clearTimeout(actEndTimer); actEndTimer=null; }
   if(!root){ actClass=null; return; }
@@ -169,6 +238,7 @@ function playAct(name, dur){
   root.classList.add(actClass);
   const v=VID_ACT[name];
   if(v){
+    ensureAct(name);          // 立即加载这一个，不等预热队列
     setBody(v.src, true);
     if(v.lines && v.lines.length && Math.random()<0.34) setTimeout(()=>{ if(actClass==='act-'+name && canIdle()) speak(pick(v.lines)); }, 800);
   }
@@ -184,6 +254,14 @@ function scheduleAct(){
     // 捣蛋性格：闲着太久就来点坏事（砸东西 / 抢鼠标），而不是干站着
     if(persona==='brat' && Date.now()-lastInteract>26000 && !typingNow() && Math.random()<0.4){
       if(Math.random()<0.55) doSmash(); else doSteal();
+      scheduleAct();
+      return;
+    }
+    // 闲着太久：不播素材，就在原地挪两步、看看左右（更生活化，也不费流量）
+    if(Date.now()-lastInteract > 45000 && Math.random()<0.35){
+      root.classList.add('na-linger');
+      setTimeout(()=>{ if(root) root.classList.remove('na-linger'); }, 3700);
+      if(Math.random()<0.5) setTimeout(()=>{ if(canIdle()) speak(pick(['……','（踮脚看窗外）','好像有点安静。'])); }, 1400);
       scheduleAct();
       return;
     }
@@ -336,8 +414,9 @@ function build(){
   const avatar=document.getElementById('naAvatar');
 
   imgEl.onerror=()=>{ imgEl.style.opacity='0.25'; };
-  // 预热动作素材，免得头一次播动作时白闪一下
-  Object.values(VID_ACT).forEach(v=>{ const p=new Image(); p.src=v.src; });
+  /* 素材按需加载：不再一次性预载 10 个动作（那样首屏要拉 10MB）
+     首屏只要 idle 静态图；其余动作等页面空了再逐个偷偷预热 */
+  lazyPreload();
 
   // 拖动：按下头像启动，>5px 算拖动，否则算「点她」；长按 = 摸头
   let dragging=false, moved=false, sx=0, sy=0, ox=0, oy=0;
@@ -358,6 +437,10 @@ function build(){
     patTimer=setTimeout(()=>{
       if(!dragging || moved) return;
       setMood('shy');
+      root.classList.add('na-patted');
+      setTimeout(()=>{ if(root) root.classList.remove('na-patted'); }, 1100);
+      // 有 pat 素材就播真动作，没有就退回纯 CSS
+      if(VID_ACT.pat) playAct('pat', ACT_DUR.pat);
       speak(pick(['摸头会长不高的…','唔…轻一点。','别摸啦，头发乱掉了。','嘿嘿，再摸一下也行。']));
       patTimer=null;
     }, 800);
@@ -368,10 +451,13 @@ function build(){
     if(Math.abs(dx)+Math.abs(dy)>5){
       moved=true;
       if(patTimer){ clearTimeout(patTimer); patTimer=null; }
+      // 跟手倾斜：被拎着甩的角度，最多 14 度
+      const tilt=Math.max(-14, Math.min(14, dx*0.28));
+      root.style.setProperty('--tilt', tilt.toFixed(1)+'deg');
       if(Date.now()-lastDragTalk>60000){
         lastDragTalk=Date.now();
         setMood('surprise');
-        speak(pick(['哎哎哎，别拽我～','放我下来！','要搬我去哪儿呀？']));
+        speak(pick(['哎哎哎，别拽我～','放我下来！','要搬我去哪儿呀？','晕了晕了…']));
       }
     }
     root.style.left=Math.max(0,Math.min(window.innerWidth-70,ox+dx))+'px';
@@ -382,12 +468,21 @@ function build(){
     dragging=false; root.classList.remove('na-dragging');
     if(patTimer){ clearTimeout(patTimer); patTimer=null; }
     if(moved){
+      // 松手：角度回正 + 落地弹跳
+      root.style.setProperty('--tilt','0deg');
+      root.classList.add('na-landing');
+      setTimeout(()=>{ if(root) root.classList.remove('na-landing'); }, 660);
       // 松手贴边：就近吸附左右，别停在屏幕中间挡事
-      const w=root.getBoundingClientRect().width||110;
+      const w=root.getBoundingClientRect().width||150;
       const curX=parseFloat(root.style.left)||0;
       const snapX = curX + w/2 < window.innerWidth/2 ? 18 : Math.max(18, window.innerWidth - w - 18);
+      // 落到屏幕边上 → 探头偷看你一眼（靠左就往右探，靠右就往左探）
+      const atLeft = snapX <= 20;
+      root.style.setProperty('--peek', atLeft ? '1' : '-1');
       root.style.transition='left .28s cubic-bezier(.2,.8,.3,1)';
       root.style.left=snapX+'px';
+      root.classList.add('na-peek-edge');
+      setTimeout(()=>{ if(root) root.classList.remove('na-peek-edge'); }, 2500);
       setTimeout(()=>{ if(root) root.style.transition=''; }, 320);
       try{ localStorage.setItem(POS_KEY, JSON.stringify({x:snapX,y:parseFloat(root.style.top)||0})); }catch{}
       markInteract();
@@ -398,7 +493,13 @@ function build(){
   });
 
   // 双击 / 右键 = 小菜单
-  avatar.addEventListener('dblclick', e=>{ e.preventDefault(); openMenu(); });
+  avatar.addEventListener('dblclick', e=>{
+    e.preventDefault();
+    // 双击先转个圈（可爱反馈），再开菜单
+    root.classList.add('na-spin');
+    setTimeout(()=>{ if(root) root.classList.remove('na-spin'); }, 840);
+    setTimeout(openMenu, 420);
+  });
   avatar.addEventListener('contextmenu', e=>{ e.preventDefault(); e.stopPropagation(); openMenu(); });
   // 悬停：鼠标靠过来就抬手打个招呼（限流，别划过去一次就挥一次）
   avatar.addEventListener('pointerenter', ()=>{
@@ -868,8 +969,11 @@ export function initAssistant(){
   // 视线跟随 + 待机动作
   window.addEventListener('pointermove', trackPointer, {passive:true});
   scheduleAct();
-  // 一进页面先挥手 + 冒一句话：让人一眼看到她是活的，而不是等随机动作
-  setTimeout(()=>{ if(canIdle()){ playAct('wave', 5300); speak('我在这儿～'); } }, 2200);
+  /* 一进页面：只说话，不播动作。
+     原来这里会 playAct('wave') —— wave 素材 514KB，等于首屏硬拉半个 MB。
+     挥手留给「鼠标真的靠近」时触发（pointerenter 已有节流逻辑），
+     那时素材多半已被预热好了，体验反而更自然。 */
+  setTimeout(()=>{ if(canIdle()) speak('我在这儿～'); }, 2200);
   // 调试：?naact=stretch|doze|wave|fist 直接锁定该动作；?nado=smash|steal 直接使个坏
   try{
     const q=new URLSearchParams(location.search);
@@ -891,7 +995,7 @@ export function initAssistant(){
   window.novaAssistant={
     ask, speak, available:true, name:'Nova 助手',
     menu:openMenu,
-    act:()=>{ const a=wPick(IDLE_ACTS); playAct(a.n,a.d); },
+    act:()=>{ const a=wPick(actsOf()); playAct(a.n,a.d); },
     chatter:setChatter,
   };
   setTimeout(()=>{

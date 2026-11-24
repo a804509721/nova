@@ -436,3 +436,158 @@ body.na-slow .na-shard { animation-duration: 4s !important; }
 body.na-slow .na-smash-wave { animation-duration: 2s !important; }
 /* 冲击波贴着气泡形状走，别做成大圆盘 */
 .na-smash-wave { border-width: 1.5px; border-color: rgba(255,255,255,.7); border-radius: 50%; }
+
+/* ===== 助手 v5：放大 + 清晰 + 真物理感 =====
+   覆盖 v4 的尺寸与动效。追加在 assistant.css 末尾即可。
+
+   清晰度关键（实测数据）：
+     容器 150x240，人物 bbox 比例 0.406
+     → object-fit:contain 后人物实际显示宽 240*0.406 ≈ 97px
+     → 素材 200px 宽 = 2.06x 冗余，2x DPR 下锐利
+     旧版：容器 104x138，素材 104x150 → 1.0x，且人物比例被压扁 27% → 糊
+
+   注意：v4 的 .na-avatar img 有 na-float 无限动画，
+   放大后这个浮动幅度（7px）在 240 高的图上显得过大，一并收敛。
+*/
+
+/* ---- 尺寸：104x138 → 176x240 ----
+   为什么宽度是 176 而不是 150：
+     各动作宽高比差异极大（idle 0.399 / 张开双臂的 stretch 0.706）
+     object-fit:contain 受容器宽高比限制，容器 150x240 (0.625) 时
+     stretch 会被宽度卡住，身高只剩 213px，比 idle 的 240 矮 27px
+     → 切换动作瞬间人物「缩一下」，非常明显
+     容器至少 176x240 (0.733 > 0.706)，所有动作才能都撑到 240 高 = 身高基准统一
+*/
+.na-root { gap: 8px; }
+.na-avatar {
+  width: 176px;
+  height: 240px;
+}
+.na-avatar img {
+  animation: na-float-v5 4.2s ease-in-out infinite;
+  filter: drop-shadow(0 10px 18px rgba(0, 0, 0, .34));
+}
+@keyframes na-float-v5 {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-4px); }
+}
+/* 光晕跟着变大，否则像踩在一个小点上 */
+.na-halo {
+  width: 108px; height: 22px;
+  margin-left: -54px;
+  bottom: 6px;
+}
+/* 状态点放大并挪到头顶右侧，别压在脸上 */
+.na-dot {
+  top: 4px; right: 16px;
+  width: 12px; height: 12px;
+}
+
+/* 气泡：跟着放大，字号上调（大屏下 13px 配 150px 立绘会显得太小） */
+.na-bubble {
+  max-width: 268px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  padding: 11px 15px;
+}
+
+/* ---- 拖拽：跟手倾斜 + 悬空摆动 ---- */
+.na-root.na-dragging .na-avatar {
+  cursor: grabbing;
+  transform: scale(1.05) rotate(var(--tilt, 0deg));
+  transition: transform .07s linear;
+}
+.na-root.na-dragging .na-avatar img {
+  animation: na-dangle .85s ease-in-out infinite;
+  filter: drop-shadow(0 22px 30px rgba(0, 0, 0, .45));
+}
+@keyframes na-dangle {
+  0%, 100% { transform: rotate(-2.6deg) translateY(0); }
+  50%      { transform: rotate(2.6deg) translateY(4px); }
+}
+
+/* ---- 松手落地：Q 弹压缩回弹 ---- */
+.na-root.na-landing .na-avatar { animation: na-land .64s cubic-bezier(.22,.9,.26,1); }
+@keyframes na-land {
+  0%   { transform: translateY(-16px) scaleY(1.08) scaleX(.94); }
+  36%  { transform: translateY(0) scaleY(.90) scaleX(1.09); }
+  62%  { transform: translateY(-5px) scaleY(1.03) scaleX(.98); }
+  84%  { transform: translateY(0) scaleY(.98) scaleX(1.01); }
+  100% { transform: translateY(0) scaleY(1) scaleX(1); }
+}
+
+/* ---- 双击转圈 ---- */
+.na-root.na-spin .na-avatar { animation: na-spin360 .84s cubic-bezier(.4,0,.22,1); }
+@keyframes na-spin360 {
+  0%   { transform: rotate(0deg) scale(1); }
+  48%  { transform: rotate(186deg) scale(.90); }
+  100% { transform: rotate(360deg) scale(1); }
+}
+
+/* ---- 摸头：缩脖子 + 泛红 ---- */
+.na-root.na-patted .na-avatar { animation: na-patted 1.1s ease-in-out; }
+.na-root.na-patted .na-avatar img {
+  filter: drop-shadow(0 8px 18px rgba(255, 135, 180, .6)) saturate(1.18) brightness(1.04);
+}
+@keyframes na-patted {
+  0%, 100% { transform: translateY(0) scale(1); }
+  28%      { transform: translateY(5px) scale(.962); }
+  66%      { transform: translateY(2px) scale(.982); }
+}
+
+/* ---- 空闲踱步：原地挪两步 ---- */
+.na-root.na-linger .na-avatar { animation: na-linger 3.7s ease-in-out; }
+@keyframes na-linger {
+  0%, 100% { transform: translateX(0) rotate(0deg); }
+  20%      { transform: translateX(-7px) rotate(-1.6deg); }
+  48%      { transform: translateX(6px) rotate(1.6deg); }
+  74%      { transform: translateX(-3px) rotate(-.7deg); }
+}
+
+/* ---- 说话律动：身体随吐字轻微起伏 ---- */
+.na-root.na-talking .na-avatar { animation: na-body-talk .18s ease-in-out infinite; }
+@keyframes na-body-talk {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  50%      { transform: translateY(-2px) scaleY(.994); }
+}
+
+/* ---- 贴边探头：靠哪边往另一边探 ---- */
+.na-root.na-peek-edge .na-avatar { animation: na-peek-edge 2.4s ease-in-out; }
+@keyframes na-peek-edge {
+  0%, 100% { transform: translateX(0) rotate(0deg); }
+  38%      { transform: translateX(calc(var(--peek, 1) * 16px)) rotate(calc(var(--peek, 1) * 2.4deg)); }
+  70%      { transform: translateX(calc(var(--peek, 1) * 8px)) rotate(calc(var(--peek, 1) * 1deg)); }
+}
+
+/* ---- 真动作素材播放时：停掉漂浮，避免和素材本身动作打架 ---- */
+.na-root.has-vid .na-avatar img {
+  animation: none !important;
+  image-rendering: -webkit-optimize-contrast;
+}
+
+/* ---- 小屏收一档（放大后在笔记本/小窗口里别太占地方） ---- */
+@media (max-width: 1100px) {
+  .na-avatar { width: 150px; height: 205px; }
+  .na-halo { width: 92px; height: 19px; margin-left: -46px; }
+  .na-bubble { max-width: 236px; font-size: 13px; }
+}
+@media (max-width: 760px) {
+  .na-avatar { width: 128px; height: 173px; }
+  .na-halo { width: 78px; height: 16px; margin-left: -39px; }
+  .na-bubble { max-width: 196px; font-size: 12.5px; }
+  .na-dot { top: 2px; right: 12px; width: 10px; height: 10px; }
+}
+
+/* ---- 尊重系统「减少动效」 ---- */
+@media (prefers-reduced-motion: reduce) {
+  .na-avatar img { animation: none !important; }
+  .na-root.na-dragging .na-avatar,
+  .na-root.na-landing .na-avatar,
+  .na-root.na-spin .na-avatar,
+  .na-root.na-patted .na-avatar,
+  .na-root.na-linger .na-avatar,
+  .na-root.na-peek-edge .na-avatar,
+  .na-root.na-talking .na-avatar {
+    animation: none !important;
+  }
+}
