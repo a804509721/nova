@@ -246,6 +246,11 @@ function setBody(src, isVid){
     if(!root||!imgEl) return;
     if(isVid) root.classList.add('has-vid'); else root.classList.remove('has-vid');
     if(imgEl.getAttribute('src')!==src) imgEl.src=src;
+    // WebGL 形变层：视频动作让位给 img，静态待机回到形变画布
+    if(window.__naRig){
+      window.__naRig.setVisible(!isVid);
+      imgEl.style.visibility = isVid ? '' : 'hidden';
+    }
   };
   if(ready.has(src)){ apply(); return; }
   const im=new Image();
@@ -312,6 +317,13 @@ function scheduleAct(){
       scheduleAct();
       return;
     }
+    // WebGL 形变动作：零素材、随时可打断，和视频动作穿插更生活化
+    if(window.__naRig && Math.random()<0.45){
+      const acts=['nod','tilt','sway','bounce','hair','happy'];
+      window.__naRig.act(acts[Math.floor(Math.random()*acts.length)]);
+      scheduleAct();
+      return;
+    }
     const a=wPick(actsOf());
     playAct(a.n, a.d);
   }, 3000 + Math.random()*5000);
@@ -331,6 +343,9 @@ function trackPointer(e){
     const k=Math.min(6, d/45);
     root.style.setProperty('--gx', ((dx/d)*k).toFixed(1)+'px');
     root.style.setProperty('--gy', ((dy/d)*k*0.65).toFixed(1)+'px');
+    if(window.__naRig && !root.classList.contains('has-vid')){
+      window.__naRig.set('tilt', Math.max(-0.4, Math.min(0.4, (dx/d)*0.34)));
+    }
   });
 }
 
@@ -451,6 +466,7 @@ function build(){
     <div class="na-avatar" id="naAvatar" title="点我互动 · 主对话 @助手 喊我干活 · 拖我换位置">
       <span class="na-halo"></span>
       <img id="naImg" src="${IMG}" alt="助手" draggable="false" />
+      <canvas id="naRig" width="360" height="480" aria-hidden="true"></canvas>
       <span class="na-dot na-idle" id="naDot"></span>
     </div>`;
   document.body.appendChild(root);
@@ -461,6 +477,15 @@ function build(){
   const avatar=document.getElementById('naAvatar');
 
   imgEl.onerror=()=>{ imgEl.style.opacity='0.25'; };
+  /* WebGL 形变层：异步加载，失败就保持原 <img>，绝不影响现有交互 */
+  import('./assistant_rig.js').then(m=>m.createRig(
+    document.getElementById('naRig'), '/assets/assistant/rig_master.webp'
+  )).then(rig=>{
+    if(!rig){ console.info('[nova] WebGL 形变不可用，沿用静态立绘'); return; }
+    window.__naRig=rig;
+    if(root) root.classList.add('has-rig');
+    if(imgEl) imgEl.style.visibility='hidden';
+  }).catch(e=>console.info('[nova] 形变层跳过:', e && e.message));
   /* 素材按需加载：不再一次性预载 10 个动作（那样首屏要拉 10MB）
      首屏只要 idle 静态图；其余动作等页面空了再逐个偷偷预热 */
   lazyPreload();
@@ -1199,6 +1224,7 @@ export function initAssistant(){
     chatter:setChatter,
     // 验收钩子：控制台 novaAssistant.run() / .runDone(1) 直接演一遍联动，不用真发消息
     run:onRunStart, runDone:onRunEnd,
+    rig:()=>window.__naRig,   // 验收钩子：控制台 novaAssistant.rig().act('nod')
   };
   setTimeout(()=>{
     if(_rehearse) return;

@@ -619,3 +619,18 @@ body.na-slow .na-smash-wave { animation-duration: 2s !important; }
   70%  { transform: scale(1.16) translateY(-6px); }
   100% { transform: scale(1) translateY(0); }
 }
+/* ---- WebGL 形变层：canvas 盖在 img 上，静态待机用它，视频动作让位 ---- */
+.na-avatar { position: relative; }
+#naRig {
+  position: absolute;
+  left: 0; top: 0;
+  width: 100%; height: 100%;
+  pointer-events: none;           /* 交互仍走外层 avatar，canvas 不挡拖拽 */
+  filter: drop-shadow(0 10px 18px rgba(0,0,0,.34));
+}
+/* 形变层接管时，底下的 img 隐藏（inline style 控制，这里只兜底） */
+.na-root.has-rig:not(.has-vid) #naImg { visibility: hidden; }
+/* 视频动作播放时：canvas 隐藏、img 显示，避免两套画面叠一起穿帮 */
+.na-root.has-vid #naRig { display: none; }
+.na-root.has-vid #naImg { visibility: visible !important; animation: none !important; }
+/* 形变层不参与 CSS 小动作的 transform（那些作用在 .na-avatar 上，仍生效） */
