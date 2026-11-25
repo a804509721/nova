@@ -996,6 +996,14 @@ function onRunStart(){
   runWatchClear();
   runWatch.push(setTimeout(()=>{ if(runOn) runSay('runLong'); }, 45000));
   runWatch.push(setTimeout(()=>{ if(runOn) runSay('runLong'); }, 120000));
+  // 兜底解冻：万一 done/error 都没收到（连接断了、服务重启），别让她永远冻着。
+  // 15 分钟还认为自己在陪跑，一定是状态错了——宁可松手也不留个雕像。
+  runWatch.push(setTimeout(()=>{
+    if(!runOn) return;
+    runOn=false; runWatchClear();
+    if(root){ root.classList.remove('na-busy'); setMood('idle'); }
+    scheduleAct();
+  }, 900000));
 }
 function onRunEnd(rc){
   const ms=Date.now()-runT0;
