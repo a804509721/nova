@@ -14,24 +14,27 @@
 
 const QUESTION_RE = new RegExp([
   '^(是吗|对吗|对吧|真的吗|能不能|可以吗|有没有|是不是|是否|为啥|为什么|怎么|如何|什么|哪个|谁|何时|难道|你觉得|你怎么看|你说说|解释|讲讲|介绍一下|讲一下|说说|区别|什么意思|想问|想了解|问一下|顺便问|感觉|我认为|我怀疑|我好奇)',
-  '怎么样了?\s*[?？]?\s*$',
-  '(是吧|对吧|吗|呢|么)\s*[?？]?\s*$',
+  '怎么样了?\\s*[?？]?\\s*$',
+  '(是吧|对吧|吗|呢|么)\\s*[?？]?\\s*$',
   '^(你是谁|你叫什么|你的名字|你是啥)',
 ].join('|'), 'i');
 
 const CHAT_RE = new RegExp(
-  '^(你好|您好|hi|hello|嗨|在吗|在么|早|早上好|晚上好|谢谢|感谢|辛苦了|牛逼|厉害|不错|傻逼|垃圾|哈哈|呵呵|好的|收到|明白|了解|ok|嗯|嗯嗯|哦|噢|额|emm|啊|对|是的|不是)' +
-  '[\s!！。.、~～?？,，]*$',
+  '^(你好|您好|hi|hello|嗨|在吗|在么|早|早上好|晚上好|谢谢|谢谢你|多谢|谢了|感谢|辛苦了|牛逼|厉害|不错|傻逼|垃圾|哈哈|呵呵|好的|收到|明白|了解|ok|嗯|嗯嗯|哦|噢|额|emm|啊|对|是的|不是)' +
+  '[\\s!！。.、~～?？,，]*$',
   'i');
 const EVAL_RE = new RegExp(
-  '^你(变成|变|好|真|太)[\s\S]{0,12}(傻逼|垃圾|厉害|牛逼|笨|傻)',
+  '^你(变成|变|好|真|太)[\\s\\S]{0,12}(傻逼|垃圾|厉害|牛逼|笨|傻)',
   'i');
 
 // 句首祈使：动词后允许直接跟语气/宾语（弄吧、继续、画个马），不强制空格
 const IMPERATIVE_RE = new RegExp([
-  '^\s*(画|写|改|修|做|弄|搞|建|创建|生成|删除|删|查|搜索|搜|运行|跑|执行|继续|接着|开始|来吧|试试|整|上)(个|一下|一个|吧|出来|下)?',
+  '^\\s*(画|写|改|修|做|弄|搞|建|创建|生成|删除|删|查|搜索|搜|运行|跑|执行|继续|接着|开始|来吧|试试|整|上|打开|访问|部署|发布|上线|下载|上传|导出|导入|重启|启动|挂着|挂上|打开|修一下)(个|一下|一个|吧|出来|下)?',
   '^(帮我|请帮我|给我|替我|帮忙)',
-  '\b(fix|build|create|generate|write|run|make|draw|implement|refactor|delete|add)\b',
+  // 「让我…」「我想…」后面跟动作：让我公网可以访问吧 / 我想看那个页面
+  '^(让|给|帮|替|叫)我[\\s\\S]{0,8}(看|做|改|跑|用|试|开|挂|部|发|连|查|拿|要|访问|部署|发布|上线)',
+  '^(我|咱|咱们)(想|要|打算|准备)[\\s\\S]{0,8}(看|做|改|跑|用|试|开|挂|部|发|连|查|访问|部署|发布|上线)',
+  '\\b(fix|build|create|generate|write|run|make|draw|implement|refactor|delete|add)\b',
 ].join('|'), 'i');
 
 // 句中动作：动词后必须跟明确宾语/补语（防「没有改啊」被误命中）
@@ -47,10 +50,10 @@ const CONF_MID = 0.7;
 /**
  * 三态意图分类。
  * @param {string} prompt 本轮用户输入
- * @param {string[]} [recentTurns] 预留（当前规则层未使用）
+ * @param {{lastAssistantAsked?: boolean}} [ctx] 上下文：上一轮助手是否在提问澄清
  * @returns {IntentResult}
  */
-function classifyIntent(prompt, recentTurns) {
+function classifyIntent(prompt, ctx) {
   const p = String(prompt == null ? '' : prompt).trim();
   if (!p || SHORT_PUNCT.test(p)) {
     return { intent: 'answer', confidence: CONF_HIGH, reason: '空消息/纯标点', source: 'rule' };
@@ -64,12 +67,22 @@ function classifyIntent(prompt, recentTurns) {
   if (IMPERATIVE_RE.test(p) || ACTION_RE.test(p)) {
     return { intent: 'execute', confidence: CONF_HIGH, reason: '明确祈使/动作动词', source: 'rule' };
   }
+  // 承接：上一轮助手正在提问澄清，用户这句是短回答 → 继承「执行」。
+  // 线上事故（会话 1ed0b46d2f2f）：助手问「临时链接还是长期部署」，用户答
+  // 「临时的 我想看」，规则判 unclear → 工具被摘空 → 模型改用文本协议喊工具，
+  // 吐出 <｜｜DSML｜｜> 乱码，连着三轮全废。短回答本身不含动词，规则永远判不出来。
+  if (ctx && ctx.lastAssistantAsked && p.length <= 30 && !/[?？]/.test(p)) {
+    return { intent: 'execute', confidence: CONF_MID, reason: '承接上一轮澄清提问的短回答', source: 'rule' };
+  }
   return { intent: 'unclear', confidence: 0.3, reason: '规则未覆盖，置信度不足', source: 'rule' };
 }
 
 /** 意图 → 工具掩码（T 层授权：answer 态传空集） */
 function toolMaskFor(intent) {
-  return (intent === 'answer' || intent === 'unclear') ? [] : null;
+  // 只给明确的「仅回答」摘工具。unclear 必须保留全工具：
+  // 摘空后模型仍要动手，就会退回文本协议（DSML）手写工具调用，
+  // 外壳只认结构化 tool_calls → 那坨标记直接当正文显示，比给工具危险得多。
+  return intent === 'answer' ? [] : null;
 }
 
 /** answer 态注入的 system 约束（mask + 提示双保险） */

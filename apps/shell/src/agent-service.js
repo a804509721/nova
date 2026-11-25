@@ -685,7 +685,22 @@ function startRun(ws, modelCfg, prompt, convId, images, opts) {
     const forceExecute = !!(opts && opts.forceExecute);
     if (process.env.NOVA_INTENT_GATE !== '0' && !forceExecute) {
       try {
-        const ig = classifyIntent(prompt);
+        // 上一轮助手是不是在提问（澄清）。若在问，用户这句短回答要继承「执行意图」：
+        // 「临时的 我想看」本身没有动词，规则永远判 unclear（线上事故 1ed0b46d2f2f）。
+        let lastAssistantAsked = false;
+        try {
+          const hist0 = store.getConversation(convId);
+          const msgs0 = (hist0 && hist0.messages) || [];
+          for (let i = msgs0.length - 1; i >= 0; i--) {
+            const m0 = msgs0[i];
+            if (!m0 || m0.role !== 'assistant' || typeof m0.content !== 'string') continue;
+            const text0 = m0.content.trim();
+            lastAssistantAsked = /[?？]\s*$/.test(text0)
+              || /(要不要|还是|请确认|确认一下|先确认|你想|您想|哪一个|哪种)/.test(text0.slice(-60));
+            break;
+          }
+        } catch {}
+        const ig = classifyIntent(prompt, { lastAssistantAsked });
         runIntent = ig.intent;
         if (ig.intent !== 'execute') {
           toolMask = toolMaskFor(ig.intent); // [] -> kernel discloses zero schemas
@@ -724,17 +739,39 @@ function startRun(ws, modelCfg, prompt, convId, images, opts) {
     let liveText = '';
     let lastActivity = Date.now();
     let lastErr = ''; // 本次 run 最后一条错误（工具失败/异常退出），run.end 随行入账
+    // ===== DSML 兜底：模型在「没有工具可用」的回合会退回文本协议，手写一段工具调用 =====
+    // 后端只认结构化 tool_calls，这坨 <｜｜DSML｜｜> 标记会被当成正文推给前端
+    // （线上会话 1ed0b46d2f2f 连着三轮，用户只看到一堆乱码）。
+    // 做法：delta 先攒进 pendBuf，凑够长度再逐段推；一旦出现标记开头就判死，
+    // 后续整段丢弃，落库时只写干净部分 + 一句人话。
+    let pendBuf = '';
+    let dsmlHit = false;
+    const DSML_HEAD = /[｜|]{2}\s*DSML|<\|DSML/i;
+    const DSML_NOTICE = '⚠️ 这一轮我本来要动手（调工具），但输出格式坏了，命令一条都没执行。你再说一次，我重来。';
+    const drainPend = () => {
+      if (pendBuf && !dsmlHit) {
+        liveText += pendBuf;
+        safeSend(ws, { type: 'delta', text: pendBuf, convId });
+      }
+      pendBuf = '';
+    };
     const flushAssistant = (code = 0, elapsed = '', note = '') => {
-      const hasLiveText = !!liveText;
+      drainPend();
+      const hasLiveText = !!liveText || dsmlHit;
       const needsFailureNote = code !== 0 && !full && !note;
       if (hasLiveText || needsFailureNote || note) {
         // 用户主动停止时不要报「进程异常退出」——那不是异常，是用户按了停止。
         // 失败且没有正文时优先落**真实原因**（lastErr，如"codex 启动失败：…"）——
         // 之前这里只写「（进程异常退出，没有文本输出）」，历史记录里全是无信息量的占位符，
         // 原因只活在瞬时 tool 行里，刷新页面就丢了。
-        const content = liveText
+        let content = liveText
           ? (note ? liveText + '\n\n' + note : liveText)
           : (note || (code !== 0 && lastErr ? lastErr : '') || '（进程异常退出，没有文本输出）');
+        if (dsmlHit) {
+          // 被拦掉的工具调用标记不进历史，否则下一轮模型会把自己的坏输出当范例
+          const keep = liveText.trim();
+          content = (keep ? keep + '\n\n' : '') + DSML_NOTICE;
+        }
         store.appendMessage(convId, {
           role: 'assistant',
           content,
@@ -1002,7 +1039,28 @@ function startRun(ws, modelCfg, prompt, convId, images, opts) {
     const dangerHandler = makeApprovalHandler(ws, modelCfg, convId);
     // convId 必须带上：ws-replay 只缓冲带 convId 的消息，否则断线期间流式正文全丢，
     // 重连补发也就补不回来（表现是「刷新才看到回复」的另一半原因）。
-    const deltaCb = delta => { lastActivity = Date.now(); touchTask(convId); full += delta; liveText += delta; safeSend(ws, { type: 'delta', text: delta, convId }); };
+    const deltaCb = delta => {
+      lastActivity = Date.now(); touchTask(convId);
+      full += delta;
+      if (dsmlHit) return;                 // 已判定是坏输出：后面的整段不要
+      pendBuf += delta;
+      const hit = pendBuf.search(DSML_HEAD);
+      if (hit !== -1) {
+        const head = pendBuf.slice(0, hit).replace(/[\s｜|]+$/, '');
+        pendBuf = '';
+        dsmlHit = true;
+        if (head) { liveText += head; safeSend(ws, { type: 'delta', text: head, convId }); }
+        console.warn('[dsml] 模型输出文本协议工具调用，已拦截 convId=' + convId);
+        return;
+      }
+      // 尾巴留 16 个字符观察，防止标记被流式切成两半漏过去
+      if (pendBuf.length > 16) {
+        const out = pendBuf.slice(0, pendBuf.length - 16);
+        pendBuf = pendBuf.slice(-16);
+        liveText += out;
+        safeSend(ws, { type: 'delta', text: out, convId });
+      }
+    };
     // 推理模型思考中：刷新心跳（防止看门狗误杀）+ 前端显示已思考秒数
     const thinkingCb = info => {
       lastActivity = Date.now();

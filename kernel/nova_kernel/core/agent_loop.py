@@ -50,6 +50,17 @@ _VERDICT_WRITE_TOOLS = {
     "create_file", "append_file", "delete_file", "move_file", "copy_file",
 }
 _VERDICT_EXEC_TOOLS = {"terminal", "run_command", "shell", "bash", "exec"}
+
+# 工具被摘空（answer 模式）时注入的系统提示。
+# 为什么必须有：system prompt 里照旧写着「你有 terminal / 能读写文件」，
+# 但这一轮一个 schema 都没给，模型就会退回**文本协议**自己手写一段工具调用
+# （DeepSeek 的 <｜｜DSML｜｜invoke ...> 等），外壳只认结构化 tool_calls，
+# 这坨标记最后原样变成用户看到的乱码（线上会话 1ed0b46d2f2f 连崩三轮）。
+_NO_TOOLS_NOTICE = (
+    "【本轮没有任何工具】这一轮没有向你提供任何工具（terminal、文件读写、联网等全部不可用）。\n"
+    "禁止输出任何工具调用语法或标记（例如 DSML、<|...|>、伪 JSON 调用），也不要声称已经执行过命令。\n"
+    "如果用户要办的事必须动手才能完成，就直说「这需要动手，你再说一次我来做」，然后用中文正常回答。"
+)
 from nova_kernel.core.event_bus import EventBus
 from nova_kernel.core.memory import MemoryManager
 from nova_kernel.core.prompt_builder import PromptBuilder
@@ -1118,6 +1129,11 @@ class AgentRunLoop:
 
         # Build full message list with system prompt
         full_messages = self._build_full_messages()
+
+        # 本轮工具被摘空时，必须明说「没有工具」——否则模型会用文本协议手写
+        # 一段工具调用（见 _NO_TOOLS_NOTICE 的注释）。
+        if self._tool_mask is not None and not self._tool_mask:
+            full_messages.insert(1, Message(role=Role.SYSTEM, content=_NO_TOOLS_NOTICE))
 
         await self.event_bus.emit_async(EventBus.AGENT_START, {"input": user_input})
 
