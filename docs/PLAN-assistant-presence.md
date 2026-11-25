@@ -3,6 +3,7 @@
 > 状态：L0 已落地（2026-11-25，`ws.js` 总线 + `assistant.js` 订阅）；L1 / L2 与 Live2D 未实现
 > 涉及：`apps/shell/web/js/ws.js`、`assistant.js`、`views/chat.js`、可选 `kernel/nova_kernel/core/agent_loop.py`
 > 素材：`apps/shell/web/assets/assistant/*.webp`
+> 对照日期：2026-11-25 22:40（`HEAD=5cd0150`）。行号一律按**符号名**查，别照抄数字，加过功能就会漂。
 
 ---
 
@@ -21,18 +22,22 @@
 
 | 事实 | 位置 | 后果 |
 |---|---|---|
-| `busy` 只表示「她自己正在说话」 | `assistant.js:92` | 不知道 Nova 在干活 |
-| `canIdle()` 只看陪伴/菜单/away | `assistant.js:189` | Nova 干活时她照样伸懒腰 → 已加 `!runOn` 冻结 |
-| 待机动作纯随机（权重表 `IDLE_ACTS` / `actsOf()`） | `assistant.js` | 台词与对话内容零关系 |
-| `ws.js` 495 行，原本**零 `dispatchEvent`** | `ws.js` | 对话事件不外流 → 2026-11-25 已补进度总线（见 L0）|
+| `busy` 只表示「她自己正在说话」 | `assistant.js` 的 `let busy` | 不知道 Nova 在干活 |
+| `canIdle()` 只看陪伴/菜单/away | `assistant.js` 的 `canIdle()` | Nova 干活时她照样伸懒腰 → 已加 `!runOn` 冻结 |
+| 待机动作纯随机（性格动作池 `actsOf()`） | `assistant.js` | 台词与对话内容零关系 |
+| `ws.js` 原本**零 `dispatchEvent`** | `ws.js`（510 行） | 对话事件不外流 → 2026-11-25 已补进度总线（见 L0）|
 | `chat.js` 只有 3 个 CustomEvent | `chat.js` | 仅陪画笔尖（`nova-assistant-draw-*`）|
 
 结论（2026-11-25 前的状态）：两侧都没有接口，联动是从零搭桥，不是改参数。L0 总线已补上，L1/L2 仍是空的。
 
-已具备的、可复用的能力：
+已具备的、可复用的能力（2026-11-25 22:40 实测，尺寸与体积为真实值）：
 
 - 真动作素材 10 条（stretch / doze / wave / think / happy / pat / angry / shy / spin / fist），
-  统一身高 486px、宽自适应、37~54 帧、透明动态 WebP
+  统一身高 486px、宽自适应（197~343px）、37~54 帧、透明动态 WebP，**合计 5.2MB**
+- `idle.webp` 是**静态单帧**（205×486 / 20KB）：首屏只拉它，其余动作由 `lazyPreload()`
+  在空闲时逐个预热 —— 这条别退回去，退回去就是首屏硬拉 5MB
+- `paint-loop.webp` 仍是**旧规格**（104×150 / 52 帧），只给陪画小人用，
+  不属于 486px 体系，别当成漏改的遗留物删掉
 - 性格系统 4 档（sweet / brat / chuni / lazy），各有动作池与台词池
 - `setMood()` 八态、`playAct()` 播素材、`speak()` 说话
 - 陪画的跨模块事件范式已经跑通，可直接照抄
@@ -224,7 +229,11 @@ and she returns to exactly the same standing pose as the first frame.
 2. `returns to exactly the same standing pose as the first frame` — 否则接不上循环
 3. `whole body always stays fully inside the frame` — 否则手/脚出画被裁
 
-### 4.3 今晚要生成的动作（只做 3 条，别全做）
+### 4.3 下一批要生成的动作（只做 3 条，别全做）
+
+> 状态（2026-11-25 22:40 核对）：**`type` / `facepalm` / `lean` 一条都还没做** ——
+> `VID_ACT` 里仍是原本 10 条，`assets/assistant/` 下没有对应文件。
+> 这是 L0 闭环还缺的那一半：总线通了，但「工具调用时该敲键盘」没有素材可播。
 
 先分清哪些**该用视频做**、哪些**将来会被 Live2D 取代**，别白干：
 
@@ -243,6 +252,14 @@ and she returns to exactly the same standing pose as the first frame.
 前两条做出来，L0 的闭环就完整了。
 
 ### 4.4 后处理（已验证，逐字可用）
+
+> **⚠ 两套管线并存，别混用。** 线上这 10 条是 **2026-11-25 00:21** 用「白底 + PIL floodFill」
+> 管线出的（`final_build.py` / `fill_missing.py` 里的 `frame_alpha()`：从四边 floodFill，
+> 只删连通到边缘的背景，保住脸/护甲内部的白）；本节这套「品红 + ffmpeg colorkey」
+> 是当天 18:16 补的新规范，**目前还没有任何已上线素材用它**。
+> 两者产物能共存（同首帧、同 486px），但**同一条动作别一半用一套** ——
+> 去边算法不同，边缘处理不一样，拼起来能看出接缝。
+> 下一批动作（4.3 的 `type` / `facepalm` / `lean`）统一走本节这套。
 
 ```bash
 # 1) 采样背景色（每条视频都先采，不同批次品红值会飘）
@@ -314,7 +331,7 @@ function canIdle(){ return !!root && !chatGhost && !busy && !menuOpen && !chatRu
 
 | 阶段 | 内容 | 新素材 | 预估 |
 |---|---|---|---|
-| P1 | 总线 + `running` 冻结待机 + done/error/thinking 三个反应 | 0 | 1~2h |
+| P1 | 总线 + `running` 冻结待机 + done/error/thinking 三个反应 | 0 | ✅ 2026-11-25 已落地 |
 | P2 | `tool_call` → 敲键盘、`delta` → 跟读嘴型 | `type` | 0.5h（素材就位后）|
 | P3 | L1 关键词联动（CUES 表） | 0 | 1h |
 | P4 | Live2D 接入：切图 → 拉网格 → 上 `pixi-live2d-display`，接管 idle/眨眼/视线/嘴型 | 切图 | 1 天，独立排期 |
