@@ -1,9 +1,16 @@
 # 助手临场感：从「自娱自乐」到「和对话对象联动」
 
-> 状态：L0 全闭环已落地（2026-11-25 深夜）——`ws.js` 总线 + `assistant.js` 订阅 + **三个联动动作 `type`/`facepalm`/`lean` 全部上线**；L1 / L2 与 Live2D 未实现
-> 涉及：`apps/shell/web/js/ws.js`、`assistant.js`、`views/chat.js`、`web/css/assistant.css`、可选 `kernel/nova_kernel/core/agent_loop.py`
-> 素材：`apps/shell/web/assets/assistant/*.webp`
-> 对照日期：2026-11-25 23:50。行号一律按**符号名**查，别照抄数字，加过功能就会漂。
+> 状态：L0 全闭环已落地（2026-11-25 深夜）——`ws.js` 总线 + `assistant.js` 订阅 + **三个联动动作 `type`/`facepalm`/`lean` 全部上线**；
+> **P4 轻量形变层已落地**（`assistant_rig.js`，WebGL 网格形变，非真 Live2D）；L1 / L2 与真 Live2D（Cubism）未实现
+> 涉及：`apps/shell/web/js/ws.js`、`assistant.js`、`assistant_rig.js`、`views/chat.js`、`web/css/assistant.css`、可选 `kernel/nova_kernel/core/agent_loop.py`
+> 素材：`apps/shell/web/assets/assistant/*.webp`、`rig_master.webp`（形变层母版 43KB）
+> 对照日期：2026-11-26 00:10。行号一律按**符号名**查，别照抄数字，加过功能就会漂。
+>
+> **P4 落地说明（2026-11-26）**：用户要求「零参与 + 最好效果」，真 Live2D 必须人工 PS 切图 +
+> Cubism 拉网格，无法全自动。折中方案：`assistant_rig.js` 用原生 WebGL1 把整张立绘铺到
+> 32×48 三角网格，在顶点着色器按身体分区权重做参数形变（呼吸/点头/歪头/摇摆/弹跳/发摆），
+> 零切图、零素材流量、随时可打断。**取舍**：脸只做小幅刚体位移不拉伸（不撕裂），
+> 但眨眼/嘴型这类需精细分区的动作做不了（片元采样会留白洞，实测否决），留给将来真 Live2D。
 
 ---
 
@@ -131,6 +138,10 @@ L2 的价值只有在 L0 的通道稳定后才谈得上。
 而是「**2D 分层模型，还是 3D 网格模型**」。
 
 本项目选择：**Live2D 2D 分层接管常态动作，视频素材负责大动作，3D 不碰。**
+
+> **2026-11-26 更新**：真 Live2D 需要人工切图+拉网格（用户零参与做不到），
+> 先落了 `assistant_rig.js` WebGL 网格形变作为「轻量 P4」——同样接管常态动作、
+> 同样视频管大动作，只是形变精度低于 Cubism（无眨眼/嘴型）。真 Live2D 仍是将来的天花板。
 
 一句补充：字面意义的「任意动作 + 零延迟 + 保住立绘风格」三者不可兼得，
 任何方案都是在这三者之间取舍——下面的对比就是在不同取舍间选。
@@ -337,9 +348,11 @@ function canIdle(){ return !!root && !chatGhost && !busy && !menuOpen && !chatRu
 | P1 | 总线 + `running` 冻结待机 + done/error/thinking 三个反应 | 0 | ✅ 2026-11-25 已落地 |
 | P2 | `tool_call` → 敲键盘、报错 → 捂脸、画图 → 凑近 | `type`/`facepalm`（lean 走 CSS）| ✅ 2026-11-25 深夜已落地 |
 | P3 | L1 关键词联动（CUES 表） | 0 | 1h |
-| P4 | Live2D 接入：切图 → 拉网格 → 上 `pixi-live2d-display`，接管 idle/眨眼/视线/嘴型 | 切图 | 1 天，独立排期 |
+| P4a | ~~轻量形变层~~ **已落地**（2026-11-26）：`assistant_rig.js` WebGL 网格形变，接管呼吸/点头/歪头/摇摆/弹跳/发摆 | 0（整图铺网格） | ✅ 已上线 `fd1f160` |
+| P4b | 真 Live2D：PS 切图 → Cubism 拉网格 → `pixi-live2d-display`，补眨眼/视线/嘴型 | 切图（人工） | 1 天，独立排期，需用户参与 |
 | P5 | 评估 L2（内核返回 `assistant_act`） | 0 | 半天，风险高 |
 
 **顺序上的判断**：P1 是地基，必须先做——总线不通，给再多素材、上 Live2D 也一样是自娱自乐。
-P4（Live2D）价值最高但独立性强，可以等 P1~P2 上线、观感验收之后再启动。
+P4a（轻量形变）已上线、零素材零参与；P4b（真 Live2D）价值最高但要人工切图拉网格，
+可以等观感验收确实需要眨眼/嘴型时再启动。
 **3D 不进路线图**（理由见 3.2）。
