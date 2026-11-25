@@ -4,6 +4,8 @@
 > **P4 轻量形变层已落地**（`assistant_rig.js`，WebGL 网格形变，非真 Live2D）；
 > **三个夸张大动作已上线**（`dodge` 蹲 / `smash` 手劈 / `blast` 穿越冲刺 + `assistant_fx.js` 粒子特效）；
 > L1 / L2 与真 Live2D（Cubism）未实现
+> **程序化玩法/特效大扩充已上线（2026-11-26）**：`assistant_games.js`（13 玩法）+ `assistant_fx.js` 扩到 18 种粒子特效，
+> 零素材、纯 DOM/Canvas 形变，双击/右键菜单「玩点花样」入口，待机随机触发。
 > 涉及：`apps/shell/web/js/ws.js`、`assistant.js`、`assistant_rig.js`、`assistant_fx.js`、`views/chat.js`、`web/css/assistant.css`、可选 `kernel/nova_kernel/core/agent_loop.py`
 > 素材：`apps/shell/web/assets/assistant/*.webp`、`rig_master.webp`（形变层母版 43KB）
 > 对照日期：2026-11-26 00:55。行号一律按**符号名**查，别照抄数字，加过功能就会漂。
@@ -369,3 +371,60 @@ function canIdle(){ return !!root && !chatGhost && !busy && !menuOpen && !chatRu
 P4a（轻量形变）已上线、零素材零参与；P4b（真 Live2D）价值最高但要人工切图拉网格，
 可以等观感验收确实需要眨眼/嘴型时再启动。
 **3D 不进路线图**（理由见 3.2）。
+
+
+---
+
+## 7. 程序化玩法 + 扩展特效（2026-11-26 上线）
+
+### 7.1 为什么走程序化，不再生成视频
+用户要求「动作太少」，且明确「不参与、要最好」。视频素材（MiniMaxH3 I2V）每条要跑批 +
+方差法抠图，一条几分钟、还可能脑补场景跑偏（见 4.3 踩坑）。常态/互动动作改用**零素材的程序化实现**：
+形变层（`assistant_rig.js`）+ 粒子层（`assistant_fx.js`）+ DOM 道具（`assistant_games.js`）三件套叠加，
+零下载、随时可打断、想加多少加多少。视频素材保留给 3 个大场面（dodge/smash/blast）。
+
+### 7.2 粒子特效 `assistant_fx.js`（18 种）
+原 3 种（smash/blast/dodge）+ 新增 15 种：
+`heart` 爱心 / `star` 星星 / `sparkle` 闪光 / `petal` 花瓣 / `confetti` 彩带 /
+`snow` 飘雪 / `bubble` 泡泡 / `note` 音符 / `anger` 怒气十字 / `sweat` 汗滴 /
+`tear` 泪滴 / `money` 金币 / `clover` 四叶草 / `rainbow` 彩虹 / `firework` 烟花。
+统一 `createFx(canvas).play(name)` 接口，`.list` 返回全部名字；`.stop()` 立即清场。
+控制台验收：`novaAssistant.fx().play('heart')`、`novaAssistant.fxList()`。
+
+### 7.3 程序化玩法 `assistant_games.js`（13 种）
+| 玩法 | 效果 | 触发的特效 |
+|---|---|---|
+| `rps` 猜拳 | DOM 出手 + 随机石头/剪刀/布 | star |
+| `dice` 掷骰子 | 九宫格点阵 1~6 点 + 翻滚动画 | star/firework |
+| `coin` 抛硬币 | 正/反面翻转动画 | money |
+| `dance` 跳舞 | 身体摇摆律动 | note + star |
+| `sing` 唱歌 | 点头打拍 + 音符 | note |
+| `heart` 比心 | 歪头卖萌 | heart×2 |
+| `yawn` 打哈欠 | 拉伸 + Zzz 飘字 | bubble |
+| `shake` 甩头 | 快速摇头 + 碎发 | anger |
+| `angry` 生气 | 跺脚 + 怒气 | anger |
+| `coquette` 撒娇 | 歪头摇摆 | petal + heart |
+| `salute` 敬礼 | 点头敬礼 | sparkle |
+| `think` 思考 | 托腮 + 问号卡 | bubble |
+| `cheer` 庆祝 | 连蹦 + 撒花 | confetti + firework |
+
+自带 CSS 注入（`naGamesCss`），道具浮层 `.na-prop` 定位到头像上方，切换玩法先清旧层。
+形变通过 `window.__naRig.pulse()` 打脉冲，粒子通过 `window.__naFx.play()`，失败各自 try/catch 降级。
+控制台验收：`novaAssistant.games().play('dice')`、`novaAssistant.games().list`。
+
+### 7.4 接入点（都在 `assistant.js`，按符号名查）
+- `build()`：`import('./assistant_games.js')` → `window.__naGames`；特效 import 里补 `fxList` 兜底
+- `buildMenu()`：加「玩点花样 🎲」按钮（`data-act="play"`）
+- `openPlayMenu()`：二级菜单，读 `__naGames.list`，两列网格（样式在 `web/css/assistant.css` 末尾 `.na-playmenu`）
+- `scheduleAct()`：待机时 22% 概率触发一个玩法（yawn/heart/shake/sing/coquette/think/dance），和视频动作穿插
+- `window.novaAssistant`：新增 `games()` / `fxList()`；调试 URL 加 `?napl=<玩法名>` 直接演
+- 加载失败一律 `catch` 只打日志，绝不影响原有助手功能
+
+### 7.5 验收（2026-11-26 云上 CDP headless 实测）
+- 接口就位：`novaAssistant` / `fx` / `games` 全 true，18 特效 + 13 玩法全部列出
+- 特效：逐个 play 后读 `naFx` 画布 alpha 像素，18 种全部 >0（heart 1029 / petal 474 / snow 1006 / rainbow 5570 …）
+- 玩法：dice 出「掷出 N 点」道具+气泡、rps 出手卡、dance 触发 `na-dance` 类、气泡逐字吐
+- 二级菜单：13 个玩法按钮正常打开
+- **控制台 0 报错**
+
+> 备注：`snow`/`petal` 粒子从画面顶部飘入，入场需 ~1s；实测按 1.5s 采样。snow 初始 y 已调进画面内保证即时反馈。

@@ -643,3 +643,19 @@ body.na-slow .na-smash-wave { animation-duration: 2s !important; }
   z-index: 3;
 }
 /* 特效层平时透明；只有视频动作时由 JS 画粒子 */
+
+/* ===== 二级玩法菜单：两列网格，可滚动 ===== */
+.na-menu.na-playmenu {
+  right: auto; left: 0; bottom: auto;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 2px;
+  min-width: 188px;
+  max-height: 272px;
+  overflow-y: auto;
+  transform-origin: left bottom;
+  z-index: 6;
+}
+.na-playmenu button { text-align: center; padding: 7px 6px; font-size: 12px; }
+.na-playmenu::-webkit-scrollbar { width: 5px; }
+.na-playmenu::-webkit-scrollbar-thumb { background: rgba(92,224,255,.35); border-radius: 3px; }

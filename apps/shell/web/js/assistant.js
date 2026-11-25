@@ -328,6 +328,13 @@ function scheduleAct(){
       scheduleAct();
       return;
     }
+    // 程序化玩法：零素材，偶尔来点猜拳/骰子/比心，比单纯动作更有互动感
+    if(window.__naGames && Math.random()<0.22){
+      const idleGames=['yawn','heart','shake','sing','coquette','think','dance'];
+      window.__naGames.play(pick(idleGames));
+      scheduleAct();
+      return;
+    }
     // WebGL 形变动作：零素材、随时可打断，和视频动作穿插更生活化
     if(window.__naRig && Math.random()<0.45){
       const acts=['nod','tilt','sway','bounce','hair','happy'];
@@ -410,6 +417,7 @@ function buildMenu(){
     <button data-act="chatter">主动说话：正常</button>
     <button data-act="draw">给我画一张</button>
     <button data-act="act">表演个动作</button>
+    <button data-act="play">玩点花样 🎲</button>
     <button data-act="settings">打开设置</button>
     <button data-act="bottom">消息回到底部</button>`;
   root.appendChild(menuEl);
@@ -426,6 +434,7 @@ function buildMenu(){
     }
     else if(act==='draw'){ showDraw(''); speak('看好，我给你画一个～'); }
     else if(act==='act'){ const a=wPick(actsOf()); playAct(a.n,a.d); }
+    else if(act==='play'){ openPlayMenu(b); }
     else if(act==='persona'){
       const ks=Object.keys(PERSONAS);
       persona=ks[(ks.indexOf(persona)+1)%ks.length];
@@ -451,6 +460,38 @@ function buildMenu(){
     }
   });
 }
+/* 二级玩法菜单：程序化玩法一键触发 */
+function openPlayMenu(anchorBtn){
+  if(!window.__naGames){ speak('玩法还在加载，等一下下～'); return; }
+  const list=window.__naGames.list;
+  const LABEL={rps:'猜拳',dice:'掷骰子',coin:'抛硬币',dance:'跳舞',sing:'唱歌',heart:'比心',
+               yawn:'打哈欠',shake:'甩头',angry:'生气',coquette:'撒娇',salute:'敬礼',think:'思考',cheer:'庆祝'};
+  let pm=document.getElementById('naPlayMenu');
+  if(!pm){
+    pm=document.createElement('div'); pm.id='naPlayMenu'; pm.className='na-menu na-playmenu';
+    root.appendChild(pm);
+    pm.addEventListener('pointerdown', e=>e.stopPropagation());
+    pm.addEventListener('click', e=>{
+      const b=e.target.closest('button[data-game]');
+      if(!b) return;
+      e.stopPropagation();
+      stopAct();
+      window.__naGames.play(b.getAttribute('data-game'));
+      closeMenu();
+      pm.classList.remove('open');
+    });
+  }
+  if(pm.dataset.built!=='1'){
+    pm.innerHTML=list.map(g=>'<button data-game="'+g+'">'+(LABEL[g]||g)+'</button>').join('');
+    pm.dataset.built='1';
+  }
+  const r=anchorBtn.getBoundingClientRect(), rr=root.getBoundingClientRect();
+  pm.style.left=Math.max(4, Math.min(rr.width-4, r.left-rr.left+8))+'px';
+  pm.style.top=(r.top-rr.top-8)+'px';
+  pm.style.transformOrigin='left bottom';
+  pm.classList.add('open');
+  if(actNextTimer){ clearTimeout(actNextTimer); actNextTimer=null; }
+} 
 function openMenu(){
   buildMenu();
   if(!menuEl) return;
@@ -463,6 +504,7 @@ function openMenu(){
 function closeMenu(){
   menuOpen=false;
   if(menuEl) menuEl.classList.remove('open');
+  const pm=document.getElementById('naPlayMenu'); if(pm) pm.classList.remove('open');
   if(!actNextTimer) scheduleAct();
 }
 
@@ -498,10 +540,16 @@ function build(){
     if(root) root.classList.add('has-rig');
     if(imgEl) imgEl.style.visibility='hidden';
   }).catch(e=>console.info('[nova] 形变层跳过:', e && e.message));
-  /* 特效层：粒子覆盖，失败不影响视频动作 */
+  /* 特效层：粒子覆盖（18 种），失败不影响视频动作 */
   import('./assistant_fx.js').then(m=>{
     window.__naFx = m.createFx(document.getElementById('naFx'));
+    if(window.novaAssistant) window.novaAssistant.fxList = ()=>window.__naFx ? window.__naFx.list : [];
   }).catch(e=>console.info('[nova] 特效层跳过:', e && e.message));
+  /* 程序化玩法包：猜拳/骰子/硬币/跳舞等，零素材，失败不影响主助手 */
+  import('./assistant_games.js').then(m=>{
+    window.__naGames = m.createGames({ speak, setMood, getRoot:()=>root });
+    if(window.novaAssistant) window.novaAssistant.games = ()=>window.__naGames;
+  }).catch(e=>console.info('[nova] 玩法包跳过:', e && e.message));
   /* 素材按需加载：不再一次性预载 10 个动作（那样首屏要拉 10MB）
      首屏只要 idle 静态图；其余动作等页面空了再逐个偷偷预热 */
   lazyPreload();
@@ -1161,6 +1209,8 @@ export function initAssistant(){
     if(fd==='smash'){ document.body.classList.add('na-slow'); setTimeout(()=>doSmash(), 1200); }
     if(fd==='steal') setTimeout(()=>doSteal(), 1200);
     if(fd==='menu') setTimeout(()=>openMenu(), 600);
+    const fp=q.get('napl');
+    if(fp) setTimeout(()=>{ if(window.__naGames) window.__naGames.play(fp); }, 900);
     /* 联动复演：?narun=start|done|fail|tools
        走的是和 ws 事件同一套处理函数，用来验收「起跑冻结 / 收尾反应 / 工具进度」，不必真发消息。
        done/fail 会把本轮起始时间往前推 12 秒，否则「跑得够久才开口」那条规则永远不触发。 */
@@ -1241,7 +1291,9 @@ export function initAssistant(){
     // 验收钩子：控制台 novaAssistant.run() / .runDone(1) 直接演一遍联动，不用真发消息
     run:onRunStart, runDone:onRunEnd,
     rig:()=>window.__naRig,   // 验收钩子：控制台 novaAssistant.rig().act('nod')
-    fx:()=>window.__naFx,     // 特效钩子：novaAssistant.fx().play('smash')
+    fx:()=>window.__naFx,     // 特效钩子：novaAssistant.fx().play('heart')
+    fxList:()=>window.__naFx ? window.__naFx.list : [],
+    games:()=>window.__naGames, // 玩法钩子：novaAssistant.games().play('dice')
   };
   setTimeout(()=>{
     if(_rehearse) return;
