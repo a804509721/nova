@@ -177,6 +177,7 @@ def _build_tool_registry() -> ToolRegistry:
         RollbackTool,
         RememberTool,
         ForgetTool,
+        SendFileTool,
         WebFetchTool,
         URLExtractTool,
         DelegateTaskTool,
@@ -213,6 +214,7 @@ def _build_tool_registry() -> ToolRegistry:
         RollbackTool,            # 回滚（默认只预览）
         RememberTool,            # 记住用户偏好（跨会话 USER.md）
         ForgetTool,              # 撤销记错的记忆（记错了得有路可退）
+        SendFileTool,            # 把文件作为附件气泡发到对话里（用户能点下载）
         ProcessManagementTool,   # 进程管理
         ChatSearchTool,          # 搜历史对话
         TaskReportTool,          # 长跑任务汇报
@@ -905,6 +907,9 @@ class ACPServer:
                         "sessionId": active_sid,
                         "usage": usage,
                         "verdict": verdict,
+                        # 记忆候选卡：本轮自动抽到的事实随收尾消息一起回给前端，
+                        # 让「系统记住了什么」在对话里可见（G1 闭环的可见面）。
+                        "memoryCandidates": getattr(agent, "_last_memory_candidates", []) or [],
                     },
                 )
 

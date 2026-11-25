@@ -146,6 +146,12 @@ class PromptBuilder:
         persona_block = self._build_persona_block()
         if persona_block:
             stable_parts.append(persona_block)
+
+        # 角色段（性格）与身份块分开：身份是"我是谁"，性格是"我怎么说话"。
+        # 正文来自 apps/shell/web/assets/persona-core.json，浏览器里的助手读同一份。
+        character_block = self._build_character_block()
+        if character_block:
+            stable_parts.append(character_block)
         # 2. 工具清单：只随 load_tools / 权限变化，与"这一轮说了什么"无关。
         tools_block = self._build_tools_block(tools) if tools else ""
         if tools_block:
@@ -333,6 +339,28 @@ class PromptBuilder:
 
             return format_block(load_identity(self.config.workspace or None))
         except Exception:  # noqa: BLE001 - 身份文件损坏不能拦住主流程
+            return ""
+
+    def _build_character_block(self) -> str:
+        """角色段：性格与说话方式，正文来自 apps/shell/web/assets/persona-core.json。
+
+        为什么读外壳的静态文件：那份 JSON 同时被浏览器 fetch 走（assistant.js 的
+        台词），是唯一来源。内核再抄一份就等于把"同一个名字两副面孔"请回来——
+        上一版正是把性格写在 persona.js 里、而 persona.js 无人调用，于是白写。
+
+        读不到就返回空：人格缺失不能拦住对话。
+        """
+        try:
+            import json
+            from pathlib import Path
+
+            core_path = (
+                Path(__file__).resolve().parents[3]
+                / "apps" / "shell" / "web" / "assets" / "persona-core.json"
+            )
+            core = json.loads(core_path.read_text(encoding="utf-8"))
+            return (core.get("prompt_block") or "").strip()
+        except Exception:  # noqa: BLE001 - 人格文件损坏不能拦住主流程
             return ""
 
     def _default_system_prompt(self) -> str:

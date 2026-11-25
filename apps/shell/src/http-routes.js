@@ -1267,6 +1267,67 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       json(res, r.ok ? 200 : 404, r); return;
     }
 
+    // ===== /api/files/*：对话里的附件气泡（info=元数据，download=取文件）=====
+    // 为什么单独一组路由而不是复用 /uploads/：/uploads/ 只认数据卷里那一层目录，
+    // 而"发文件"要发的是工作区里任意产物（pages/x.html、报告、导出表）。
+    // 所以这里显式限定两个根：工作区 + 数据目录，其它路径一律 403——
+    // 否则这个接口等于给对话开了一个任意文件读取口子。
+    if ((urlPath === '/api/files/info' || urlPath === '/api/files/download') && method === 'GET') {
+      const qf = qp(req.url);
+      const raw = String(qf.path || '').trim();
+      // 根列表必须同时包含「仓库根」和「config 里的工作区」：
+      // 实测 config.defaultProject = <repo>/workspace，而 shell 的 cwd 与 NOVA_WORKSPACE
+      // 都是 <repo> 本身 —— 只认 config 的话，pages/x.html 会被解析到 workspace/pages/x.html
+      // 而 404，绝对路径又会被判越界。两个根都放进来才自洽。
+      const roots = [
+        process.env.NOVA_WORKSPACE,
+        path.resolve(__dirname, '../../..'),
+        config.defaultProject,
+        config.dataDir,
+        process.cwd(),
+      ].filter(Boolean).map((p) => path.resolve(p));
+      const base = roots[0] || process.cwd();
+      const cand = raw ? (path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(base, raw)) : '';
+      const allowed = !!cand && roots.some((r) => cand === r || cand.startsWith(r + path.sep));
+      if (!allowed) { json(res, 403, { ok: false, error: '路径不在允许范围内' }); return; }
+      fs.stat(cand, (err, st) => {
+        if (err || !st || !st.isFile()) { json(res, 404, { ok: false, error: '文件不存在' }); return; }
+        const name = path.basename(cand);
+        const ext = path.extname(name).toLowerCase();
+        const MIME = {
+          '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8',
+          '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8',
+          '.json': 'application/json; charset=utf-8', '.csv': 'text/csv; charset=utf-8',
+          '.js': 'text/javascript', '.css': 'text/css', '.xml': 'application/xml',
+          '.pdf': 'application/pdf', '.zip': 'application/zip', '.png': 'image/png',
+          '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+          '.webp': 'image/webp', '.svg': 'image/svg+xml', '.mp4': 'video/mp4',
+          '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        };
+        const mime = MIME[ext] || 'application/octet-stream';
+        if (urlPath === '/api/files/info') {
+          json(res, 200, { ok: true, name, size: st.size, mime, ext });
+          return;
+        }
+        const inline = ['1', 'true'].indexOf(String(qf.inline || '')) >= 0;
+        const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '');
+        const disp = (inline ? 'inline' : 'attachment')
+          + "; filename*=UTF-8''" + encodeURIComponent(name)
+          + '; filename="' + ascii + '"';
+        res.writeHead(200, {
+          'Content-Type': mime,
+          'Content-Length': st.size,
+          'Content-Disposition': disp,
+          'Cache-Control': 'no-store',
+        });
+        const rs = fs.createReadStream(cand);
+        rs.on('error', () => { try { res.destroy(); } catch {} });
+        rs.pipe(res);
+      });
+      return;
+    }
+
     // ===== /uploads/* 静态文件（数据卷上传目录） =====
     if (urlPath.startsWith('/uploads/')) {
       const fname = path.basename(urlPath.slice('/uploads/'.length));

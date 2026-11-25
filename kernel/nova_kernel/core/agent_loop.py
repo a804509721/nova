@@ -1076,9 +1076,20 @@ class AgentRunLoop:
         # 原来 auto_extract 定义了却没有任何调用点 —— "每轮结束自动抽事实落盘"
         # 等于从未发生过。这里在每轮开头抽（用户原话是唯一可信来源），
         # 抽到即按 PROMOTE_TAGS 落盘，并带上本轮 conv_id 便于日后撤销。
+        # 抽到的候选要摆到人眼前（记忆候选卡）：只写日志的话，用户永远不知道
+        # 系统替他记住了什么，闭环就缺了「看得见」这一环。每轮重置，避免重复上报。
+        self._last_memory_candidates = []
         if self.memory and user_input.strip():
             try:
-                self.memory.auto_extract(user_input, conv_id=conv_id)
+                _added = self.memory.auto_extract(user_input, conv_id=conv_id) or []
+                self._last_memory_candidates = [
+                    {
+                        "id": getattr(e, "id", ""),
+                        "text": getattr(e, "text", ""),
+                        "tags": list(getattr(e, "tags", []) or []),
+                    }
+                    for e in _added
+                ]
             except Exception as exc:  # 记忆抽取失败不影响本轮
                 logging.getLogger(__name__).warning("auto_extract failed: %s", exc)
 

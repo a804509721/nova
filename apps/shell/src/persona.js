@@ -80,12 +80,31 @@ function currentWorkspace({ config, store }) {
   }
 }
 
+// ===== 人格段：和右下角那个助手共用一份文件 =====
+// 起因：NOVA_PERSONA 通篇只有规矩、没有角色，于是"她"有脾气、"我"没有——
+// 同一个名字两副面孔。现在两边都从 persona-core.json 读，改台词等于改人格。
+const CHARACTER_BLOCK = (() => {
+  try {
+    const fs = require('fs');
+    const path = require('path');
+    const core = JSON.parse(fs.readFileSync(
+      path.join(__dirname, '..', 'web', 'assets', 'persona-core.json'), 'utf8'));
+    // 正文只从文件取，不在这里拼——内核 prompt_builder 读的是同一个字段，
+    // 两边各拼一份就是"同一个名字两副面孔"的老毛病。
+    return core.prompt_block || '';
+  } catch {
+    return ''; // 人格文件坏了不能拦住对话，退化成原来那份纯规矩人设
+  }
+})();
+// CHARACTER_BLOCK 是字符串，NOVA_PERSONA 也是字符串（不是数组），所以不 push，
+// 在下面的 parts 里直接接上。
+
 /**
  * 组装对话用的 system 提示词：默认人设 + 用户写的 SOUL/USER（内核格式）。
  * @returns {string} 永不为空
  */
 function buildChatSystemPrompt({ config, store, workspace } = {}) {
-  const parts = [NOVA_PERSONA];
+  const parts = [NOVA_PERSONA, CHARACTER_BLOCK];
   try {
     const ws = workspace || currentWorkspace({ config, store });
     const block = identityText({ workspace: ws, home: os.homedir() });

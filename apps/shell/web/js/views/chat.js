@@ -316,7 +316,128 @@ export function addTool(t){
    正文里不再有工具卡片与日志折叠组——过程只进右侧运行面板。
    这里保留 addToolCall / addTool 两个出口，负责「失败回正文」这条唯一例外。 */
 
+/* ===== 附件气泡：send_file → 聊天软件式文件卡片 =====
+   为什么放正文而不是右侧运行面板：工具调用是过程，但**发出去的文件是交付物**。
+   把交付物塞进折叠的命令列表里，用户还得展开一层才知道东西在哪、能不能点。
+   所以 send_file 单独走一条渲染路径：正文里一张卡片，图标/文件名/大小/下载。
+   样式随模块注入（不走 css 目录）：卡片必须和这份渲染逻辑同生共死，
+   分开放容易被后来的全局样式盖掉，出现"有逻辑没外形"的半成品。 */
+const _ATT_CSS = `
+.msg.att{display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin:8px 0 12px;}
+.att-card{display:flex;align-items:center;gap:10px;width:340px;max-width:82%;
+  padding:10px 12px;background:var(--bg-elev,#fff);border:1px solid var(--line,rgba(20,40,80,.12));
+  border-radius:10px;box-shadow:0 1px 2px rgba(20,40,80,.06);transition:box-shadow .16s,border-color .16s,transform .16s;}
+.att-card:hover{box-shadow:0 4px 14px rgba(20,40,80,.12);border-color:rgba(20,40,80,.2);transform:translateY(-1px);}
+.att-ico{flex:0 0 38px;width:38px;height:38px;border-radius:8px;display:grid;place-items:center;
+  color:#fff;font:600 10px/1 ui-sans-serif,system-ui,sans-serif;letter-spacing:.6px;}
+.att-ico.doc{background:#2f6fed;} .att-ico.code{background:#e07b39;}
+.att-ico.img{background:#2aa06a;} .att-ico.pdf{background:#d8433b;}
+.att-ico.zip{background:#7a5cd6;} .att-ico.data{background:#1f9c8f;}
+.att-ico.media{background:#b4529e;}
+.att-meta{min-width:0;flex:1;}
+.att-name{font-size:13px;line-height:1.35;color:var(--txt,#1a2433);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.att-sub{font-size:11.5px;color:#86909c;margin-top:2px;}
+.att-dl{flex:0 0 auto;padding:5px 12px;border-radius:6px;background:var(--brand,#2f6fed);color:#fff;
+  font-size:12px;text-decoration:none;line-height:1.4;}
+.att-dl:hover{filter:brightness(1.07);}
+.att-cap{font-size:12px;color:#86909c;padding-left:2px;max-width:340px;}
+`;
+try {
+  if (!document.getElementById('nx-att-css')) {
+    const st = document.createElement('style');
+    st.id = 'nx-att-css';
+    st.textContent = _ATT_CSS;
+    document.head.appendChild(st);
+  }
+} catch (e) {}
+
+const _attNodes = new Map();
+
+function _attArgs(tc) {
+  let a = tc && tc.args;
+  if (typeof a === 'string') { try { a = JSON.parse(a); } catch (e) { a = null; } }
+  return (a && typeof a === 'object' && !Array.isArray(a)) ? a : null;
+}
+function _attSize(n) {
+  if (!(n >= 0)) return '';
+  const u = ['B', 'KB', 'MB', 'GB'];
+  let s = Number(n), i = 0;
+  while (s >= 1024 && i < u.length - 1) { s /= 1024; i++; }
+  return (i === 0 ? String(Math.round(s)) : s.toFixed(1)) + ' ' + u[i];
+}
+const _ATT_KINDS = [
+  [['.html', '.htm'], 'HTML', 'code'],
+  [['.js', '.css', '.py', '.ts', '.json', '.sh', '.vue'], 'CODE', 'code'],
+  [['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp'], 'IMG', 'img'],
+  [['.pdf'], 'PDF', 'pdf'],
+  [['.zip', '.gz', '.tar', '.7z', '.rar'], 'ZIP', 'zip'],
+  [['.csv', '.xls', '.xlsx'], 'XLS', 'data'],
+  [['.doc', '.docx', '.md', '.txt'], 'DOC', 'doc'],
+  [['.mp4', '.mov', '.mp3', '.wav'], 'MEDIA', 'media'],
+];
+function _attKind(name) {
+  const n = String(name || '').toLowerCase();
+  for (const [exts, label, cls] of _ATT_KINDS) if (exts.some((e) => n.endsWith(e))) return { label, cls };
+  return { label: 'FILE', cls: 'doc' };
+}
+
+export function addAttachment(tc) {
+  const a = _attArgs(tc);
+  if (!a || !a.path) return false;
+  const raw = String(a.path);
+  const name = String(a.name || raw.split(/[\\/]/).pop() || '文件');
+  const caption = String(a.caption || '');
+  const inline = !!a.inline;
+  // /api/* 要过令牌门禁，而 <a href> 带不了请求头 —— 只能走 ?token=（服务端 requestToken 认这个）
+  const _tok = (typeof window !== 'undefined' && window.NOVA_TOKEN) ? window.NOVA_TOKEN : '';
+  const href = '/api/files/download?path=' + encodeURIComponent(raw) + '&inline=' + (inline ? 1 : 0)
+    + (_tok ? '&token=' + encodeURIComponent(_tok) : '');
+
+  let box = (tc.id && _attNodes.get(tc.id)) || null;
+  if (box) return true; // 同一次调用会来 running/done 两遍，只画一张卡
+  box = document.createElement('div');
+  box.className = 'msg att';
+  const k = _attKind(name);
+  box.innerHTML =
+    '<div class="att-card">' +
+      '<div class="att-ico ' + k.cls + '">' + k.label + '</div>' +
+      '<div class="att-meta"><div class="att-name"></div>' +
+        '<div class="att-sub">' + (inline ? '点击预览' : '点击下载') + '</div></div>' +
+      '<a class="att-dl" target="_blank" rel="noopener">' + (inline ? '预览' : '下载') + '</a>' +
+    '</div>' +
+    (caption ? '<div class="att-cap"></div>' : '');
+  const nameEl = box.querySelector('.att-name');
+  nameEl.textContent = name;
+  nameEl.title = raw;
+  const link = box.querySelector('.att-dl');
+  link.href = href;
+  if (!inline) link.setAttribute('download', name);
+  if (caption) box.querySelector('.att-cap').textContent = caption;
+  els.msgs.appendChild(box);
+  scroll();
+  if (tc.id) _attNodes.set(tc.id, box);
+  // 前端不知道文件多大：补拉一次元数据，别让卡片上永远缺斤数
+  fetch('/api/files/info?path=' + encodeURIComponent(raw), {
+    headers: _tok ? { 'x-nova-token': _tok } : {},
+  })
+    .then((r) => r.json())
+    .then((info) => {
+      if (!info || !info.ok) return;
+      const sub = box.querySelector('.att-sub');
+      if (sub) sub.textContent = _attSize(info.size) + (inline ? ' · 点击预览' : ' · 点击下载');
+    })
+    .catch(() => {});
+  return true;
+}
+
 export function addToolCall(tc){
+  // send_file：交付物不是过程 → 正文画文件卡片，不进右侧运行面板
+  if(tc && tc.tool === 'send_file'){
+    let ok=false;
+    try{ ok = addAttachment(tc); }catch(e){ ok=false; }
+    if(ok) return;
+  }
   // 工具调用（名字 / 参数 / 输出）是过程，只进右侧运行面板，不再铺进正文。
   // 唯一的例外仍然是失败：失败要在正文里看得见，所以额外补一条红字。
   if(!tc)return;
@@ -1181,6 +1302,58 @@ function flashCopied(btn){
    - retry=true（实时）：state.lastAgentPrompt 还在内存，重试按钮可用；
    - retry=false（历史回放）：刷新后 lastAgentPrompt 已丢，绝不渲染一个点了没反应的假按钮，
      只保留失败标记 + 原因。用户要重跑，直接把当时那条 user 消息再发一次即可。 */
+/* ===== 收尾徽标 + 记忆候选卡 =====
+   必须画在 renderMarkdown 之后：正文每次重渲染都会重建 DOM，
+   先追加的节点会被冲掉。所以调用点在渲染行之后，而不是流式过程中。 */
+function decorateRunDone(m){
+  const at=state.cur&&state.cur.querySelector('.at');
+  if(!at) return;
+  const bar=document.createElement('div');
+  bar.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;font-size:11px;color:#64748b';
+  const chip=(txt,bg,fg)=>{
+    const s=document.createElement('span');
+    s.textContent=txt;
+    s.style.cssText='background:'+bg+';color:'+fg+';border-radius:10px;padding:1px 8px';
+    return s;
+  };
+  bar.appendChild(chip('耗时 '+(m.elapsed||0)+'s','#eef2f8','#33507d'));
+  const u=m.usage||{};
+  const tk=u.total_tokens||u.totalTokens||0;
+  if(tk) bar.appendChild(chip('上下文 '+(tk>1000?(tk/1000).toFixed(1)+'k':tk)+' tok','#f5f3ff','#5b21b6'));
+  const cost=chip('本轮 ¥…','#f1f5f9','#64748b');
+  bar.appendChild(cost);
+  at.appendChild(bar);
+  // 成本取网关回报，按本轮时长窗口累加，不按单价估算
+  fetch('/api/gateway/usage').then(r=>r.json()).then(g=>{
+    const from=Date.now()-((m.elapsed||0)*1000)-3000;
+    const rows=(g.recent||[]).filter(r=>+r.ts>=from);
+    // 成本统一取网关回报的人民币字段（costCny），美元字段只作兜底
+    const c=rows.reduce((a,r)=>a+(+(r.costCny!=null?r.costCny:r.cost)||0),0);
+    cost.textContent='本轮 ¥'+((rows.length&&c)?c.toFixed(4):'—');
+  }).catch(()=>{cost.textContent='本轮 ¥—';});
+  const cands=m.memoryCandidates||[];
+  if(cands.length){
+    const card=document.createElement('div');
+    card.style.cssText='margin-top:8px;border:1px solid #e3e8ef;border-radius:8px;padding:10px 12px;background:#fbfcfe';
+    const head=document.createElement('div');
+    head.textContent='本轮抽到 '+cands.length+' 条候选记忆';
+    head.style.cssText='font-size:11px;color:#64748b;margin-bottom:6px';
+    card.appendChild(head);
+    cands.forEach(c=>{
+      const row=document.createElement('div');
+      row.textContent='• '+(c.text||'');
+      row.style.cssText='font-size:12px;color:#1f2937;margin:3px 0';
+      card.appendChild(row);
+    });
+    const a=document.createElement('a');
+    a.href='#/settings';
+    a.textContent='去记忆页查看 / 撤销';
+    a.style.cssText='font-size:11px;color:#2f6fd0;text-decoration:none';
+    card.appendChild(a);
+    at.appendChild(card);
+  }
+}
+
 export function renderRunFail({reason='',elapsed=null,retry=false}={}){
   const line=document.createElement('div');line.className='runfail';
   const r=reason?String(reason).slice(0,160):'';
@@ -1222,6 +1395,8 @@ export function endRun(ok,m){
     }
   }
   if(state.cur){const at=state.cur.querySelector('.at');if(at)renderMarkdown(at);}
+  // 渲染完再追加徽标/候选卡，否则会被上面这行的重渲染冲掉
+  try{decorateRunDone(m);}catch(_e){}
   // 失败收尾条：成败一眼可见，失败原因直接给出，一键重试
   if(failBar){
     // 实时结束：state.lastAgentPrompt 还在内存里，重试按钮可用。

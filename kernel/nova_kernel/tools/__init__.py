@@ -39,6 +39,7 @@ from nova_kernel.tools.load_tools_tool import LoadToolsTool
 from nova_kernel.tools.skill_tool import LoadSkillTool
 from nova_kernel.tools.image_tool import GenerateImageTool
 from nova_kernel.tools.artifact_tool import SaveArtifactTool
+from nova_kernel.tools.send_file_tool import SendFileTool
 
 __all__ = [
     # File tools
@@ -79,6 +80,8 @@ __all__ = [
     "LoadSkillTool",
     "GenerateImageTool",
     "SaveArtifactTool",
+    # 把文件作为附件气泡发到对话里
+    "SendFileTool",
     # Web
     "WebSearchTool",
     "WebFetchTool",
