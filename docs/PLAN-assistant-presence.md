@@ -12,6 +12,9 @@
 需要一条总线把对话事件送给她，再给一套「事件 → 动作」的映射。
 动作数量是次要的，**映射准不准才是决定像不像活人的关键**。
 
+**技术路线（已定）**：Live2D 2D 分层接管常态动作，视频素材负责大动作，**3D 不做**。
+理由在 3.2。
+
 ---
 
 ## 1. 现状（代码事实）
@@ -95,32 +98,81 @@ L2 的价值只有在 L0 的通道稳定后才谈得上。
 
 ---
 
-## 3. 「能做任何动作」现实吗
+## 3. 「能做任何动作」怎么实现
 
-先说结论：**字面意义的「任何动作」做不到；「看起来任何动作」完全现实，
-但正确形态不是「更多视频」，是「分层骨骼 + 少量视频」混合。**
+### 3.0 结论
 
-三个约束只能同时满足两个：零延迟、动作无限、保住 2D 立绘风格。
+**任意动作 = 动作必须是「算」出来的，不能是「预存」的。** 要算，就必须有一个
+可被驱动的变形结构，也就是「模型」。所以真正的问题从来不是「要不要模型」，
+而是「**2D 分层模型，还是 3D 网格模型**」。
 
-### 路线对比
+本项目选择：**Live2D 2D 分层接管常态动作，视频素材负责大动作，3D 不碰。**
 
-| 路线 | 覆盖 | 上限 | 代价 | 判断 |
+一句补充：字面意义的「任意动作 + 零延迟 + 保住立绘风格」三者不可兼得，
+任何方案都是在这三者之间取舍——下面的对比就是在不同取舍间选。
+
+### 3.1 路线对比
+
+| 路线 | 动作来源 | 上限 | 代价 | 结论 |
 |---|---|---|---|---|
-| **A 预生成视频库**（现在这条） | 枚举 | 动作数 = 库里条数 | 每条 5s / 0.5MB；50 条约 25MB，懒加载可接受 | 走，但只是「大动作」层 |
-| **B 分层骨骼**（Live2D / DragonBones / Spine） | **连续空间** | 头/眼/嘴/躯干/手臂任意组合，近乎无限 | 美术要重出**分部件图**；技术接 runtime | **这才是「任何动作」的正确形态** |
-| **C 实时生成**（i2v on demand） | 真无限 | — | 每次 30~60s + 抠图 | 不可行，除非预生成缓存（= 回到 A）|
+| **A 预生成视频库**（现在这条） | 库里预存 | 枚举，没存的做不出 | 每条 0.5MB；50 条约 25MB | 保留，只做「大动作」层 |
+| **B 2D 分层骨骼**（Live2D / DragonBones / Spine） | 参数插值 | 头/眼/嘴/躯干/手臂任意组合，近乎无限 | 切分部件 + 拉网格，**1 天内** | **主线，管常态** |
+| **C 3D 网格 + 骨骼** | 骨骼动画 | 真·任意，含任意角度 | 建模+绑骨+蒙皮+卡通着色，**数天到一周** | **排除**，见 3.2 |
+| **D 实时生成**（i2v on demand） | AI 现生成 | 理论无限 | 每次 30~60s + 抠图，脸会漂 | 不可行 |
 
-### 为什么 B 是对的方向
+### 3.2 为什么排除 3D（硬件够也不做）
 
-- Live2D 的行业地位就是干这个的：呼吸、眨眼、视线跟随、点头、耸肩、摊手、
-  嘴型同步，全是参数插值，**不需要新素材**，组合空间近似无限。
-- 你这套半写实动漫立绘很适合 Live2D，形变幅度小、边缘干净。
-- **但 Live2D 做不了大动作**：军体拳、砸东西、转圈，形变太大必须靠视频素材。
-- 所以终局是 **B 做常态 + A 做大动作**——VTuber 就是这么干的，不是二选一。
+硬件够用 ≠ 应该做。三条否决理由，按严重程度：
 
-### 更关键的一点：动作数量不是瓶颈
+1. **脸一定会走形。** 这个角色最值钱的就是那张脸——半写实动漫风、青色透明面罩、
+   细致发丝。转 3D 之后：发丝必成片状、面罩的透明质感大概率丢失、
+   发光缝线变贴图一动就穿模。**3D 的脸是「重建」出来的，Live2D 的脸「就是原图」。**
+2. **对一个桌面助手是过度设计。** 3D 独有的能力是「任意角度旋转」和「大动作自己算」。
+   但桌面小人永远正面朝用户，不需要转 360°；大动作已有视频素材覆盖。
+3. **成本差 10 倍。**
 
-现在 10 条素材，问题是**她随机播**。给她 100 条，还是随机播，还是抽奖。
+| | Live2D（2D 分层） | 3D |
+|---|---|---|
+| 要做的事 | PS 切十几块 + 拉网格 | 建模 + 绑骨 + 蒙皮 + 重画贴图 + 调 toon shader |
+| 工时 | 1 天内 | 数天到一周 |
+| 脸会不会变 | **不会** | **一定变** |
+| 硬件 | 不需要显卡 | 需要独显 |
+
+**如果仍然想验证 3D**：只做一件事——用 Hunyuan3D-2mini 把
+`assets/assistant/ref/pose-stand.png` 转一次，**10 分钟出结果**，看脸认不认得出。
+认不出就立刻判死刑，不要投入一晚上。
+
+### 3.3 Live2D 落地要点
+
+**切图清单**（PS 里按此分层，每层留 20% 重叠便于形变）：
+
+```
+身体层    torso（躯干+服装）
+头部层    head（后发 / 头 / 脸 / 前发 / 呆毛）
+五官层    eyebrow-l/r、eye-l/r（眼白+瞳+高光分开）、mouth（开合 3 形）
+手臂层    arm-l/r-upper、arm-l/r-lower、hand-l/r
+腿脚层    leg-l/r、shoe-l/r
+配件层    visor（青色面罩，独立层才能做透明度变化）、emblem
+```
+
+**runtime 选型**：
+
+| 方案 | 费用 | 判断 |
+|---|---|---|
+| `pixi-live2d-display` + Cubism SDK | 年营收 1000 万日元以下免费 | **首选**，生态最全 |
+| DragonBones | 免费开源 | 官方已停维护，仅社区分支，不选新项目 |
+| Spine | $69/年起 | 要付费，且更偏游戏 |
+
+**与视频素材的交接规则**（避免两套系统打架）：
+
+- Live2D 负责：idle 呼吸、眨眼、视线跟随、点头/摇头、耸肩、说话嘴型
+- 视频素材负责：军体拳、砸东西、转圈、敲键盘、捂脸、伸懒腰
+- 切换时先淡出 Live2D canvas、再淡入 `<img>`，两者**不同时可见**，
+  否则比例/光影不一致会穿帮
+
+### 3.4 动作数量不是瓶颈，映射才是
+
+现在库里 10 条真动作（还在扩），问题是**她随机播**。给她 100 条，还是随机播，还是抽奖。
 
 > 10 条对得上场景 > 100 条随机播。
 
@@ -153,18 +205,23 @@ and she returns to exactly the same standing pose as the first frame.
 2. `returns to exactly the same standing pose as the first frame` — 否则接不上循环
 3. `whole body always stays fully inside the frame` — 否则手/脚出画被裁
 
-### 4.3 今晚建议生成的 6 条（按联动价值排序）
+### 4.3 今晚要生成的动作（只做 3 条，别全做）
 
-| 优先级 | 名字 | 动作描述（填进模板） | 用在哪 | 为什么值 |
+先分清哪些**该用视频做**、哪些**将来会被 Live2D 取代**，别白干：
+
+| 优先级 | 名字 | 动作描述（填进模板） | 用在哪 | 该不该做视频 |
 |---|---|---|---|---|
-| 1 | `type` | sits slightly forward and types on an invisible keyboard with both hands, fingers moving fast | `tool_call` 时 | Nova 调工具时她在旁边敲键盘，联动感最强 |
-| 2 | `facepalm` | raises one hand and covers her face, shaking her head slowly | Nova 报错 / 犯蠢 | 金句场景，几乎每条失败对话都用得上 |
-| 3 | `nod` | nods her head twice with a small smile | `done` 确认 | 最基础的正反馈 |
-| 4 | `shrug` | shrugs both shoulders with palms up, tilting her head | 「不知道 / 没办法」 | 覆盖大量模糊回答 |
-| 5 | `lean` | leans forward toward the camera, peering closely as if reading a screen | 看代码 / 画图 | 配 L1 的「我看看」 |
-| 6 | `deny` | shakes her head left and right firmly | 提醒 / 不同意 | 配「这样不行」 |
+| 1 | `type` | sits slightly forward and types on an invisible keyboard with both hands, fingers moving fast | `tool_call` 时 | **做**，形变大，Live2D 做不了 |
+| 2 | `facepalm` | raises one hand and covers her face, shaking her head slowly | Nova 报错 / 犯蠢 | **做**，手要遮脸，必须视频 |
+| 3 | `lean` | leans forward toward the camera, peering closely as if reading a screen | 看代码 / 画图 | **做**，带透视变化 |
+| 4 | `nod` | nods her head twice with a small smile | `done` 确认 | 可跳过，Live2D 点头更灵活（能停在任意角度） |
+| 5 | `shrug` | shrugs both shoulders with palms up, tilting her head | 「不知道 / 没办法」 | 可跳过，Live2D 耸肩更好 |
+| 6 | `deny` | shakes her head left and right firmly | 提醒 / 不同意 | 可跳过，同 `nod` |
 
-前两条做出来，L0 就有完整闭环了。
+**所以晚上只做前 3 条就够**，`nod` / `shrug` / `deny` 这类「小幅、可中断」的动作
+交给 Live2D 更划算——视频版只能整段播完，不能摇一半被人打断就停。
+
+前两条做出来，L0 的闭环就完整了。
 
 ### 4.4 后处理（已验证，逐字可用）
 
@@ -241,7 +298,9 @@ function canIdle(){ return !!root && !chatGhost && !busy && !menuOpen && !chatRu
 | P1 | 总线 + `running` 冻结待机 + done/error/thinking 三个反应 | 0 | 1~2h |
 | P2 | `tool_call` → 敲键盘、`delta` → 跟读嘴型 | `type` | 0.5h（素材就位后）|
 | P3 | L1 关键词联动（CUES 表） | 0 | 1h |
-| P4 | 评估 L2（内核返回 `assistant_act`） | 0 | 半天，风险高 |
-| P5 | 评估 Live2D 迁移（分部件重出美术） | 重做美术 | 数天，另立项 |
+| P4 | Live2D 接入：切图 → 拉网格 → 上 `pixi-live2d-display`，接管 idle/眨眼/视线/嘴型 | 切图 | 1 天，独立排期 |
+| P5 | 评估 L2（内核返回 `assistant_act`） | 0 | 半天，风险高 |
 
-P1 是地基，做完再谈其它。
+**顺序上的判断**：P1 是地基，必须先做——总线不通，给再多素材、上 Live2D 也一样是自娱自乐。
+P4（Live2D）价值最高但独立性强，可以等 P1~P2 上线、观感验收之后再启动。
+**3D 不进路线图**（理由见 3.2）。
