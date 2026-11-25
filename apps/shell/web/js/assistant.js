@@ -25,6 +25,11 @@ const VID_ACT = {
   shy:     { src:'/assets/assistant/shy.webp',     lines:['别、别看我…','脸好烫…','讨厌啦。'] },
   spin:    { src:'/assets/assistant/spin.webp',    lines:['转一圈～','看我裙子飞起来没。'] },
   fist:    { src:'/assets/assistant/fist.webp',    lines:['一套军体拳，活动活动筋骨。','哼，练练。','别惹我，我会打拳。'] },
+  /* v6 新增：L0 状态联动三件套（品红 colorkey 管线出的全身透明 WebP） */
+  type:     { src:'/assets/assistant/type.webp',     lines:[] },  // 工具调用陪跑，不抢话
+  facepalm: { src:'/assets/assistant/facepalm.webp', lines:[] },  // 报错捂脸，不抢话
+  // lean 不用视频：AI 出片总是把「凑近」理解成镜头推近→近景脚出画、抠图破碎。
+  // 改纯 CSS 推近（.act-lean），轻、稳、无素材。
 };
 const POS_KEY = 'nova.assistant.pos';
 const CHATTER_KEY = 'nova.assistant.chatter';   // quiet | normal | chatty
@@ -43,6 +48,7 @@ const ACT_DUR = {
   'glance-l':1500, 'glance-r':1500,
   stretch:4600, doze:4600, wave:3600, think:3600, happy:3600,
   pat:3600, angry:3600, shy:3600, spin:4200, fist:5300,
+  type:4000, facepalm:3000,
   sway:2800, tilt:2000, peek:2200, bounce:900, shiver:900,
 };
 
@@ -268,6 +274,23 @@ function playAct(name, dur){
   }
   if(actNextTimer){ clearTimeout(actNextTimer); actNextTimer=null; }
   actEndTimer=setTimeout(()=>{ clearAct(); scheduleAct(); }, dur);
+}
+/* 陪跑动作：Nova 真干活时（runOn=true）播，playAct 会被 canIdle 拦，所以单开一个。
+   播完回到忙态站姿，不动 scheduleAct（那是空闲调度，跑完自会接上）。 */
+let busyActTimer=null, lastBusyAct={};
+function playBusyAct(name, dur){
+  if(!root || !VID_ACT[name]) return;
+  // 同一种动作 6 秒内别重播，防止工具连发时疯狂抽搐
+  const now=Date.now();
+  if(lastBusyAct[name] && now-lastBusyAct[name] < 6000) return;
+  lastBusyAct[name]=now;
+  if(busyActTimer){ clearTimeout(busyActTimer); busyActTimer=null; }
+  clearAct();
+  actClass='act-'+name;
+  root.classList.add(actClass);
+  ensureAct(name);
+  setBody(VID_ACT[name].src, true);
+  busyActTimer=setTimeout(()=>{ clearAct(); }, dur||4000);
 }
 function stopAct(){ clearAct(); scheduleAct(); }
 function scheduleAct(){
@@ -934,6 +957,9 @@ function drawEnter(ev){
   ghost.style.opacity='0';
   root.classList.add('na-away');
   setMood('think');
+  // L0：跑进对话俯身作画时，本体先做个「凑近看」的推近（纯 CSS，无素材）
+  root.classList.add('act-lean');
+  setTimeout(()=>{ if(root) root.classList.remove('act-lean'); }, 3000);
   requestAnimationFrame(()=>requestAnimationFrame(()=>{
     ghost.classList.add('in');
     ghost.style.transform='';
@@ -1025,6 +1051,8 @@ function onRunError(){
   if(!runOn) return;
   runFailAt=Date.now();
   setMood('error');
+  // L0：报错 = 捂脸（素材没就绪就自动跳过）
+  if(ready.has(VID_ACT.facepalm.src)) playBusyAct('facepalm', 3000);
   // 刚起跑就报错的，多半是参数/网络问题，一句话都别多；跑了一会儿才炸的才值得点名
   if(!runFailSaid && Date.now()-runT0 > 3000){ runFailSaid=true; runSay('runFail','fail'); }
 }
@@ -1032,6 +1060,8 @@ function onToolCall(d){
   if(!runOn) return;
   if(d && d.error){ runFailAt=Date.now(); setMood('error'); return; }
   runTools++;
+  // L0：工具调用 = 她在替你动手，播敲键盘陪跑（素材没就绪就自动跳过，不影响功能）
+  if(ready.has(VID_ACT.type.src)) playBusyAct('type', 4000);
   // 工具连着上来说明真在改东西，这句只给一次，且要跑够 10 秒、至少 3 次调用才说
   if(!runWorkSaid && runTools>=3 && Date.now()-runT0>10000){
     runWorkSaid = runSay('runWork');

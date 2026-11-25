@@ -1,9 +1,9 @@
 # 助手临场感：从「自娱自乐」到「和对话对象联动」
 
-> 状态：L0 已落地（2026-11-25，`ws.js` 总线 + `assistant.js` 订阅）；L1 / L2 与 Live2D 未实现
-> 涉及：`apps/shell/web/js/ws.js`、`assistant.js`、`views/chat.js`、可选 `kernel/nova_kernel/core/agent_loop.py`
+> 状态：L0 全闭环已落地（2026-11-25 深夜）——`ws.js` 总线 + `assistant.js` 订阅 + **三个联动动作 `type`/`facepalm`/`lean` 全部上线**；L1 / L2 与 Live2D 未实现
+> 涉及：`apps/shell/web/js/ws.js`、`assistant.js`、`views/chat.js`、`web/css/assistant.css`、可选 `kernel/nova_kernel/core/agent_loop.py`
 > 素材：`apps/shell/web/assets/assistant/*.webp`
-> 对照日期：2026-11-25 22:40（`HEAD=5cd0150`）。行号一律按**符号名**查，别照抄数字，加过功能就会漂。
+> 对照日期：2026-11-25 23:50。行号一律按**符号名**查，别照抄数字，加过功能就会漂。
 
 ---
 
@@ -231,35 +231,38 @@ and she returns to exactly the same standing pose as the first frame.
 
 ### 4.3 下一批要生成的动作（只做 3 条，别全做）
 
-> 状态（2026-11-25 22:40 核对）：**`type` / `facepalm` / `lean` 一条都还没做** ——
-> `VID_ACT` 里仍是原本 10 条，`assets/assistant/` 下没有对应文件。
-> 这是 L0 闭环还缺的那一半：总线通了，但「工具调用时该敲键盘」没有素材可播。
+> 状态（2026-11-25 23:50 核对）：**三条已全部落地** —— `type` / `facepalm` 是白底 floodFill 管线的透明动态 WebP（`assets/assistant/type.webp` 452KB、`facepalm.webp` 468KB，37 帧 / 486px 高，和现有 10 条同规格）；`lean` **不用视频**，改纯 CSS 推近（`.na-root.act-lean .na-avatar img` + `@keyframes na-lean-in`）。L0 闭环补齐：总线通了，工具调用/报错/俯身各有动作可播。
+>
+> ⚠ **实测踩坑（重要）**：品红底母版做 MiniMaxH3 I2V 会把人物脑补进整个室内房间 + 推成半身特写（`type`/`facepalm` 两版全废），`lean` 的「凑近」更是被理解成镜头推近 → 近景脚出画、floodFill 抠图破碎。最终结论见 4.4：**I2V 一律走白底母版 + 「纯白色背景」锚定**；透视类动作（凑近/推近）用 CSS，不用视频。
 
 先分清哪些**该用视频做**、哪些**将来会被 Live2D 取代**，别白干：
 
-| 优先级 | 名字 | 动作描述（填进模板） | 用在哪 | 该不该做视频 |
+| 优先级 | 名字 | 动作描述（填进模板） | 用在哪 | 落地方式（2026-11-25 实锤） |
 |---|---|---|---|---|
-| 1 | `type` | sits slightly forward and types on an invisible keyboard with both hands, fingers moving fast | `tool_call` 时 | **做**，形变大，Live2D 做不了 |
-| 2 | `facepalm` | raises one hand and covers her face, shaking her head slowly | Nova 报错 / 犯蠢 | **做**，手要遮脸，必须视频 |
-| 3 | `lean` | leans forward toward the camera, peering closely as if reading a screen | 看代码 / 画图 | **做**，带透视变化 |
+| 1 | `type` | 双手抬到胸前，十指快速一屈一伸交替活动，头微低看着手前方 | `tool_call` 时 | ✅ **视频**，白底 I2V + floodFill。源提示词绝不能写「键盘/打字」，否则脑补出房间 |
+| 2 | `facepalm` | 抬手捂脸，慢慢左右摇头，肩膀垮一下，再放下手 | Nova 报错 / 犯蠢 | ✅ **视频**，白底 I2V + floodFill。手遮脸必须视频 |
+| 3 | `lean` | 俯身凑近看 | 看代码 / 画图 | ✅ **改 CSS**（`.act-lean` 推近），视频版两次跑偏（推镜头→抠图碎），放弃 |
 | 4 | `nod` | nods her head twice with a small smile | `done` 确认 | 可跳过，Live2D 点头更灵活（能停在任意角度） |
 | 5 | `shrug` | shrugs both shoulders with palms up, tilting her head | 「不知道 / 没办法」 | 可跳过，Live2D 耸肩更好 |
 | 6 | `deny` | shakes her head left and right firmly | 提醒 / 不同意 | 可跳过，同 `nod` |
 
-**所以晚上只做前 3 条就够**，`nod` / `shrug` / `deny` 这类「小幅、可中断」的动作
+**前 3 条已做完**，`nod` / `shrug` / `deny` 这类「小幅、可中断」的动作
 交给 Live2D 更划算——视频版只能整段播完，不能摇一半被人打断就停。
 
-前两条做出来，L0 的闭环就完整了。
+前两条做出来，L0 的闭环就完整了 —— 2026-11-25 深夜已做完（见上表落地方式）。
 
 ### 4.4 后处理（已验证，逐字可用）
 
-> **⚠ 两套管线并存，别混用。** 线上这 10 条是 **2026-11-25 00:21** 用「白底 + PIL floodFill」
-> 管线出的（`final_build.py` / `fill_missing.py` 里的 `frame_alpha()`：从四边 floodFill，
-> 只删连通到边缘的背景，保住脸/护甲内部的白）；本节这套「品红 + ffmpeg colorkey」
-> 是当天 18:16 补的新规范，**目前还没有任何已上线素材用它**。
+> **⚠ 品红 colorkey 管线已实测否决（2026-11-25 23:50），别再走它。**
+> 当天 18:16 补的「品红底母版 + ffmpeg colorkey」规范，当晚实跑翻车：
+> MiniMaxH3 见到品红底就脑补室内场景 + 推镜特写（type/facepalm 两版全废），
+> 不是后处理的问题，是 I2V 首帧就跑偏。最终 13 条素材（原 10 + 新 type/facepalm）
+> **全部走同一套「白底 + PIL floodFill」管线**（`final_build.py` / `build_w3.py` 的 `frame_alpha()`）。
+> 下面这套品红命令仅作历史留存，**不要再用于新动作**；透视类动作用 CSS（见 4.3 的 lean）。
 > 两者产物能共存（同首帧、同 486px），但**同一条动作别一半用一套** ——
 > 去边算法不同，边缘处理不一样，拼起来能看出接缝。
-> 下一批动作（4.3 的 `type` / `facepalm` / `lean`）统一走本节这套。
+> ~~下一批动作（4.3 的 `type` / `facepalm` / `lean`）统一走本节这套。~~
+> **已否决**：实测证明品红 I2V 必跑偏，新动作同样走白底 floodFill（`build_w3.py`），lean 走 CSS。
 
 ```bash
 # 1) 采样背景色（每条视频都先采，不同批次品红值会飘）
@@ -332,7 +335,7 @@ function canIdle(){ return !!root && !chatGhost && !busy && !menuOpen && !chatRu
 | 阶段 | 内容 | 新素材 | 预估 |
 |---|---|---|---|
 | P1 | 总线 + `running` 冻结待机 + done/error/thinking 三个反应 | 0 | ✅ 2026-11-25 已落地 |
-| P2 | `tool_call` → 敲键盘、`delta` → 跟读嘴型 | `type` | 0.5h（素材就位后）|
+| P2 | `tool_call` → 敲键盘、报错 → 捂脸、画图 → 凑近 | `type`/`facepalm`（lean 走 CSS）| ✅ 2026-11-25 深夜已落地 |
 | P3 | L1 关键词联动（CUES 表） | 0 | 1h |
 | P4 | Live2D 接入：切图 → 拉网格 → 上 `pixi-live2d-display`，接管 idle/眨眼/视线/嘴型 | 切图 | 1 天，独立排期 |
 | P5 | 评估 L2（内核返回 `assistant_act`） | 0 | 半天，风险高 |

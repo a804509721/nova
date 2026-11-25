@@ -602,3 +602,20 @@ body.na-slow .na-smash-wave { animation-duration: 2s !important; }
     animation: none !important;
   }
 }
+/* ===== 助手 v6：lean 凑近看的纯 CSS 推近 =====
+   AI 出片把「凑近看」理解成镜头推近 → 近景脚出画、抠图破碎，
+   所以 lean 不用视频素材，改用 scale 推近，轻且稳。
+   挂在 .na-root.act-lean 上，playBusyAct 之外由 drawEnter 直接加类。
+
+   注意：na-avatar img 有 na-float-v5 无限动画（transform），
+   推近动画必须 !important 覆盖它，否则两者抢 transform。
+*/
+.na-root.act-lean .na-avatar img {
+  animation: na-lean-in 3s ease-in-out !important;
+}
+@keyframes na-lean-in {
+  0%   { transform: scale(1) translateY(0); }
+  38%  { transform: scale(1.16) translateY(-6px); }
+  70%  { transform: scale(1.16) translateY(-6px); }
+  100% { transform: scale(1) translateY(0); }
+}
