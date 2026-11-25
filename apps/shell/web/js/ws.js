@@ -9,6 +9,15 @@ import { esc, modelName } from './utils.js';
 import { renderGroupAvatars } from './views/conv.js';
 import { isForeignRun } from './conv-route.js';
 
+/* ===== 进度总线：把「Nova 现在在干什么」抛给界面其它部分 =====
+   原来这里除了改 DOM 什么也不外抛，桌面助手只能每 900ms 读 state.running 猜，
+   猜不出「刚开始 / 用了什么工具 / 是失败还是跑完」，也对不上准确时刻。
+   这里只负责在关键节点打一声，演成什么样由订阅方决定（assistant.js）。
+   事件名沿用已有的 nova-assistant-* 命名，别再造一套。 */
+function bus(name, detail){
+  try{ window.dispatchEvent(new CustomEvent('nova-assistant-'+name,{detail:detail||{}})); }catch{}
+}
+
 /* ===== 连接横幅：延迟显示，避免短暂抖动闪红条 ===== */
 let connbarTimer = null;
 function showConnbarSoon(delay){
@@ -72,14 +81,29 @@ function flushQueue(){
 }
 
 /* ===== 审批 ===== */
+// 补丁类审批不再把参数糊成一段 JSON：认得出 +/− 行的，直接着色成 diff 卡片，
+// 按钮语义随之变成「拒绝改动 / 接受本次」——省掉「读一段文字猜改了什么」这一环。
+function approvalDiffHtml(text){
+  const t=String(text||'');
+  const lines=t.split('\n');
+  if(lines.filter(l=>/^[+-][^+-]/.test(l)).length<2) return '';
+  const rows=lines.map(l=>{
+    const plus=/^\+/.test(l), minus=/^-/.test(l);
+    const bg=plus?'#e8fbee':minus?'#fdecec':'#ffffff';
+    const fg=plus?'#1a7f37':minus?'#b42318':'#5b6b82';
+    return '<div style="background:'+bg+';color:'+fg+';padding:1px 8px;white-space:pre-wrap;word-break:break-all">'+esc(l||' ')+'</div>';
+  }).join('');
+  return '<div class="apprdiff" style="border:1px solid #e3e8ef;border-radius:6px;overflow:auto;max-height:42vh;font:11px/1.6 ui-monospace,Consolas,monospace">'+rows+'</div>';
+}
 function showApproval(m){
   state.approvalId=m.id;
-  const label=m.command?'危险命令':'任务内容';
-  openModal('⚠️ 需要审批',
+  const diff=approvalDiffHtml(m.prompt);
+  const label=m.command?'危险命令':(diff?'文件改动':'任务内容');
+  openModal(diff?'📝 确认改动':'⚠️ 需要审批',
     '<div class="apprbox"><div class="ab" style="flex:0 0 auto;min-width:150px"><div class="abl">命中规则</div><span class="appr-key">'+esc(m.reason)+'</span></div></div>'+
-    '<div class="mfield"><label>'+label+'</label></div><div class="appr-prompt">'+esc(m.prompt)+'</div>',
-    '<button class="btn-danger" id="apprDeny">拒绝</button>'+
-    '<button class="btn" id="apprOnce">仅本次</button>'+
+    '<div class="mfield"><label>'+label+'</label></div>'+(diff||('<div class="appr-prompt">'+esc(m.prompt)+'</div>')),
+    '<button class="btn-danger" id="apprDeny">'+(diff?'拒绝改动':'拒绝')+'</button>'+
+    '<button class="btn" id="apprOnce">'+(diff?'接受本次':'仅本次')+'</button>'+
     '<button class="btn" id="apprSession">本会话允许</button>'+
     '<button class="btn-primary" id="apprAlways">永久允许</button>');
   const done=(allow,scope)=>{sendApproval(m.id,allow,scope);closeModal()};
@@ -285,7 +309,7 @@ export function connect(){
       if(state.reconnecting){
         state.reconnecting=false;
         if(m.epoch&&state.replayEpoch!==m.epoch)state.replayEpoch=m.epoch;
-        if(m.truncated&&state.running){addErr('连接中断较久，部分过程已丢失，请刷新页面查看完整结果。');endRun(false);}
+        if(m.truncated&&state.running){addErr('连接中断较久，部分过程已丢失，请刷新页面查看完整结果。');endRun(false);bus('run-error',{text:'连接中断，过程已丢失'});}
       }
       return;
     }
@@ -331,6 +355,7 @@ export function connect(){
         updateRunBadge();
       }
       els.send.innerHTML='…';setStat(state.multiMode?'群聊进行中':'运行中','busy');
+      bus('run-start',{convId:m.convId||state.currentConv,mode:m.mode||'agent',model:m.model||m.agents||''});
     }else if(m.type==='delta'){
       if(m.convId&&m.convId!==state.currentConv)return;  // 别的会话在跑，别把它的输出画到这里
       if(m.taskId){
@@ -392,19 +417,23 @@ export function connect(){
         showThinking(label);
       }
       setStat(m.waiting?'等待模型':'思考中','busy');
+      bus('thinking',{seconds:secs,chars:chars,waiting:!!m.waiting});
     }else if(m.type==='tool'){
       if(m.convId&&m.convId!==state.currentConv)return;
       if(m.taskId)return; // 后台任务的工具消息，不污染当前聊天
       hideThinking();
       addTool(m.text);
+      bus('tool',{text:m.text||''});
     }else if(m.type==='tool_call'){
       if(m.convId&&m.convId!==state.currentConv)return;
       if(m.taskId)return;
       hideThinking();
       addToolCall(m);
+      bus('tool-call',{tool:m.tool||'',status:m.status||'',error:(m.status==='error'||!!m.isError)});
     }else if(m.type==='error'){
       hideThinking();
       addErr(m.text);
+      bus('run-error',{text:m.text||''});
     }else if(m.type==='diff'){
       // 改动清单进右栏：正文不再插一张几十行的表（一屏就被它塞满，结论反而看不见）
       if(m.convId&&m.convId!==state.currentConv)return;
@@ -450,6 +479,7 @@ export function connect(){
       if(state.reloadPending){state.reloadPending=false;setTimeout(()=>{try{location.reload();}catch{}},800);}
       if(state.approvalId){state.approvalId=null;closeModal();}
       endRun(true,m);
+      bus('run-done',{convId:m.convId,rc:Number(m.rc)||0,elapsed:Number(m.elapsed)||0,mode:m.mode||''});
     }
   };
 }

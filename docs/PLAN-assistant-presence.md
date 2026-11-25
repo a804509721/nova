@@ -1,6 +1,6 @@
 # 助手临场感：从「自娱自乐」到「和对话对象联动」
 
-> 状态：设计稿（未实现）
+> 状态：L0 已落地（2026-11-25，`ws.js` 总线 + `assistant.js` 订阅）；L1 / L2 与 Live2D 未实现
 > 涉及：`apps/shell/web/js/ws.js`、`assistant.js`、`views/chat.js`、可选 `kernel/nova_kernel/core/agent_loop.py`
 > 素材：`apps/shell/web/assets/assistant/*.webp`
 
@@ -22,12 +22,12 @@
 | 事实 | 位置 | 后果 |
 |---|---|---|
 | `busy` 只表示「她自己正在说话」 | `assistant.js:92` | 不知道 Nova 在干活 |
-| `canIdle()` 只看陪伴/菜单/away | `assistant.js:175` | Nova 报错刷屏时她照样伸懒腰 |
+| `canIdle()` 只看陪伴/菜单/away | `assistant.js:189` | Nova 干活时她照样伸懒腰 → 已加 `!runOn` 冻结 |
 | 待机动作纯随机（权重表 `IDLE_ACTS` / `actsOf()`） | `assistant.js` | 台词与对话内容零关系 |
-| `ws.js` 495 行，**零 `dispatchEvent`** | `ws.js` | 对话事件根本不外流 |
+| `ws.js` 495 行，原本**零 `dispatchEvent`** | `ws.js` | 对话事件不外流 → 2026-11-25 已补进度总线（见 L0）|
 | `chat.js` 只有 3 个 CustomEvent | `chat.js` | 仅陪画笔尖（`nova-assistant-draw-*`）|
 
-结论：两侧都没有接口，联动是**从零搭桥**，不是改参数。
+结论（2026-11-25 前的状态）：两侧都没有接口，联动是从零搭桥，不是改参数。L0 总线已补上，L1/L2 仍是空的。
 
 已具备的、可复用的能力：
 
@@ -41,29 +41,48 @@
 
 ## 2. 三层联动架构
 
-### L0 · 状态感知（必做，0 新素材）
+### L0 · 状态感知（已落地，0 新素材）
 
-在 `ws.js` 各分支末尾抛事件：
+`ws.js` 里加了一个 5 行的 `bus()`，在五个分支末尾抛 `CustomEvent`：
 
 ```js
-const fire = (kind, extra) => window.dispatchEvent(
-  new CustomEvent('nova-chat', { detail: { kind, convId: state.currentConv, ...extra } })
-);
+function bus(name, detail){
+  window.dispatchEvent(new CustomEvent('nova-assistant-'+name, {detail: detail||{}}));
+}
 ```
 
-| ws 事件 | 抛什么 | 她的反应 |
-|---|---|---|
-| `start` | `{kind:'start'}` | 收起待机动作、转向对话区、站直 |
-| `thinking`（>4s） | `{kind:'thinking', secs}` | `think` 素材 + 气泡「让我想想…」 |
-| `delta` | `{kind:'delta', text}` | 进 `na-talking` 跟读嘴型，身体微前倾 |
-| `tool_call` | `{kind:'tool', tool:name}` | **敲键盘**（待新素材）/ 气泡「等一下，我查查」 |
-| `error` | `{kind:'error', text}` | `angry` 或 `facepalm`，气泡「糟了」 |
-| `done` | `{kind:'done', rc}` | `happy`（rc=0）/ `shy`（rc≠0），气泡「搞定～」 |
-| `notify` | `{kind:'notify'}` | `wave` 招手 |
+事件名沿用陪画那套 `nova-assistant-*` 前缀，别再造第二套命名。
 
-**硬规则：`running === true` 期间冻结一切待机小动作。**
-这一条单独做完，观感就是两回事——她不会在 Nova 干活时自己玩。
-实现上就是 `canIdle()` 多加一个 `!chatRunning`，以及 `start` 时 `clearAct()`。
+| ws 分支 | 事件 | detail | 她的反应 |
+|---|---|---|---|
+| `start`（非外部 run） | `run-start` | `{convId,mode,model}` | 停待机动作、`mood-think`、头顶点打「运行中」波纹 |
+| `thinking` | `thinking` | `{seconds,chars,waiting}` | 没在说话时把眼神拉回「在想」 |
+| `tool_call` | `tool-call` | `{tool,status,error}` | 计数；≥3 次且跑了 >10s 说一句「动手了」 |
+| `error` | `run-error` | `{text}` | `mood-error`；跑够 3s 才开口，失败只报一次 |
+| `done` | `run-done` | `{convId,rc,elapsed,mode}` | `rc>0`→error / 否则 happy；跑够 8s 才说「跑完了」 |
+| `resume_done` 补不齐 | `run-error` | — | 同上（连接中断也算失败） |
+
+外部 run（微信通道 / 别的标签页）在 `isForeignRun` 那一层就 return 了，不会误触发。
+
+订阅侧（`assistant.js`）：
+
+- `runOn` 为真时 `canIdle()` 直接返回 false —— **`running` 期间冻结一切待机小动作**，
+  起跑时还顺手 `clearAct()` 并清掉已排队的下一个动作。这一条单独做完，观感就是两回事。
+- 说话有节流：同一轮两次开口至少隔 8 秒，失败只报一次，长跑陪伴只在 45s / 2min 各给一句。
+  她的存在感在于「对得上」，不在于「一直在响」。
+- 台词走人格单一来源：`persona-core.json` 的 `voice.idle.runWork/runLong/runDone/runFail`
+  与 `voice.persona.<档位>.done/fail`，改语气等于改人格，四档性格各有各的收尾话。
+- 轮询 `tick()` 降级成兜底对账（事件漏了 / 重连补发也能把状态拉回来），不再负责说话。
+
+验收钩子（都不用真发消息）：
+
+```text
+?narun=start     起跑态：mood-think + na-busy + 点上的波纹
+?narun=tools     工具堆起来 → 「动手了，等会。」
+?narun=done      跑完 → 「跑完了，你看看。」（把起始时间往前推 12s 才触发台词）
+?narun=fail      失败 → 红点 + 「没跑通，我在这儿陪你查。」
+novaAssistant.run() / .runDone(1)    控制台直接演一遍
+```
 
 ### L1 · 内容联动（可选，0 新素材）
 

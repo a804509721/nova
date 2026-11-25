@@ -50,22 +50,34 @@ const ACT_DUR = {
 const PERSONAS = {
   sweet: { label:'乖巧', hint:'听话、软软的',
     acts:{ happy:4, stretch:3, shy:3, think:2, wave:3, 'glance-l':2, 'glance-r':2, sway:2 },
-    say:{ smash:[], steal:[], fist:['我会一点点。'] } },
+    say:{ smash:[], steal:[], fist:['我会一点点。'],
+          done:['跑完了，你看看。'], fail:['没跑通，我在这儿陪你查。'] } },
   brat:  { label:'捣蛋', hint:'砸东西、抢鼠标',
     acts:{ angry:3, happy:3, spin:3, fist:3, stretch:2, doze:2, tilt:2 },
     say:{ smash:['哎呀，手滑了。','这个按钮看着就想砸。','碎了？没关系，我修好了。','咣——哦豁。'],
           steal:['鼠标我拿走了～','借用一下。','别动，这是我的了。','你的鼠标归我了。'],
-          fist:['看好了，军体拳第一套！','谁不服？'] } },
+          fist:['看好了，军体拳第一套！','谁不服？'],
+          done:['跑完了，赏你的。','成了，别谢我。'], fail:['又炸了，不怪我。'] } },
   chuni: { label:'中二', hint:'念羞耻台词',
     acts:{ fist:4, think:3, spin:3, angry:2, 'glance-l':2, 'glance-r':2, sway:2 },
     say:{ smash:['破碎吧，虚妄之物！','这一击，斩断因果。'],
           steal:['我的领域，不容侵犯。','退下。'],
-          fist:['封印……解开了。','这具身体的极限，又近了一步。'] } },
+          fist:['封印……解开了。','这具身体的极限，又近了一步。'],
+          done:['此局，已成。','因果归位。'], fail:['因果……断了。'] } },
   lazy:  { label:'摸鱼', hint:'能躺绝不站',
     acts:{ doze:8, stretch:4, shy:2, sway:2, tilt:2 },
-    say:{ smash:[], steal:[], fist:['……好累，不想动。'] } },
+    say:{ smash:[], steal:[], fist:['……好累，不想动。'],
+          done:['……完事了，我接着躺。'], fail:['没成，别叫我。'] } },
 };
 const PERSONA_KEY = 'nova.assistant.persona';
+
+/* 人格接缝：开场问候、连点彩蛋、性格档位台词都从这里取，
+   同样可被 persona-core.json 覆盖——别再往函数体里写死中文。 */
+const EXTRA = {
+  greet:  ['我在这儿～'],
+  click3: ['第 {n} 次戳我了！再戳真的要生气了（才怪）'],
+  click5: ['第 5 次了！你是不是喜欢我呀～（脸红）'],
+};
 
 
 /* 主动说话的话池：分场景，避免一直复读同一句 */
@@ -78,6 +90,12 @@ const LINES = {
   night:  ['这么晚还不睡？','夜里别熬太狠，明天还得干活。','安静点，我不吵你。'],
   noon:   ['吃饭了没？','中午了，去吃点东西吧。'],
   morning:['早啊～','新的一天，从一杯水开始。'],
+  /* 跟主对话联动（L0 总线）：跑起来之后她说的话。
+     短任务不说话，长任务最多两句——她存在感在于「对得上」，不在于「一直在响」。 */
+  runWork: ['动手了，等会。','改着呢，别催。','我看它在改文件。'],
+  runLong: ['还在跑，别急。','这个有点久，我先等着。','…跑得挺慢，我没走。'],
+  runDone: ['跑完了，你看看。','完事了。','成了。'],
+  runFail: ['这次没跑通。','报错了，你去看一眼。','没成，你看下原因。'],
 };
 
 let root, imgEl, bubbleEl, dotEl, podium, clickCount=0, lastRunning=null;
@@ -89,10 +107,13 @@ let inkLayer=null, pushTimer=null, lastTip=null;   // 落墨层 / 发力定时�
 let actClass=null, actEndTimer=null, actNextTimer=null;
 let lookRaf=0, speakSkip=null;
 let chatter='normal', lastInteract=Date.now(), lastSpoke=Date.now(), lastKey=0;
-let awaySaid={}, hiddenAt=0, runStart=0, menuEl=null, menuOpen=false;
+let awaySaid={}, hiddenAt=0, menuEl=null, menuOpen=false;
 let patTimer=null;
 let waveAt=0, waveLeft=3;   // 悬停打招呼的节流：每 26 秒最多一次，一次会话最多 3 次
 let persona='sweet';        // sweet | brat | chuni | lazy
+/* L0 联动状态：runOn=主对话这一轮还在跑（true 时冻结待机小动作）
+   runT0 本轮起始时刻 / runWatch 长跑陪伴定时器 / runTools 工具调用次数 */
+let runOn=false, runT0=0, runWatch=[], runTools=0;
 
 function pick(a){ return a[Math.floor(Math.random()*a.length)]; }
 function token(){ return window.NOVA_TOKEN || (()=>{try{return localStorage.getItem('nova.token')||''}catch{return ''}})(); }
@@ -121,7 +142,9 @@ function speak(text, done){
     clearTimeout(typeTimer);
     typeTimer=setTimeout(()=>{
       bubbleEl.classList.remove('show');
-      if(!busy && !chatGhost && root) setMood('idle');
+      // 说完了回到「该有的样子」：还在跟对话陪跑就继续想事，否则回 idle。
+      // （原来一律回 idle，一圈问候说完就把陪跑的 think 抹掉了）
+      if(!busy && !chatGhost && root) setMood(runOn?'think':'idle');
     }, 4200);
     if(done) done();
   };
@@ -140,8 +163,8 @@ function onPoke(){
   clickCount++;
   stopAct();
   let r;
-  if(clickCount===5) r={m:'shy',t:['第 5 次了！你是不是喜欢我呀～（脸红）']};
-  else if(clickCount%3===0) r={m:'error',t:['第 '+clickCount+' 次戳我了！再戳真的要生气了（才怪）']};
+  if(clickCount===5) r={m:'shy',t:EXTRA.click5};
+  else if(clickCount%3===0) r={m:'error',t:EXTRA.click3.map(s=>s.replace('{n}',clickCount))};
   else r=pick(POKES);
   setMood(r.m);
   speak(pick(r.t));
@@ -165,7 +188,8 @@ function sayOf(kind){
   return a.length ? pick(a) : '';
 }
 function canIdle(){
-  return !!root && !chatGhost && !busy && !menuOpen && !root.classList.contains('na-away');
+  // runOn：Nova 在对话里真干活的时候，别在她旁边伸懒腰打瞌睡——那是两套动作在抢注意力
+  return !!root && !chatGhost && !busy && !menuOpen && !runOn && !root.classList.contains('na-away');
 }
 /* 素材加载状态：requested=已发起请求，ready=已确认可渲染
    两个分开是因为「发起请求」不等于「能立刻显示」——首帧还没下载完就切 src，
@@ -938,18 +962,81 @@ function drawLeave(){
   chatGhostTimer=setTimeout(()=>{ if(chatGhost===g) clearGhost(); },1300);
 }
 
+/* ===== L0 联动：主对话在干什么，她就怎么演 =====
+ * 事件来自 ws.js 的进度总线（nova-assistant-run-start / -thinking / -tool-call / -run-done / -run-error）。
+ * 三档反应，越往后越克制：
+ *   起跑   → 手里的活放下（停待机小动作）、眼神定住（think）、头顶挂忙态
+ *   长跑   → 45s / 2min 各给一句，工具堆到 4 个以上补一句「动手了」
+ *   收尾   → 成功 happy、失败 error；够长的活才开口，短任务只给表情
+ * 说话有节流：同一轮两次开口至少隔 8 秒，失败只报一次——她的存在感在于「对得上」，
+ * 不在于「一直在响」。轮询 tick 降级成兜底对账：重连补发漏了事件也能把状态拉回来。
+ */
+let runFailAt=0, runSpoke=0, runWorkSaid=false, runFailSaid=false, rehearsing=false;
+function runSay(kind, sayKey){
+  if(busy || chatGhost) return false;
+  if(runSpoke && Date.now()-runSpoke < 8000) return false;
+  const p=(PERSONAS[persona]&&PERSONAS[persona].say)||{};
+  const own=p[sayKey||kind];
+  const pool=(Array.isArray(own)&&own.length) ? own : (LINES[kind]||[]);
+  if(!pool.length) return false;
+  speak(pick(pool));
+  runSpoke=Date.now();
+  return true;
+}
+function runWatchClear(){ runWatch.forEach(t=>clearTimeout(t)); runWatch=[]; }
+function onRunStart(){
+  lastRunning=true;
+  if(runOn) return;                  // 已经在陪跑了（重复事件/重连对账），别重置计时
+  runOn=true; runT0=Date.now(); runTools=0; runSpoke=0; runFailAt=0;
+  runWorkSaid=false; runFailSaid=false;
+  clearAct();                        // 手里的活放下：伸懒腰、打瞌睡立刻收
+  if(actNextTimer){ clearTimeout(actNextTimer); actNextTimer=null; }  // 排着的下一个动作也取消
+  if(!chatGhost) setMood('think');
+  if(root) root.classList.add('na-busy');
+  runWatchClear();
+  runWatch.push(setTimeout(()=>{ if(runOn) runSay('runLong'); }, 45000));
+  runWatch.push(setTimeout(()=>{ if(runOn) runSay('runLong'); }, 120000));
+}
+function onRunEnd(rc){
+  const ms=Date.now()-runT0;
+  const wasOn=runOn;
+  runOn=false; runWatchClear();
+  if(root) root.classList.remove('na-busy');
+  if(!wasOn) return;                 // 没接过起跑（重连过）就别说「跑完了」
+  const failed = Number(rc)>0 || (runFailAt && Date.now()-runFailAt < 60000);
+  if(failed){
+    setMood('error');
+    if(!runFailSaid && ms>4000){ runFailSaid=true; runSay('runFail','fail'); }
+  }else{
+    setMood('happy');
+    if(ms>8000) runSay('runDone','done');
+  }
+  setTimeout(()=>{ if(canIdle()){ setMood('idle'); scheduleAct(); } }, 1700);
+}
+function onRunError(){
+  if(!runOn) return;
+  runFailAt=Date.now();
+  setMood('error');
+  // 刚起跑就报错的，多半是参数/网络问题，一句话都别多；跑了一会儿才炸的才值得点名
+  if(!runFailSaid && Date.now()-runT0 > 3000){ runFailSaid=true; runSay('runFail','fail'); }
+}
+function onToolCall(d){
+  if(!runOn) return;
+  if(d && d.error){ runFailAt=Date.now(); setMood('error'); return; }
+  runTools++;
+  // 工具连着上来说明真在改东西，这句只给一次，且要跑够 10 秒、至少 3 次调用才说
+  if(!runWorkSaid && runTools>=3 && Date.now()-runT0>10000){
+    runWorkSaid = runSay('runWork');
+  }
+}
 function tick(){
   try{
+    if(rehearsing) return;           // 复演模式下别拿真实 state.running 去「纠正」假动作
     const running=!!(state&&state.running);
     if(running!==lastRunning){
       lastRunning=running;
-      if(running){ runStart=Date.now(); setMood('think'); }
-      else if(!busy && !chatGhost){
-        setMood('happy');
-        // 跑得够久才报一句，短任务不吵
-        if(runStart && Date.now()-runStart > 8000) speak(pick(['搞定啦～','这个跑完了，你看看。','完事了。']));
-        runStart=0;
-      }
+      if(running){ if(!runOn) onRunStart(); }
+      else if(runOn) onRunEnd(0);
     }
   }catch{}
 }
@@ -966,6 +1053,15 @@ export function initAssistant(){
   window.addEventListener('nova-assistant-draw-start', drawEnter);
   window.addEventListener('nova-assistant-draw-tip', onDrawTip);
   window.addEventListener('nova-assistant-draw-end', drawLeave);
+  // 主对话在跑：起跑 / 工具 / 收尾各自演，事件是 ws.js 抛的（L0 总线）
+  window.addEventListener('nova-assistant-run-start', onRunStart);
+  window.addEventListener('nova-assistant-tool-call', e=>onToolCall(e.detail));
+  window.addEventListener('nova-assistant-run-error', onRunError);
+  window.addEventListener('nova-assistant-run-done', e=>onRunEnd(e.detail&&e.detail.rc));
+  // 思考中：只在没说话时把眼神拉回「在想」，不做别的动作，免得跟正文抢
+  window.addEventListener('nova-assistant-thinking', ()=>{
+    if(runOn && !busy && !chatGhost && bubbleEl && !bubbleEl.classList.contains('show')) setMood('think');
+  });
   // 视线跟随 + 待机动作
   window.addEventListener('pointermove', trackPointer, {passive:true});
   scheduleAct();
@@ -973,7 +1069,10 @@ export function initAssistant(){
      原来这里会 playAct('wave') —— wave 素材 514KB，等于首屏硬拉半个 MB。
      挥手留给「鼠标真的靠近」时触发（pointerenter 已有节流逻辑），
      那时素材多半已被预热好了，体验反而更自然。 */
-  setTimeout(()=>{ if(canIdle()) speak('我在这儿～'); }, 2200);
+  // ?narun=... 是联动复演：开场两句问候会盖掉要验的那句台词，所以复演时闭嘴
+  const _q=new URLSearchParams(location.search);
+  const _rehearse=!!_q.get('narun');
+  setTimeout(()=>{ if(!_rehearse && canIdle()) speak(pick(EXTRA.greet)); }, 2200);
   // 调试：?naact=stretch|doze|wave|fist 直接锁定该动作；?nado=smash|steal 直接使个坏
   try{
     const q=new URLSearchParams(location.search);
@@ -983,6 +1082,23 @@ export function initAssistant(){
     if(fd==='smash'){ document.body.classList.add('na-slow'); setTimeout(()=>doSmash(), 1200); }
     if(fd==='steal') setTimeout(()=>doSteal(), 1200);
     if(fd==='menu') setTimeout(()=>openMenu(), 600);
+    /* 联动复演：?narun=start|done|fail|tools
+       走的是和 ws 事件同一套处理函数，用来验收「起跑冻结 / 收尾反应 / 工具进度」，不必真发消息。
+       done/fail 会把本轮起始时间往前推 12 秒，否则「跑得够久才开口」那条规则永远不触发。 */
+    const fr=q.get('narun');
+    if(fr){
+      rehearsing=true;
+      setTimeout(()=>{
+        onRunStart();
+        if(fr==='start') return;
+        runT0=Date.now()-12000;
+        if(fr==='tools'){
+          setTimeout(()=>{ for(let i=0;i<4;i++) onToolCall({tool:'demo'+i,status:'done'}); }, 300);
+        }else{
+          setTimeout(()=>{ if(fr==='fail'){ onRunError(); onRunEnd(1); } else onRunEnd(0); }, 600);
+        }
+      }, 1200);
+    }
   }catch{}
   // 切走再回来：离开够久就打个招呼
   document.addEventListener('visibilitychange', ()=>{
@@ -992,13 +1108,62 @@ export function initAssistant(){
     if(away>180) setTimeout(()=>{ if(!busy && !chatGhost) speak(pick(LINES.back)); }, 900);
     scheduleAct();
   });
+  // 人格单一来源：她说什么不再硬编码在文件里，而是和主对话共用 persona-core.json
+  // ——改语气等于改人格，两边一起变；拉不到就继续用内置台词，不拦界面。
+  fetch('/assets/persona-core.json').then(r=>r.json()).then(core=>{
+    const v=(core&&core.voice)||{};
+    const applied={act:[],idle:[],poke:[],extra:[],persona:[],skipped:[]};
+    const ok=a=>Array.isArray(a)&&a.length>0;
+    // 动作台词：VID_ACT[k].lines
+    Object.keys(v.act||{}).forEach(k=>{
+      if(!VID_ACT[k]) return applied.skipped.push('act.'+k);
+      if(!ok(v.act[k])) return;
+      VID_ACT[k].lines=v.act[k]; applied.act.push(k);
+    });
+    // 空闲/离开/回来：LINES[k]
+    Object.keys(v.idle||{}).forEach(k=>{
+      if(!LINES[k]) return applied.skipped.push('idle.'+k);
+      if(!ok(v.idle[k])) return;
+      LINES[k]=v.idle[k]; applied.idle.push(k);
+    });
+    // 被戳：POKES[].t
+    Object.keys(v.poke||{}).forEach(k=>{
+      const p=POKES.find(x=>x.m===k);
+      if(!p) return applied.skipped.push('poke.'+k);
+      if(!ok(v.poke[k])) return;
+      p.t=v.poke[k]; applied.poke.push(k);
+    });
+    // 开场问候 / 连点彩蛋
+    const ex=v.extra||{};
+    Object.keys(ex).forEach(k=>{
+      if(!EXTRA[k]) return applied.skipped.push('extra.'+k);
+      if(ok(ex[k])){ EXTRA[k]=ex[k]; applied.extra.push(k); }
+    });
+    // 性格档位台词：PERSONAS[档位].say[动作]
+    const pv=v.persona||{};
+    Object.keys(pv).forEach(pk=>{
+      const t=PERSONAS[pk];
+      if(!t||!t.say) return applied.skipped.push('persona.'+pk);
+      Object.keys(pv[pk]).forEach(kind=>{
+        if(!Array.isArray(t.say[kind])) return applied.skipped.push('persona.'+pk+'.'+kind);
+        if(!ok(pv[pk][kind])) return;
+        t.say[kind]=pv[pk][kind]; applied.persona.push(pk+'.'+kind);
+      });
+    });
+    // 验收钩子：控制台一眼看出哪些真生效、哪些键名写错被丢
+    window.__novaVoiceApplied=applied;
+    if(applied.skipped.length) console.warn('[nova] 人格台词键名对不上，已忽略:',applied.skipped);
+  }).catch(e=>console.warn('[nova] 人格台词加载失败，沿用内置台词:',e));
   window.novaAssistant={
     ask, speak, available:true, name:'Nova 助手',
     menu:openMenu,
     act:()=>{ const a=wPick(actsOf()); playAct(a.n,a.d); },
     chatter:setChatter,
+    // 验收钩子：控制台 novaAssistant.run() / .runDone(1) 直接演一遍联动，不用真发消息
+    run:onRunStart, runDone:onRunEnd,
   };
   setTimeout(()=>{
+    if(_rehearse) return;
     if(!bubbleEl.classList.contains('show')){
       const h=new Date().getHours();
       const hi = (h>=0&&h<5) ? '这么晚还没睡？' : (h<11 ? '早啊～' : (h<14 ? '中午好～' : (h<19 ? '下午好～' : '晚上好～')));

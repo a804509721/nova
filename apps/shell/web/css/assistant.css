@@ -78,6 +78,17 @@
 @keyframes na-halo  { 0%,100%{ opacity:.55; transform: scaleX(1) } 50%{ opacity:.9; transform: scaleX(.82) } }
 @keyframes na-pulse { 0%,100%{ opacity:1 } 50%{ opacity:.35 } }
 
+/* ---- 跟主对话联动：Nova 在对话里干活时，头顶的点打「运行中」波纹 ----
+   只加一圈外扩光，不改颜色也不动人物本体：颜色仍由 mood 决定（想事是橙、报错是红），
+   待机小动作这段时间已经停了，所以整块画面里只有这一处在动，不会跟正文抢注意力。 */
+.na-root.na-busy .na-dot { animation: na-runring 1.5s ease-out infinite; }
+.na-root.na-busy .na-halo { opacity: .85; animation-duration: 1.6s; }
+@keyframes na-runring {
+  0%   { box-shadow: 0 0 0 0 rgba(92,224,255,.55); }
+  70%  { box-shadow: 0 0 0 8px rgba(92,224,255,0); }
+  100% { box-shadow: 0 0 0 8px rgba(92,224,255,0); }
+}
+
 /* ---- 气泡（说话逐字吐）---- */
 .na-bubble {
   pointer-events: none;
