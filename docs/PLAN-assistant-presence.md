@@ -1,10 +1,12 @@
 # 助手临场感：从「自娱自乐」到「和对话对象联动」
 
 > 状态：L0 全闭环已落地（2026-11-25 深夜）——`ws.js` 总线 + `assistant.js` 订阅 + **三个联动动作 `type`/`facepalm`/`lean` 全部上线**；
-> **P4 轻量形变层已落地**（`assistant_rig.js`，WebGL 网格形变，非真 Live2D）；L1 / L2 与真 Live2D（Cubism）未实现
-> 涉及：`apps/shell/web/js/ws.js`、`assistant.js`、`assistant_rig.js`、`views/chat.js`、`web/css/assistant.css`、可选 `kernel/nova_kernel/core/agent_loop.py`
+> **P4 轻量形变层已落地**（`assistant_rig.js`，WebGL 网格形变，非真 Live2D）；
+> **三个夸张大动作已上线**（`dodge` 蹲 / `smash` 手劈 / `blast` 穿越冲刺 + `assistant_fx.js` 粒子特效）；
+> L1 / L2 与真 Live2D（Cubism）未实现
+> 涉及：`apps/shell/web/js/ws.js`、`assistant.js`、`assistant_rig.js`、`assistant_fx.js`、`views/chat.js`、`web/css/assistant.css`、可选 `kernel/nova_kernel/core/agent_loop.py`
 > 素材：`apps/shell/web/assets/assistant/*.webp`、`rig_master.webp`（形变层母版 43KB）
-> 对照日期：2026-11-26 00:10。行号一律按**符号名**查，别照抄数字，加过功能就会漂。
+> 对照日期：2026-11-26 00:55。行号一律按**符号名**查，别照抄数字，加过功能就会漂。
 >
 > **P4 落地说明（2026-11-26）**：用户要求「零参与 + 最好效果」，真 Live2D 必须人工 PS 切图 +
 > Cubism 拉网格，无法全自动。折中方案：`assistant_rig.js` 用原生 WebGL1 把整张立绘铺到
@@ -275,6 +277,16 @@ and she returns to exactly the same standing pose as the first frame.
 > ~~下一批动作（4.3 的 `type` / `facepalm` / `lean`）统一走本节这套。~~
 > **已否决**：实测证明品红 I2V 必跑偏，新动作同样走白底 floodFill（`build_w3.py`），lean 走 CSS。
 
+> **⚠⚠ 2026-11-26 更新：floodFill 对「大动作」也会碎，别再盲用。**
+> 夸张动作（dodge 蹲下 / smash 挥臂 / blast 前冲）的中间帧，人物白色护甲与白底之间的
+> 深色描边会被 AI 画断 → floodFill 从边缘连通进来把护甲整块吃掉 → 人物碎成黑影
+> （实测透明率飙到 95%+，只剩几块白渣）。试过三种 floodFill 变体全废：
+> ① 原阈值 240 → 碎；② 宽松阈值 195 → 啃掉头发；③ 时序 mask 传播 → 留大白块。
+> **最终解法：局部方差法**（`build_drama_v3.py` 的 `variance_alpha()`）——
+> 背景是纯色（5×5 局部标准差<4.5 且亮度>243），人物含纹理/描边/明暗（方差高）→
+> 不依赖连通性，护甲描边断了也能保住。实测三类大动作透明率 63~73%（正常），完整清晰。
+> **规则**：小动作（站姿幅度）继续用 floodFill；大幅形变动作一律用方差法。
+
 ```bash
 # 1) 采样背景色（每条视频都先采，不同批次品红值会飘）
 ffmpeg -ss 2.0 -i in.mp4 -frames:v 1 shot_%03d.png
@@ -350,6 +362,7 @@ function canIdle(){ return !!root && !chatGhost && !busy && !menuOpen && !chatRu
 | P3 | L1 关键词联动（CUES 表） | 0 | 1h |
 | P4a | ~~轻量形变层~~ **已落地**（2026-11-26）：`assistant_rig.js` WebGL 网格形变，接管呼吸/点头/歪头/摇摆/弹跳/发摆 | 0（整图铺网格） | ✅ 已上线 `fd1f160` |
 | P4b | 真 Live2D：PS 切图 → Cubism 拉网格 → `pixi-live2d-display`，补眨眼/视线/嘴型 | 切图（人工） | 1 天，独立排期，需用户参与 |
+| P5 | ✅ 夸张大动作（2026-11-26 `e8ccfb9`）：dodge/smash/blast + 粒子特效层 | I2V+方差法抠图 | 已上线 |
 | P5 | 评估 L2（内核返回 `assistant_act`） | 0 | 半天，风险高 |
 
 **顺序上的判断**：P1 是地基，必须先做——总线不通，给再多素材、上 Live2D 也一样是自娱自乐。
