@@ -30,6 +30,10 @@ const VID_ACT = {
   facepalm: { src:'/assets/assistant/facepalm.webp', lines:[] },  // 报错捂脸，不抢话
   // lean 不用视频：AI 出片总是把「凑近」理解成镜头推近→近景脚出画、抠图破碎。
   // 改纯 CSS 推近（.act-lean），轻、稳、无素材。
+  /* 夸张大动作：身体动作走视频，陨石/传送光走 assistant_fx.js 粒子层 */
+  dodge:  { src:'/assets/assistant/dodge.webp',  lines:['（蹲下抱头）有种不祥的预感…','躲一下！','啊——别砸我！'] },
+  smash:  { src:'/assets/assistant/smash.webp',  lines:['看我一招！','嗨——！','接招！'] },
+  blast:  { src:'/assets/assistant/blast.webp',  lines:['走你！','穿梭！','嗖——'] },
 };
 const POS_KEY = 'nova.assistant.pos';
 const CHATTER_KEY = 'nova.assistant.chatter';   // quiet | normal | chatty
@@ -49,6 +53,7 @@ const ACT_DUR = {
   stretch:4600, doze:4600, wave:3600, think:3600, happy:3600,
   pat:3600, angry:3600, shy:3600, spin:4200, fist:5300,
   type:4000, facepalm:3000,
+  dodge:3600, smash:3600, blast:3200,
   sway:2800, tilt:2000, peek:2200, bounce:900, shiver:900,
 };
 
@@ -250,6 +255,12 @@ function setBody(src, isVid){
     if(window.__naRig){
       window.__naRig.setVisible(!isVid);
       imgEl.style.visibility = isVid ? '' : 'hidden';
+    }
+    // 特效层：视频动作按名字触发粒子；非视频清掉
+    if(window.__naFx){
+      const act = root ? (root.className.match(/act-(dodge|smash|blast)/)||[])[1] : '';
+      if(isVid && act) window.__naFx.play(act);
+      else window.__naFx.stop();
     }
   };
   if(ready.has(src)){ apply(); return; }
@@ -467,6 +478,7 @@ function build(){
       <span class="na-halo"></span>
       <img id="naImg" src="${IMG}" alt="助手" draggable="false" />
       <canvas id="naRig" width="360" height="480" aria-hidden="true"></canvas>
+      <canvas id="naFx" width="360" height="480" aria-hidden="true"></canvas>
       <span class="na-dot na-idle" id="naDot"></span>
     </div>`;
   document.body.appendChild(root);
@@ -486,6 +498,10 @@ function build(){
     if(root) root.classList.add('has-rig');
     if(imgEl) imgEl.style.visibility='hidden';
   }).catch(e=>console.info('[nova] 形变层跳过:', e && e.message));
+  /* 特效层：粒子覆盖，失败不影响视频动作 */
+  import('./assistant_fx.js').then(m=>{
+    window.__naFx = m.createFx(document.getElementById('naFx'));
+  }).catch(e=>console.info('[nova] 特效层跳过:', e && e.message));
   /* 素材按需加载：不再一次性预载 10 个动作（那样首屏要拉 10MB）
      首屏只要 idle 静态图；其余动作等页面空了再逐个偷偷预热 */
   lazyPreload();
@@ -1225,6 +1241,7 @@ export function initAssistant(){
     // 验收钩子：控制台 novaAssistant.run() / .runDone(1) 直接演一遍联动，不用真发消息
     run:onRunStart, runDone:onRunEnd,
     rig:()=>window.__naRig,   // 验收钩子：控制台 novaAssistant.rig().act('nod')
+    fx:()=>window.__naFx,     // 特效钩子：novaAssistant.fx().play('smash')
   };
   setTimeout(()=>{
     if(_rehearse) return;

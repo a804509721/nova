@@ -634,3 +634,12 @@ body.na-slow .na-smash-wave { animation-duration: 2s !important; }
 .na-root.has-vid #naRig { display: none; }
 .na-root.has-vid #naImg { visibility: visible !important; animation: none !important; }
 /* 形变层不参与 CSS 小动作的 transform（那些作用在 .na-avatar 上，仍生效） */
+/* ---- 特效层：粒子 canvas 盖在最上层，不挡交互 ---- */
+#naFx {
+  position: absolute;
+  left: 0; top: 0;
+  width: 100%; height: 100%;
+  pointer-events: none;
+  z-index: 3;
+}
+/* 特效层平时透明；只有视频动作时由 JS 画粒子 */
