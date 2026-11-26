@@ -1140,8 +1140,9 @@ function onRunError(){
   if(!runOn) return;
   runFailAt=Date.now();
   setMood('error');
-  // L0：报错 = 捂脸（素材没就绪就自动跳过）
-  if(ready.has(VID_ACT.facepalm.src)) playBusyAct('facepalm', 3000);
+  // L0：报错 = 捂脸。别拿 ready 当门槛——预加载队列要 16 秒才轮到它，
+  // 用户恰恰是刚开页面就发消息；playBusyAct 内部 ensureAct 会即时加载并等 onload。
+  playBusyAct('facepalm', 3000);
   // 刚起跑就报错的，多半是参数/网络问题，一句话都别多；跑了一会儿才炸的才值得点名
   if(!runFailSaid && Date.now()-runT0 > 3000){ runFailSaid=true; runSay('runFail','fail'); }
 }
@@ -1149,8 +1150,9 @@ function onToolCall(d){
   if(!runOn) return;
   if(d && d.error){ runFailAt=Date.now(); setMood('error'); return; }
   runTools++;
-  // L0：工具调用 = 她在替你动手，播敲键盘陪跑（素材没就绪就自动跳过，不影响功能）
-  if(ready.has(VID_ACT.type.src)) playBusyAct('type', 4000);
+  // L0：工具调用 = 她在替你动手，播敲键盘陪跑。同上：不靠 ready 门槛，
+  // playBusyAct 自己 ensureAct 即时加载，素材没到就保持站姿，不会报错。
+  playBusyAct('type', 4000);
   // 工具连着上来说明真在改东西，这句只给一次，且要跑够 10 秒、至少 3 次调用才说
   if(!runWorkSaid && runTools>=3 && Date.now()-runT0>10000){
     runWorkSaid = runSay('runWork');

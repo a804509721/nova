@@ -68,7 +68,12 @@ export function createGames(opt){
     const r=getRoot();
     const el=r||document.getElementById('novaAssistant');
     const b=el ? el.getBoundingClientRect() : {left:innerWidth-180,top:innerHeight-260,width:150,height:200};
-    return { x:b.left+b.width/2, y:b.top-6 };
+    /* 气泡是 absolute 钉在人物头顶（bottom:100%+8px），root.top 正是它占的那块。
+       道具卡原来以 root.top 为中心，translate(-50%,-50%) 后下半张正好压住气泡，
+       实测把「手气不错，4点～」挡掉半句。改为以气泡顶为基准，整体放到气泡上方。 */
+    const bub=el && el.querySelector('.na-bubble');
+    const bb=bub && bub.getBoundingClientRect();
+    return { x:b.left+b.width/2, y:(bb && bb.top ? bb.top : b.top)-6 };
   }
   function showCard(inner, dur=2000){
     clearProp();
@@ -76,8 +81,11 @@ export function createGames(opt){
     prop=document.createElement('div');
     prop.className='na-prop in';
     prop.innerHTML='<div class="na-prop-card">'+inner+'</div>';
-    prop.style.left=a.x+'px'; prop.style.top=a.y+'px';
+    // transform 是 translate(-50%,-50%)，top 指卡片中心；先量高再上移半个身位
     document.body.appendChild(prop);
+    const h=prop.offsetHeight||96;
+    prop.style.left=a.x+'px';
+    prop.style.top=Math.max(12, a.y - h/2 - 8)+'px';
     propTimer=setTimeout(()=>{ clearProp(); }, dur);
   }
   function fx(name){
