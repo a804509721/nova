@@ -529,15 +529,21 @@ function build(){
   const avatar=document.getElementById('naAvatar');
 
   imgEl.onerror=()=>{ imgEl.style.opacity='0.25'; };
-  /* WebGL 形变层：异步加载，失败就保持原 <img>，绝不影响现有交互 */
-  import('./assistant_rig.js').then(m=>m.createRig(
-    document.getElementById('naRig'), '/assets/assistant/rig_master.webp'
-  )).then(rig=>{
-    if(!rig){ console.info('[nova] WebGL 形变不可用，沿用静态立绘'); return; }
-    window.__naRig=rig;
+  /* 多图层皮套：头 / 双臂 / 底座各自独立变换（先皮套，失败退回形变层，再退回静态图） */
+  const rigCanvas=document.getElementById('naRig');
+  const mountRig=r=>{
+    if(!r) return false;
+    window.__naRig=r;
     if(root) root.classList.add('has-rig');
     if(imgEl) imgEl.style.visibility='hidden';
-  }).catch(e=>console.info('[nova] 形变层跳过:', e && e.message));
+    return true;
+  };
+  import('./assistant_puppet.js').then(m=>m.createPuppet(rigCanvas, '/assets/assistant/puppet'))
+    .then(p=>{ if(mountRig(p)) return true;
+      return import('./assistant_rig.js').then(m=>m.createRig(rigCanvas, '/assets/assistant/rig_master.webp')).then(mountRig);
+    })
+    .catch(e=>console.info('[nova] 皮套跳过，退回形变层:', e && e.message,
+      import('./assistant_rig.js').then(m=>m.createRig(rigCanvas, '/assets/assistant/rig_master.webp')).then(mountRig).catch(()=>{})));
   /* 特效层：粒子覆盖（18 种），失败不影响视频动作 */
   import('./assistant_fx.js').then(m=>{
     window.__naFx = m.createFx(document.getElementById('naFx'));
