@@ -163,7 +163,7 @@ function speak(text, done){
   const step=()=>{
     if(i>=text.length){ finish(); return; }
     bubbleEl.textContent+=text[i++];
-    if(i%4===0){ root.classList.add('na-talking'); setTimeout(()=>root.classList.remove('na-talking'),70); }
+    if(i%4===0 && window.__naRig) window.__naRig.pulse('nod', 0.5, 120);   // 说话局部点头，不动整图
     typeTimer=setTimeout(step, 42);
   };
   step();
@@ -610,13 +610,8 @@ function build(){
       const w=root.getBoundingClientRect().width||150;
       const curX=parseFloat(root.style.left)||0;
       const snapX = curX + w/2 < window.innerWidth/2 ? 18 : Math.max(18, window.innerWidth - w - 18);
-      // 落到屏幕边上 → 探头偷看你一眼（靠左就往右探，靠右就往左探）
-      const atLeft = snapX <= 20;
-      root.style.setProperty('--peek', atLeft ? '1' : '-1');
       root.style.transition='left .28s cubic-bezier(.2,.8,.3,1)';
       root.style.left=snapX+'px';
-      root.classList.add('na-peek-edge');
-      setTimeout(()=>{ if(root) root.classList.remove('na-peek-edge'); }, 2500);
       setTimeout(()=>{ if(root) root.style.transition=''; }, 320);
       try{ localStorage.setItem(POS_KEY, JSON.stringify({x:snapX,y:parseFloat(root.style.top)||0})); }catch{}
       markInteract();
@@ -629,10 +624,7 @@ function build(){
   // 双击 / 右键 = 小菜单
   avatar.addEventListener('dblclick', e=>{
     e.preventDefault();
-    // 双击先转个圈（可爱反馈），再开菜单
-    root.classList.add('na-spin');
-    setTimeout(()=>{ if(root) root.classList.remove('na-spin'); }, 840);
-    setTimeout(openMenu, 420);
+    openMenu();
   });
   avatar.addEventListener('contextmenu', e=>{ e.preventDefault(); e.stopPropagation(); openMenu(); });
   // 悬停：鼠标靠过来就抬手打个招呼（限流，别划过去一次就挥一次）
@@ -1044,9 +1036,6 @@ function drawEnter(ev){
   ghost.style.opacity='0';
   root.classList.add('na-away');
   setMood('think');
-  // L0：跑进对话俯身作画时，本体先做个「凑近看」的推近（纯 CSS，无素材）
-  root.classList.add('act-lean');
-  setTimeout(()=>{ if(root) root.classList.remove('act-lean'); }, 3000);
   requestAnimationFrame(()=>requestAnimationFrame(()=>{
     ghost.classList.add('in');
     ghost.style.transform='';

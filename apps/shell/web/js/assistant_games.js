@@ -35,14 +35,6 @@ const CSS = `
 .na-zzz{position:fixed;z-index:959;pointer-events:none;color:#9fd8ff;font-weight:800;font-size:20px;text-shadow:0 0 12px rgba(120,200,255,.7)}
 .na-zzz span{position:absolute;animation:np-z 1.8s ease-out both}
 @keyframes np-z{0%{opacity:0;transform:translate(0,0) scale(.6)}25%{opacity:1}100%{opacity:0;transform:translate(34px,-78px) scale(1.3)}}
-.na-root.na-dance .na-avatar{animation:np-dance 1.6s ease-in-out 2}
-@keyframes np-dance{0%,100%{transform:translateX(0) rotate(0)}25%{transform:translateX(-7px) rotate(-6deg)}50%{transform:translateY(-9px) rotate(0)}75%{transform:translateX(7px) rotate(6deg)}}
-.na-root.na-yawn .na-avatar{animation:np-yawn 2.2s ease-in-out}
-@keyframes np-yawn{0%,100%{transform:scaleY(1)}40%,60%{transform:scaleY(1.06) rotate(3deg)}}
-.na-root.na-excited .na-avatar{animation:np-excited .5s ease-in-out 4}
-@keyframes np-excited{0%,100%{transform:translateY(0)}50%{transform:translateY(-14px)}}
-.na-root.na-salute .na-avatar{animation:np-salute 1s ease-in-out}
-@keyframes np-salute{0%,100%{transform:rotate(0)}45%{transform:rotate(-5deg) translateY(-4px)}}
 `;
 
 function injectCss(){
@@ -94,12 +86,6 @@ export function createGames(opt){
   function rig(name, v=1, ms=600){
     try{ const r=window.__naRig; if(r&&typeof r.pulse==='function') r.pulse(name,v,ms); }catch{}
   }
-  function rootAct(cls, ms){
-    const r=getRoot();
-    if(!r) return;
-    r.classList.remove(cls); void r.offsetWidth; r.classList.add(cls);
-    setTimeout(()=>{ try{r.classList.remove(cls)}catch{} }, ms);
-  }
 
   const GAMES={
     /* 猜拳：她随机出手，也判输赢 */
@@ -138,8 +124,9 @@ export function createGames(opt){
     },
     /* 跳舞：身体律动 + 音符粒子 */
     dance(){
-      setMood('happy'); rootAct('na-dance',3400);
-      rig('sway',1.2,3200); rig('bounce',0.7,3200);
+      setMood('happy');
+      rig('sway',1.2,3200); rig('bounce',0.7,3200); rig('hair',0.9,3000);
+      [0,540,1080,1620].forEach((t,i)=>setTimeout(()=>rig(i%2?'sway':'bounce',0.85,460), t));
       fx('note'); fx('star');
       speak(pick(['♪ 跟我一起摇摆～','跳舞时间到！','看我这段，是不是很灵活？']));
     },
@@ -159,7 +146,7 @@ export function createGames(opt){
     },
     /* 打哈欠：身体拉伸 + Zzz 飘字 */
     yawn(){
-      setMood('idle'); rootAct('na-yawn',2300);
+      setMood('idle');
       rig('nod',0.6,1800); rig('breathe',1,1800);
       const a=anchor();
       for(let i=0;i<3;i++){
@@ -181,7 +168,7 @@ export function createGames(opt){
     },
     /* 生气：十字怒气 + 跺脚 */
     angry(){
-      setMood('error'); rootAct('na-excited',2200);
+      setMood('error');
       rig('bounce',1.3,1600); fx('anger');
       speak(pick(['哼！我生气了！','再逗我我就锤你！','（鼓腮帮子）气气气！']));
     },
@@ -193,7 +180,7 @@ export function createGames(opt){
     },
     /* 敬礼：点头 + 闪光 */
     salute(){
-      setMood('happy'); rootAct('na-salute',1200); rig('nod',1,900);
+      setMood('happy'); rig('nod',1,900); rig('tilt',0.7,800);
       fx('sparkle');
       speak(pick(['收到！保证完成任务～','（敬礼）交给我吧！','是！长官！']));
     },
@@ -206,7 +193,7 @@ export function createGames(opt){
     },
     /* 庆祝：撒花 + 蹦跳 */
     cheer(){
-      setMood('happy'); rootAct('na-excited',2400);
+      setMood('happy');
       rig('bounce',1.4,2400); fx('confetti'); fx('firework');
       speak(pick(['耶——！成功了！','太棒啦，撒花撒花！','（转圈）开心开心！']));
     },
