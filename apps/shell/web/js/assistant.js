@@ -60,23 +60,23 @@ const ACT_DUR = {
 /* ===== 性格：不同性格解锁不同动作和骚话 ===== */
 const PERSONAS = {
   sweet: { label:'乖巧', hint:'听话、软软的',
-    acts:{ happy:4, stretch:3, shy:3, think:2, wave:3, 'glance-l':2, 'glance-r':2, sway:2 },
+    acts:{ happy:4, stretch:3, shy:3, think:2, wave:3 },
     say:{ smash:[], steal:[], fist:['我会一点点。'],
           done:['跑完了，你看看。'], fail:['没跑通，我在这儿陪你查。'] } },
   brat:  { label:'捣蛋', hint:'砸东西、抢鼠标',
-    acts:{ angry:3, happy:3, spin:3, fist:3, stretch:2, doze:2, tilt:2 },
+    acts:{ angry:3, happy:3, spin:3, fist:3, stretch:2, doze:2 },
     say:{ smash:['哎呀，手滑了。','这个按钮看着就想砸。','碎了？没关系，我修好了。','咣——哦豁。'],
           steal:['鼠标我拿走了～','借用一下。','别动，这是我的了。','你的鼠标归我了。'],
           fist:['看好了，军体拳第一套！','谁不服？'],
           done:['跑完了，赏你的。','成了，别谢我。'], fail:['又炸了，不怪我。'] } },
   chuni: { label:'中二', hint:'念羞耻台词',
-    acts:{ fist:4, think:3, spin:3, angry:2, 'glance-l':2, 'glance-r':2, sway:2 },
+    acts:{ fist:4, think:3, spin:3, angry:2 },
     say:{ smash:['破碎吧，虚妄之物！','这一击，斩断因果。'],
           steal:['我的领域，不容侵犯。','退下。'],
           fist:['封印……解开了。','这具身体的极限，又近了一步。'],
           done:['此局，已成。','因果归位。'], fail:['因果……断了。'] } },
   lazy:  { label:'摸鱼', hint:'能躺绝不站',
-    acts:{ doze:8, stretch:4, shy:2, sway:2, tilt:2 },
+    acts:{ doze:8, stretch:4, shy:2 },
     say:{ smash:[], steal:[], fist:['……好累，不想动。'],
           done:['……完事了，我接着躺。'], fail:['没成，别叫我。'] } },
 };
@@ -320,17 +320,15 @@ function scheduleAct(){
       scheduleAct();
       return;
     }
-    // 闲着太久：不播素材，就在原地挪两步、看看左右（更生活化，也不费流量）
+    // 闲太久：只轻轻说一句，不再让整张立绘原地平移（那是贴纸感的主要来源）
     if(Date.now()-lastInteract > 45000 && Math.random()<0.35){
-      root.classList.add('na-linger');
-      setTimeout(()=>{ if(root) root.classList.remove('na-linger'); }, 3700);
-      if(Math.random()<0.5) setTimeout(()=>{ if(canIdle()) speak(pick(['……','（踮脚看窗外）','好像有点安静。'])); }, 1400);
+      if(Math.random()<0.5) speak(pick(['……','（踮脚看窗外）','好像有点安静。']));
       scheduleAct();
       return;
     }
-    // 程序化玩法：零素材，偶尔来点猜拳/骰子/比心，比单纯动作更有互动感
+    // 程序化玩法：只用「形变层+粒子」类，不带 rootAct 整体 transform 的（dance/yawn 那种）
     if(window.__naGames && Math.random()<0.22){
-      const idleGames=['yawn','heart','shake','sing','coquette','think','dance'];
+      const idleGames=['heart','shake','sing','coquette','think'];
       window.__naGames.play(pick(idleGames));
       scheduleAct();
       return;
