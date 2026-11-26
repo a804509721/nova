@@ -496,3 +496,73 @@ v2 有 `layerCount===6` 自检，缺层自动降级。
 CDP 实测：`imgSrc=wave_pose` / `waveActive=true` / 掌部 39884px 在动 /
 双掌重影与白洞已消除 / 皮套 v2 `layerCount=6` 回归通过 / 控制台 0 报错。
 commit `1de21ef`。
+
+---
+
+## 10. 网红手势舞（2026-11-26 上线）
+
+### 10.1 选曲依据（当下真实热点，非拍脑袋）
+
+2026 年 11 月抖音/TikTok 正刷屏的是**手势舞**（上半身手/臂动作为主，
+门槛低、可复制、卡点强），正好契合「不整图假动、只动关节」的原则：
+
+| 舞蹈 | 热度来源 | 动作特征 |
+|---|---|---|
+| 茉茉手势舞 | 「我家门口新开了一朵茉莉」，11/18 起艺人接力、多话题上热搜 | 双手开花、凑鼻闻香 |
+| 烂奇迹手势舞 | 《不小心惹了上帝》BGM，11 月上旬起爆 | 摊手、胸前划手、波浪、托腮 |
+
+TikTok 侧同期有 Jingle Bell Brazil / Tsundere Hmph 等，但多为双人/道具舞，
+单人立绘还原度低，暂不做。
+
+### 10.2 生成管线（复用已验证的白底 I2V）
+
+素材生成脚本在 `designs/assistant-src/gen_dance.py`，抠图在 `build_dance.py`
+（两台机器的本地工作区，非仓库内）。
+
+```
+白底母版 assistant_full_master.png (768x1024)
+  → MiniMaxH3 ImageToVideo（96 帧 / seed 6311 茉茉、6329 烂奇迹）
+  → dn_<seed>_*.webp（白底动态）
+  → 局部方差法抠图（build_dance.py，对齐 486px / 12fps / 取 40 帧）
+  → webp_final/{molu,lanqiji}.webp（624KB / 670KB，透明率 ~70%）
+```
+
+**踩坑**：烂奇迹第一版（seed 6317）提示词写了「情绪手势舞/表情认真」，
+H3 把情绪脑补成**暗色舞台聚光灯**背景，方差法按白底抠 → 中间帧透明率 0、
+深色背景抠不掉。修法：去掉所有情绪词，只写纯手部动作 + 强化
+「全身入画、纯白背景、不出现任何背景物体」，换 seed 6329 重生成即正常。
+**规律：I2V 提示词里任何带氛围/情绪的形容词都可能被脑补成场景。**
+
+### 10.3 接入方式（零新播放器）
+
+两支舞作为 `VID_ACT` 条目接入，直接复用现有的 `playAct` / `setBody` /
+素材预加载 / 气泡台词全套机制——**没有新写播放器**，降级链和待机调度完全不变：
+
+```js
+molu:    { src:'/assets/assistant/molu.webp',    lines:[...], dance:true },
+lanqiji: { src:'/assets/assistant/lanqiji.webp', lines:[...], dance:true },
+```
+
+三个唤起入口：
+- **右键菜单** → 「💃 跳网红舞」→ `pickDance()` 随机挑一支
+- **主对话** @助手说「跳个舞 / 跳茉茉 / 跳烂奇迹 / 来一段」→ `ask()` 本地关键词拦截直接跳
+  （不等 LLM——LLM 不知道新舞蹈键名；拦截在 `busy=true` 后先 `busy=false`，
+  否则 `playAct` 内的 `canIdle()` 会把动作拦掉）
+- **控制台** `novaAssistant.dance('molu'|'lanqiji')` 精确点名（验收钩子）
+
+**踩坑**：`pickDance` 第一版定义在 `openPlayMenu()` 内部，但主菜单点击处理器在
+`buildMenu()` 里，两者是兄弟函数 → 主菜单点击时 `ReferenceError`。
+修法：把 `pickDance` 提到全局作用域。
+
+### 10.4 验收（CDP /snap/bin/chromium headless）
+
+- `novaAssistant.dance` / `actByName` 接口存在，18 种特效层在线
+- 素材 HTTP 200，触发后 `class=act-molu has-vid`、`imgSrc=molu.webp`
+- **截图对比**：助手头像区（176x240）间隔 600ms 截 4 次，MD5 全不同 → 动画真在播
+- **注意**：用 `drawImage(img)` 采样像素验证动画会得到「假的静止」——
+  headless chromium 对动画 WebP 的 `drawImage` 只取首帧。必须用
+  `Page.captureScreenshot` 对比真实渲染结果，别被误报带偏。
+- 控制台 0 报错
+
+**结论**：这是首批「跟着真实热点走的动作」，也是第一次把外部时效热点
+接进助手动作体系。后续热点舞蹈可照 10.2 管线批量产出，纯增量、不动架构。
