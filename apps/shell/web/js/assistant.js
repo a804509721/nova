@@ -37,6 +37,12 @@ const VID_ACT = {
   /* 2026-11 网红手势舞：真视频逐帧动作（白底 H3 → 透明 WebP，非整图假动） */
   molu:    { src:'/assets/assistant/molu.webp',    lines:['在吗？我家门口新开了一朵茉莉～','开花～闻香～','这手势最近超火的，你也试试！'], dance:true },
   lanqiji: { src:'/assets/assistant/lanqiji.webp', lines:['不小心惹了上帝…','摊手、抱头、波浪～','一生颠沛流离，但舞还得跳。'], dance:true },
+  /* 国风/非遗系列：团扇舞 + 四连（全身身段/道具，非手势舞） */
+  pipa:     { src:'/assets/assistant/pipa.webp',     lines:['琵琶语～','团扇一转，就到了江南。'], dance:true },
+  shanshen: { src:'/assets/assistant/shanshen.webp', lines:['闪！','身子一晃就到那边了。'], dance:true },
+  langzi:   { src:'/assets/assistant/langzi.webp',   lines:['看我这脚！','浪子踢球～'], dance:true },
+  gouxiong: { src:'/assets/assistant/gouxiong.webp', lines:['抖起来～','这叫狗熊哆嗦毛，非遗！'], dance:true },
+  yaotou:   { src:'/assets/assistant/yaotou.webp',   lines:['摇啊摇～','摇头晃脑，解压。'], dance:true },
 };
 const POS_KEY = 'nova.assistant.pos';
 const CHATTER_KEY = 'nova.assistant.chatter';   // quiet | normal | chatty
@@ -428,6 +434,15 @@ function pickDance(){
   if(window.__naFx) window.__naFx.play('note');
   speak(n==='molu' ? '看我跳茉茉手势舞～' : '来一段烂奇迹手势舞！');
 }
+/* 国风/非遗舞：团扇 + 四连随机挑 */
+function pickFolkDance(){
+  const names=['pipa','shanshen','langzi','gouxiong','yaotou'];
+  const n=names[Math.floor(Math.random()*names.length)];
+  stopAct(); playAct(n, 8000);
+  if(window.__naFx) window.__naFx.play('petal');
+  speak(({pipa:'琵琶语，团扇走一个～',shanshen:'看我的闪身步！',langzi:'浪子踢球，接招！',
+          gouxiong:'狗熊哆嗦毛，抖起来～',yaotou:'摇头晃脑，解压！'})[n]);
+}
 
 /* ===== 小菜单（双击 / 右键）===== */
 function buildMenu(){
@@ -442,6 +457,7 @@ function buildMenu(){
     <button data-act="act">表演个动作</button>
     <button data-act="play">玩点花样 🎲</button>
     <button data-act="dance">💃 跳网红舞</button>
+    <button data-act="folkdance">🏮 国风/非遗舞</button>
     <button data-act="settings">打开设置</button>
     <button data-act="bottom">消息回到底部</button>`;
   root.appendChild(menuEl);
@@ -460,6 +476,7 @@ function buildMenu(){
     else if(act==='act'){ const a=wPick(actsOf()); playAct(a.n,a.d); }
     else if(act==='play'){ openPlayMenu(b); }
     else if(act==='dance'){ pickDance(); }
+    else if(act==='folkdance'){ pickFolkDance(); }
     else if(act==='persona'){
       const ks=Object.keys(PERSONAS);
       persona=ks[(ks.indexOf(persona)+1)%ks.length];
@@ -940,6 +957,17 @@ async function ask(text){
   if(!q||busy) return;
   busy=true;
   // 本地意图：喊跳网红舞直接跳，不等 LLM（LLM 不知道新舞蹈键名）
+  if(/团扇|琵琶|非遗|闪身步|浪子踢球|狗熊|哆嗦毛|摇头晃脑|国风|古典舞/.test(q)){
+    busy=false; setMood('happy'); stopAct();
+    const n=/团扇|琵琶/.test(q) ? 'pipa' : /闪身/.test(q) ? 'shanshen' : /踢球/.test(q) ? 'langzi'
+          : /狗熊|哆嗦/.test(q) ? 'gouxiong' : /摇头|晃脑/.test(q) ? 'yaotou'
+          : ['pipa','shanshen','langzi','gouxiong','yaotou'][Math.floor(Math.random()*5)];
+    playAct(n, 8000);
+    if(window.__naFx) window.__naFx.play('petal');
+    speak('好嘞，给你来一段' + ({pipa:'团扇舞',shanshen:'闪身步',langzi:'浪子踢球',
+          gouxiong:'狗熊哆嗦毛',yaotou:'摇头晃脑'})[n] + '～');
+    return;
+  }
   if(/跳.*舞|网红舞|茉茉|茉莉|烂奇迹|来一段|跳一个/.test(q)){
     const n=/烂奇迹/.test(q) ? 'lanqiji' : 'molu';
     busy=false;                       // playAct 内含 canIdle()，busy 为 true 会被拦掉
@@ -1328,8 +1356,9 @@ export function initAssistant(){
     menu:openMenu,
     act:()=>{ const a=wPick(actsOf()); playAct(a.n,a.d); },
     actByName:(n,d)=>{ if(!VID_ACT[n]) return false; playAct(n, d||2200); return true; },
-    dance:(n,d)=>{ const name=(n==='lanqiji'||n==='molu')?n:'molu'; stopAct(); playAct(name,d||8000);
-                   if(window.__naFx) window.__naFx.play('note'); return true; },
+    dance:(n,d)=>{ const ok=['molu','lanqiji','pipa','shanshen','langzi','gouxiong','yaotou'];
+                   const name=ok.indexOf(n)>=0?n:'molu'; stopAct(); playAct(name,d||8000);
+                   if(window.__naFx) window.__naFx.play(name==='pipa'||ok.indexOf(n)>1?'petal':'note'); return true; },
     chatter:setChatter,
     // 验收钩子：控制台 novaAssistant.run() / .runDone(1) 直接演一遍联动，不用真发消息
     run:onRunStart, runDone:onRunEnd,
