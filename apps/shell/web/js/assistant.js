@@ -34,6 +34,9 @@ const VID_ACT = {
   dodge:  { src:'/assets/assistant/dodge.webp',  lines:['（蹲下抱头）有种不祥的预感…','躲一下！','啊——别砸我！'] },
   smash:  { src:'/assets/assistant/smash.webp',  lines:['看我一招！','嗨——！','接招！'] },
   blast:  { src:'/assets/assistant/blast.webp',  lines:['走你！','穿梭！','嗖——'] },
+  /* 2026-11 网红手势舞：真视频逐帧动作（白底 H3 → 透明 WebP，非整图假动） */
+  molu:    { src:'/assets/assistant/molu.webp',    lines:['在吗？我家门口新开了一朵茉莉～','开花～闻香～','这手势最近超火的，你也试试！'], dance:true },
+  lanqiji: { src:'/assets/assistant/lanqiji.webp', lines:['不小心惹了上帝…','摊手、抱头、波浪～','一生颠沛流离，但舞还得跳。'], dance:true },
 };
 const POS_KEY = 'nova.assistant.pos';
 const CHATTER_KEY = 'nova.assistant.chatter';   // quiet | normal | chatty
@@ -416,6 +419,16 @@ function chatterTick(){
   lastSpoke=Date.now();
 }
 
+/* 网红舞：两支随机挑，也可用 novaAssistant.dance('molu'|'lanqiji') 精确点名。
+   放全局作用域，主菜单和 @ 唤起都能调。 */
+function pickDance(){
+  const names=['molu','lanqiji'];
+  const n=names[Math.floor(Math.random()*names.length)];
+  stopAct(); playAct(n, 8000);
+  if(window.__naFx) window.__naFx.play('note');
+  speak(n==='molu' ? '看我跳茉茉手势舞～' : '来一段烂奇迹手势舞！');
+}
+
 /* ===== 小菜单（双击 / 右键）===== */
 function buildMenu(){
   if(menuEl || !root) return;
@@ -428,6 +441,7 @@ function buildMenu(){
     <button data-act="draw">给我画一张</button>
     <button data-act="act">表演个动作</button>
     <button data-act="play">玩点花样 🎲</button>
+    <button data-act="dance">💃 跳网红舞</button>
     <button data-act="settings">打开设置</button>
     <button data-act="bottom">消息回到底部</button>`;
   root.appendChild(menuEl);
@@ -445,6 +459,7 @@ function buildMenu(){
     else if(act==='draw'){ showDraw(''); speak('看好，我给你画一个～'); }
     else if(act==='act'){ const a=wPick(actsOf()); playAct(a.n,a.d); }
     else if(act==='play'){ openPlayMenu(b); }
+    else if(act==='dance'){ pickDance(); }
     else if(act==='persona'){
       const ks=Object.keys(PERSONAS);
       persona=ks[(ks.indexOf(persona)+1)%ks.length];
@@ -924,6 +939,16 @@ async function ask(text){
   const q=String(text||'').trim();
   if(!q||busy) return;
   busy=true;
+  // 本地意图：喊跳网红舞直接跳，不等 LLM（LLM 不知道新舞蹈键名）
+  if(/跳.*舞|网红舞|茉茉|茉莉|烂奇迹|来一段|跳一个/.test(q)){
+    const n=/烂奇迹/.test(q) ? 'lanqiji' : 'molu';
+    busy=false;                       // playAct 内含 canIdle()，busy 为 true 会被拦掉
+    setMood('happy');
+    stopAct(); playAct(n, 8000);
+    if(window.__naFx) window.__naFx.play('note');
+    speak(n==='molu' ? '好嘞，茉茉手势舞，看好了～' : '烂奇迹手势舞，走一个！');
+    return;
+  }
   history.push({role:'user',content:q});
   if(history.length>8) history=history.slice(-8);
   setMood('think');
@@ -1303,6 +1328,8 @@ export function initAssistant(){
     menu:openMenu,
     act:()=>{ const a=wPick(actsOf()); playAct(a.n,a.d); },
     actByName:(n,d)=>{ if(!VID_ACT[n]) return false; playAct(n, d||2200); return true; },
+    dance:(n,d)=>{ const name=(n==='lanqiji'||n==='molu')?n:'molu'; stopAct(); playAct(name,d||8000);
+                   if(window.__naFx) window.__naFx.play('note'); return true; },
     chatter:setChatter,
     // 验收钩子：控制台 novaAssistant.run() / .runDone(1) 直接演一遍联动，不用真发消息
     run:onRunStart, runDone:onRunEnd,
