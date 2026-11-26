@@ -467,3 +467,32 @@ v2 有 `layerCount===6` 自检，缺层自动降级。
 
 生成脚本：`cut_layers_v2.py`（切层+姿态图）、`assistant_puppet_v2.js`（播放器）、
 `test_puppet_v2_cdp.js`（验收）。
+
+## 9. AI 真抬臂招手 pose（2026-11-26）
+
+### 9.1 为什么不用皮套关节做招手
+皮套 v2 的直臂素材是「笔直画的」，拆两段旋转大角度会像手臂被折断，
+做不出自然的招手。改由 ComfyUI 直接生成一张真抬臂姿势。
+
+### 9.2 素材
+- `wave_pose.webp`（68KB）：Qwen-Image-Edit 2511 生成，prompt 指定画面左臂举到头侧、
+  手掌张开，白底泛洪抠透明后缩放对齐到 768×1024
+- `wave_hand.webp`（5KB）：从 pose 裁出掌部 box=[175,28,300,138]
+
+### 9.3 播放器 `assistant_wave.js`
+- canvas **全权绘制** pose（CSS `.has-wave #naImg{hidden!important}` 让 img 让位），
+  先 `clearRect` 擦掉底图掌部，再画摆动掌 —— 否则底图掌 + canvas 掌会双掌重影
+- 掌部绕腕关节 (215,128) 摆：2.6Hz / 12°，起止收势
+- **统一 canvas 绝对坐标**做 rotate（混用相对偏移会把掌画到脸旁、和手臂脱节）
+- 只有手掌在动，身体/头/腿全静态，符合「不整图动」
+
+### 9.4 接入
+- `VID_ACT.wave` → `puppet_v2/wave_pose.webp`
+- `setBody()`：wave 时加 `has-wave` 类启动摆动，非 wave 清除
+- `novaAssistant.actByName(name, dur)` 精确触发钩子
+- 待机 12% 概率主动招手
+
+### 9.5 验收
+CDP 实测：`imgSrc=wave_pose` / `waveActive=true` / 掌部 39884px 在动 /
+双掌重影与白洞已消除 / 皮套 v2 `layerCount=6` 回归通过 / 控制台 0 报错。
+commit `1de21ef`。
