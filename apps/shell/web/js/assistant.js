@@ -17,7 +17,7 @@ const IMG = '/assets/assistant/idle.webp';
 const VID_ACT = {
   stretch: { src:'/assets/assistant/stretch.webp', lines:['啊——伸个懒腰…','坐久了腰有点酸。','唔…舒服多了。'] },
   doze:    { src:'/assets/assistant/doze.webp',    lines:['Zzz…','（一点一点往下点）','唔…我没睡着，我醒着呢。'] },
-  wave:    { src:'/assets/assistant/wave.webp',    lines:[] },   // 鼠标靠近时打招呼，只动手不说话
+  wave:    { src:'/assets/assistant/puppet_v2/wave_pose.webp', lines:[], hand:true },  // AI 真抬臂 pose + 掌部摆动
   think:   { src:'/assets/assistant/think.webp',   lines:['嗯…让我想想。','这里好像有点问题。','等一下，我在琢磨。'] },
   happy:   { src:'/assets/assistant/happy.webp',   lines:['耶！','心情好～','今天真顺利。'] },
   pat:     { src:'/assets/assistant/pat.webp',     lines:['唔…再摸一下也行。','嘿嘿，舒服。'] },
@@ -256,6 +256,12 @@ function setBody(src, isVid){
       window.__naRig.setVisible(!isVid);
       imgEl.style.visibility = isVid ? '' : 'hidden';
     }
+    // 招手姿态：AI 抬臂 pose 显示时启动手掌局部摆动（不整图动）
+    if(window.__naWave){
+      const isWave = isVid && /wave_pose/.test(src);
+      if(isWave){ root.classList.add('has-wave'); window.__naWave.start(2600); }
+      else { root.classList.remove('has-wave'); window.__naWave.stop(); }
+    }
     // 特效层：视频动作按名字触发粒子；非视频清掉
     if(window.__naFx){
       const act = root ? (root.className.match(/act-(dodge|smash|blast)/)||[])[1] : '';
@@ -330,6 +336,12 @@ function scheduleAct(){
     if(window.__naGames && Math.random()<0.22){
       const idleGames=['heart','shake','sing','coquette','think'];
       window.__naGames.play(pick(idleGames));
+      scheduleAct();
+      return;
+    }
+    // 偶尔主动招手：AI 真抬臂 pose + 手掌局部摆动，只动掌不动整图
+    if(window.__naWave && Math.random()<0.12){
+      playAct('wave', 2600);
       scheduleAct();
       return;
     }
@@ -518,6 +530,7 @@ function build(){
       <span class="na-halo"></span>
       <img id="naImg" src="${IMG}" alt="助手" draggable="false" />
       <canvas id="naRig" width="360" height="480" aria-hidden="true"></canvas>
+      <canvas id="naWave" width="360" height="480" aria-hidden="true"></canvas>
       <canvas id="naFx" width="360" height="480" aria-hidden="true"></canvas>
       <span class="na-dot na-idle" id="naDot"></span>
     </div>`;
@@ -548,6 +561,10 @@ function build(){
     .then(p=>{ if(p && p.layerCount===6 && mountRig(p)) return true; return fallbackV1(); })
     .catch(e=>{ console.info('[nova] 皮套v2跳过，逐级降级:', e && e.message); return fallbackV1().catch(fallbackRig); });
   /* 特效层：粒子覆盖（18 种），失败不影响视频动作 */
+  /* 招手掌部摆动层：AI 抬臂 pose 的手掌绕腕关节摆，失败不影响其他动作 */
+  import('./assistant_wave.js').then(m=>m.createWave(document.getElementById('naWave')))
+    .then(w=>{ window.__naWave=w; })   // 必须等 Promise resolve，挂实例而非 Promise
+    .catch(e=>console.info('[nova] 招手掌部层跳过:', e && e.message));
   import('./assistant_fx.js').then(m=>{
     window.__naFx = m.createFx(document.getElementById('naFx'));
     if(window.novaAssistant) window.novaAssistant.fxList = ()=>window.__naFx ? window.__naFx.list : [];
@@ -1285,6 +1302,7 @@ export function initAssistant(){
     ask, speak, available:true, name:'Nova 助手',
     menu:openMenu,
     act:()=>{ const a=wPick(actsOf()); playAct(a.n,a.d); },
+    actByName:(n,d)=>{ if(!VID_ACT[n]) return false; playAct(n, d||2200); return true; },
     chatter:setChatter,
     // 验收钩子：控制台 novaAssistant.run() / .runDone(1) 直接演一遍联动，不用真发消息
     run:onRunStart, runDone:onRunEnd,

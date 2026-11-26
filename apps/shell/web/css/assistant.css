@@ -504,6 +504,19 @@ body.na-slow .na-smash-wave { animation-duration: 2s !important; }
 .na-root.has-vid #naRig { display: none; }
 .na-root.has-vid #naImg { visibility: visible !important; animation: none !important; }
 /* 形变层不参与 CSS 小动作的 transform（那些作用在 .na-avatar 上，仍生效） */
+/* ---- 招手掌部摆动层：盖在 pose 静态图上，只重画手掌区域 ---- */
+#naWave {
+  position: absolute;
+  left: 0; top: 0;
+  width: 100%; height: 100%;
+  pointer-events: none;
+  z-index: 2;                     /* img 之上、粒子层 naFx 之下 */
+  display: none;                  /* 平时不显示，招手时才开 */
+}
+/* 招手时：canvas 全权画 pose，img 必须让位（覆盖 has-vid 的 visible!important） */
+.na-root.has-wave #naWave { display: block; }
+.na-root.has-wave #naImg { visibility: hidden !important; }
+
 /* ---- 特效层：粒子 canvas 盖在最上层，不挡交互 ---- */
 #naFx {
   position: absolute;
