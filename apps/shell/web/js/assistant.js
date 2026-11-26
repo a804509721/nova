@@ -538,12 +538,15 @@ function build(){
     if(imgEl) imgEl.style.visibility='hidden';
     return true;
   };
-  import('./assistant_puppet.js').then(m=>m.createPuppet(rigCanvas, '/assets/assistant/puppet'))
-    .then(p=>{ if(mountRig(p)) return true;
-      return import('./assistant_rig.js').then(m=>m.createRig(rigCanvas, '/assets/assistant/rig_master.webp')).then(mountRig);
-    })
-    .catch(e=>console.info('[nova] 皮套跳过，退回形变层:', e && e.message,
-      import('./assistant_rig.js').then(m=>m.createRig(rigCanvas, '/assets/assistant/rig_master.webp')).then(mountRig).catch(()=>{})));
+  /* 皮套降级链：v2 六层(带肘) → v1 四层 → WebGL 形变 */
+  const fallbackRig = () => import('./assistant_rig.js')
+    .then(m=>m.createRig(rigCanvas, '/assets/assistant/rig_master.webp')).then(mountRig);
+  const fallbackV1 = () => import('./assistant_puppet.js')
+    .then(m=>m.createPuppet(rigCanvas, '/assets/assistant/puppet'))
+    .then(p=>{ if(p && mountRig(p)) return true; return fallbackRig(); });
+  import('./assistant_puppet_v2.js').then(m=>m.createPuppet(rigCanvas))
+    .then(p=>{ if(p && p.layerCount===6 && mountRig(p)) return true; return fallbackV1(); })
+    .catch(e=>{ console.info('[nova] 皮套v2跳过，逐级降级:', e && e.message); return fallbackV1().catch(fallbackRig); });
   /* 特效层：粒子覆盖（18 种），失败不影响视频动作 */
   import('./assistant_fx.js').then(m=>{
     window.__naFx = m.createFx(document.getElementById('naFx'));
