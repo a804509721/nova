@@ -227,6 +227,7 @@
 | C | 事中规划纪律 | agent_loop：≥6 次工具调用未建 plan → 内部提醒一次；收尾对账 plan 遗留步骤 → 通知通道亮事实 | 内核测试回归全绿；t07 类任务 plan 全程可见待实测 |
 | D | 诊断回灌 | post_edit：ruff（Python）/ tsc --noEmit（TS，需 tsconfig + 本地 typescript），缺工具静默降级，NOVA_LANG_DIAG=0 关闭 | kernel/tests/test_post_edit_diag.py |
 | E | 评测扩容起步 | 新增 t11-search-discipline（搜代码别只搜一个路径） | npm run eval:selfcheck 全绿 |
+| B-003 | evals 管道探测一次广播（本轮实测发现并修复） | evals/run.js + BUGLOG 台账 + stable 段纪律 | self-check 单题 23s → 亚 5s |
 
 ### 明确未做（别当成已完成）
 - H 发布卫生：git filter-repo 清历史 + 泄漏 key 吊销需人工执行，本轮未动。
@@ -234,3 +235,4 @@
 - F 上下文经济：code_symbols 工具未建；检索先行纪律已并入 B 的 stable 段。
 - E 题量目标未到：30 题（一个月）/ 50 题（一季度），当前 11 题。
 - 全部改动仅在本地 dev 分支，未推送远端。
+- B-003 根因 2（ETIMEDOUT 只杀 cmd 外壳、node 孙进程成孤儿）未修，正确方案是 Job Object / 进程组级终止。

@@ -33,6 +33,27 @@ const WORK_ROOT = path.join(EVALS_DIR, '.work');
 const RESULTS_DIR = path.join(EVALS_DIR, 'results');
 const IS_WIN = process.platform === 'win32';
 
+// ── 管道探测：整个 run 只做一次 ────────────────────────────
+// pipe-shim 的探测（spawnSync 一个 node -e ok）在某些接管式 stdio 环境里
+// 最坏要吃满 20s 超时——而 shim 是靠 NODE_OPTIONS 注入给**每个**校验子进程
+// 的，等于每题被乘 N 次（实测 BUGLOG B-003：11 题 self-check 因此拖到
+// 4 分钟量级，单题 23s，而同样阶段手工复现只要 1.4s）。
+// 修法：这里探测一次，结果二选一广播——管道正常：不注入 shim（子进程零
+// 开销）；管道不可用：注入 shim + NOVA_PIPE_SHIM=1，shim 加载时见到这个
+// 变量走 FORCED 分支直接激活，子进程不再各自探测。探测超时压到 5s。
+function pipesWorkHere() {
+  try {
+    const r = spawnSync(process.execPath, ['-e', 'process.stdout.write("ok")'], {
+      encoding: 'utf8', timeout: 5000,
+    });
+    return !r.error && (r.stdout || '').trim() === 'ok';
+  } catch {
+    return false;
+  }
+}
+const PIPES_OK = pipesWorkHere();
+const PIPE_SHIM_PATH = path.join(EVALS_DIR, 'lib', 'pipe-shim.js');
+
 // ── 参数 ────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
 const flag = name => argv.includes('--' + name);
@@ -318,11 +339,16 @@ function runShellToFiles(cmd, workdir, timeout = 120000) {
         PATH: path.dirname(process.execPath) + path.delimiter + (process.env.PATH || ''),
         // 校验脚本内部往往还要再起子进程（`node build.js` 之类）。受限环境里
         // 那一次 spawn 会返回 status:null，校验脚本只会报「退出码 null」，
-        // 看起来像被测代码坏了。注入垫片：管道不可用时自动改走临时文件。
-        NODE_OPTIONS: [
-          process.env.NODE_OPTIONS || '',
-          `--require ${JSON.stringify(path.join(EVALS_DIR, 'lib', 'pipe-shim.js'))}`,
-        ].filter(Boolean).join(' '),
+        // 看起来像被测代码坏了。
+        // 垫片只在管道真不可用时注入（进程启动时探测过一次，见 PIPES_OK），
+        // 且 NOVA_PIPE_SHIM=1 让子进程直接激活、不再各自探测一遍（B-003）。
+        ...(PIPES_OK ? {} : {
+          NODE_OPTIONS: [
+            process.env.NODE_OPTIONS || '',
+            `--require ${JSON.stringify(PIPE_SHIM_PATH)}`,
+          ].filter(Boolean).join(' '),
+          NOVA_PIPE_SHIM: '1',
+        }),
       },
     });
     fs.closeSync(outFd); outFd = null;

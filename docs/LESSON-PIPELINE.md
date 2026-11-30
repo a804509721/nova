@@ -27,6 +27,7 @@
 | 搜代码别只搜一个路径 | goals.md 教训区 2026-11-22 | Lesson discipline · Never conclude "it doesn't exist" from one search path | t11-search-discipline |
 | 边界判据不能依赖脆弱谓词（isabs / 浮点时间戳） | BUGLOG B-001 / B-002 | Lesson discipline · Boundary judgements | 线性代不了——已有 test_tool_workspace_guard / test_checkpoint 直接覆盖边界行为，不再造题 |
 | 台账不更新等于没做 | goals.md 教训区 2026-11-23 | Lesson discipline · A goal ledger … keep it in sync | 流程纪律，无单测形态 |
+| 验证脚本的探测/垫片会被每题乘 N 次；超时只杀外壳不杀孙进程 | BUGLOG B-003（2026-11-30） | Lesson discipline · Probe once, share the verdict with children | 修法即回归：self-check 单题耗时对比（23s → 亚 5s） |
 
 ## 现状与目标
 

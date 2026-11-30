@@ -29,6 +29,24 @@
 - **影响面**：`checkpoint`/`rollback` 工具的 `remove_created=true`。
 - **回归**：`test_checkpoint.py` 14/14 通过；全量 36/36。
 
+## B-003 · evals self-check 在接管式 stdio 环境下每题慢 ~20s，被外部终止时留孤儿进程
+
+- **发现**：2026-11-30，在 AutoClaw 执行器（接管式 stdio）里跑 `node evals/run.js --self-check`
+- **现象**：单题 t11（纯文件任务，各阶段手工复现合计 ~1.4s）在 self-check 里要 23s；
+  11 题全量 ≈ 4 分钟量级。父进程被外部超时终止后，`node .nova-solution.js` 孙进程残留。
+- **根因**（两个叠加）：
+  1. pipe-shim 靠 NODE_OPTIONS 注入给**每个**校验子进程，而每个被注入进程加载时
+     各自跑一次管道探测（`spawnSync(node -e ok, timeout: 20000)`）。在接管式
+     stdio 环境里这个探测最坏吃满 20s——同一探测在正常环境 66ms。
+  2. `runShellToFiles` 用 `spawnSync(cmd, {shell: true})`：超时（ETIMEDOUT）只杀
+     cmd.exe 外壳，node 孙进程不被杀，成为孤儿。
+- **修法**：run.js 启动时探测**一次**（timeout 压到 5s），结果二选一广播——
+  管道正常：不注入 shim（子进程零开销）；管道不可用：注入 shim + `NOVA_PIPE_SHIM=1`
+  （shim 的 FORCED 分支直接激活，子进程跳过各自探测）。孤儿问题（根因 2）本轮
+  只记录未修，正确方案是 Job Object / 进程组级终止，别用 taskkill 扫全局凑合。
+- **回归**：`--self-check --only t11-search-discipline` 单题耗时 23s → 亚 5s；
+  `tests/pipe-shim.test.js` 既有断言不动（shim 自身行为零变化）。
+
 ---
 
 ## 教训
