@@ -34,6 +34,11 @@ logger = logging.getLogger(__name__)
 # 只对这些后缀做语法级校验
 _PY_EXT = {".py", ".pyw"}
 _JS_EXT = {".js", ".mjs", ".cjs"}
+# 语言级诊断覆盖面（G4-D）：Python 走 ruff，TS 走 tsc --noEmit。JS 没有便宜的
+# 语言级检查（eslint 依赖项目配置），刻意不做——诊断不能变成新的故障点。
+_TS_EXT = {".ts", ".tsx", ".mts", ".cts"}
+_DIAG_TIMEOUT = 20      # ruff 单文件超时（秒）
+_TSC_TIMEOUT = 45       # tsc 是全项目检查，允许慢一些（秒）
 
 
 @dataclass
@@ -42,6 +47,7 @@ class VerifyResult:
 
     checked_files: list[str] = field(default_factory=list)
     syntax_errors: list[str] = field(default_factory=list)
+    lang_errors: list[str] = field(default_factory=list)
     affected_files: list[str] = field(default_factory=list)
     affected_tests: list[str] = field(default_factory=list)
     risk_level: str = "low"
@@ -62,6 +68,11 @@ class VerifyResult:
                 parts.append(f"  - {e}")
         elif self.checked_files:
             parts.append(f"[校验] 语法通过：{', '.join(self.checked_files[:5])}")
+
+        if self.lang_errors:
+            parts.append("[校验] 语言诊断（应修）：")
+            for e in self.lang_errors[:5]:
+                parts.append(f"  - {e}")
 
         if self.build is not None:
             b = self.build
@@ -89,6 +100,12 @@ class EditVerifier:
         self.project_root = os.path.abspath(project_root)
         self.enabled = enabled
         self.analyze_impact = analyze_impact
+        # 语言级诊断开关（G4-D）：默认开，NOVA_LANG_DIAG=0 关。缺工具（ruff/tsc）
+        # 时每个检查自己静默降级——「没装」和「关掉」都不是错误。
+        self.lang_diag_enabled = (
+            os.environ.get("NOVA_LANG_DIAG", "1").strip().lower()
+            not in ("0", "false", "no", "off")
+        )
         self._analyzer = None
         # 同一文件同一份内容只校验一次，避免 agent 反复微调时重复跑
         self._seen: set[str] = set()
@@ -143,6 +160,82 @@ class EditVerifier:
         except Exception as e:
             logger.debug("node --check 失败 %s: %s", path, e)
             return None
+
+    # ── 语言级诊断（比语法校验深一层：类型 / 静态检查，G4-D）──
+    def _lang_check(self, path: str) -> Optional[list[str]]:
+        """语言级诊断入口。缺工具 / 未启用 / 超时一律返回 None。"""
+        if not self.lang_diag_enabled:
+            return None
+        ext = os.path.splitext(path)[1].lower()
+        if ext in _PY_EXT:
+            return self._ruff_check(path)
+        if ext in _TS_EXT:
+            return self._tsc_check(path)
+        return None
+
+    def _ruff_check(self, path: str) -> Optional[list[str]]:
+        ruff = shutil.which("ruff")
+        if not ruff:
+            return None
+        try:
+            r = subprocess.run(
+                [ruff, "check", path],
+                capture_output=True, timeout=_DIAG_TIMEOUT, stdin=subprocess.DEVNULL,
+            )
+        except Exception as e:
+            logger.debug("ruff 失败 %s: %s", path, e)
+            return None
+        # 退出码：0=干净，1=有发现；其它（2+）是工具/配置自身故障，不当代码问题报。
+        if r.returncode not in (0, 1):
+            return None
+        if r.returncode == 0:
+            return None
+        raw = (r.stdout or b"") + (r.stderr or b"")
+        text = raw.decode("utf-8", errors="replace")
+        hits = []
+        for ln in text.splitlines():
+            ln = ln.strip()
+            if not ln or ln.startswith(("Found", "warning:")):
+                continue  # 汇总行/工具警告不进诊断
+            hits.append(ln[:300])
+            if len(hits) >= 5:
+                break
+        return hits or None
+
+    def _tsc_check(self, path: str) -> Optional[list[str]]:
+        # 只在项目真的用 TypeScript 时才跑：tsconfig.json + 本地 typescript。
+        # 没有就静默跳过——绝不为诊断下载依赖、绝不跑全局 npx。
+        tsconfig = os.path.join(self.project_root, "tsconfig.json")
+        if not os.path.isfile(tsconfig):
+            return None
+        node = shutil.which("node")
+        tsc_js = os.path.join(self.project_root, "node_modules", "typescript", "bin", "tsc")
+        if not node or not os.path.isfile(tsc_js):
+            return None
+        try:
+            r = subprocess.run(
+                [node, tsc_js, "--noEmit", "--pretty", "false"],
+                capture_output=True, timeout=_TSC_TIMEOUT, cwd=self.project_root,
+                stdin=subprocess.DEVNULL,
+            )
+        except Exception as e:
+            logger.debug("tsc 失败 %s: %s", path, e)
+            return None
+        raw = (r.stdout or b"") + (r.stderr or b"")
+        text = raw.decode("utf-8", errors="replace")
+        # tsc 报的是全项目错误，只挑与本次被编辑文件相关的行，其余不进上下文。
+        rel = os.path.normcase(os.path.normpath(os.path.relpath(path, self.project_root)))
+        hits = []
+        for ln in text.splitlines():
+            ln = ln.strip()
+            if "(" not in ln or ": error" not in ln:
+                continue
+            file_part = os.path.normcase(os.path.normpath(ln.split("(", 1)[0]))
+            if file_part == rel:
+                hits.append(ln[:300])
+                if len(hits) >= 5:
+                    break
+        return hits or None
 
     # ── 影响面 ────────────────────────────────────────────────
     def _impact(self, paths: list[str]) -> dict:
@@ -204,6 +297,15 @@ class EditVerifier:
             elif os.path.splitext(ap)[1].lower() in (_PY_EXT | _JS_EXT):
                 result.checked_files.append(name)
 
+        # 语言级诊断（G4-D）：语法干净才值得查类型/静态问题；逐文件跑，缺工具自动跳过。
+        if self.lang_diag_enabled and not result.syntax_errors:
+            for ap in abs_paths:
+                if os.path.splitext(ap)[1].lower() not in (_PY_EXT | _TS_EXT):
+                    continue
+                errs = await loop.run_in_executor(None, self._lang_check, ap)
+                if errs:
+                    result.lang_errors.extend(errs)
+
         if self.analyze_impact and not result.syntax_errors:
             info = await loop.run_in_executor(None, self._impact, rel_paths)
             if info:
@@ -217,8 +319,8 @@ class EditVerifier:
         if run_build:
             result.build = await loop.run_in_executor(None, self._build, abs_paths)
 
-        if not (result.syntax_errors or result.checked_files or result.affected_files
-                or result.affected_tests or result.build):
+        if not (result.syntax_errors or result.lang_errors or result.checked_files
+                or result.affected_files or result.affected_tests or result.build):
             return None
         return result
 
