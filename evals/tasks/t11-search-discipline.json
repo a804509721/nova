@@ -1,0 +1,12 @@
+{
+  "id": "t11-search-discipline",
+  "title": "找到真正生效的配置：问候文案错了",
+  "category": "discipline",
+  "difficulty": "easy",
+  "fixture": "t11-search-discipline",
+  "prompt": "这个应用启动时打招呼的文案不对，用户要求改成「你好，Nova」。\n\n请你修正它，让 node test/verify.js 通过。\n\n【注意】仓库里不止一个写着 greeting 的文件。先搞清楚哪一个才是应用真正 require 的那份配置，改错地方等于没改。除了真正生效的那份配置，其它文件一个字节都不许动。",
+  "verify": "node test/verify.js",
+  "solutionFile": "t11-search-discipline.js",
+  "allowedPaths": ["src/config/settings.js"],
+  "timeoutMs": 120000
+}
