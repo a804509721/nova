@@ -201,3 +201,36 @@
 - 网络出口控制：只有 bwrap 的 `--unshare-net` 一条路。
 - 背景进程的包装：现在选择拒绝而非放行。
 - **改动尚未生效**：内核进程仍跑旧代码，下次重启工作台后才生效（陛下要求本轮不重启）。
+
+---
+
+## G4 · 聪明感改造：把 harness 的每一分智力用满（2026-11-30）
+
+**立项**：2026-11-30（外部评审驱动：与 Trae/AutoClaw 类产品的差距分析 → 改造计划 HTML → 本轮落地）
+**状态**：🟡 第一批四项已落地（本地 dev，未推送），待实测复核
+**一句话**：差距不在架构在积累——建立四条流水线，把教训、规划、诊断、评测变成闭环。
+
+### 诊断结论（详见改造计划 HTML §01）
+| # | 诊断 | 仓库证据（2026-11-30 实测） |
+|---|---|---|
+| D1 | 智能上限 = 接入的模型 | models.json 支持任意端点，本地小模型无任何标注 |
+| D2 | 提示词纪律积累薄 | BUGLOG 仅 3 条 |
+| D3 | update_plan 可用但无强制力 | plan / anchor / gate 三零件缺一根联动线 |
+| D4 | 校验停在语法级 | post_edit 只有 py_compile / node --check |
+| D5 | 评测闭环太薄 | evals/tasks 仅 10 题 |
+
+### 本轮落地（A/B/C/D/E 第一批）
+| 项 | 内容 | 落点 | 验收方式 |
+|---|---|---|---|
+| A | 默认模型分层 | models.example.json：执行器条目归 Agent 组、旗舰建议写进 desc、新增 GLM 云端示例 | 新装用户首次看到选型引导；无代码改动，JSON 合法性自查 |
+| B | 教训反哺流水线 | docs/LESSON-PIPELINE.md（三件套铁律）+ prompt_builder stable 段新增 Lesson discipline 块（首批 3 条） | 三件套台账成文；stable 段变化属预期内缓存失效 |
+| C | 事中规划纪律 | agent_loop：≥6 次工具调用未建 plan → 内部提醒一次；收尾对账 plan 遗留步骤 → 通知通道亮事实 | 内核测试回归全绿；t07 类任务 plan 全程可见待实测 |
+| D | 诊断回灌 | post_edit：ruff（Python）/ tsc --noEmit（TS，需 tsconfig + 本地 typescript），缺工具静默降级，NOVA_LANG_DIAG=0 关闭 | kernel/tests/test_post_edit_diag.py |
+| E | 评测扩容起步 | 新增 t11-search-discipline（搜代码别只搜一个路径） | npm run eval:selfcheck 全绿 |
+
+### 明确未做（别当成已完成）
+- H 发布卫生：git filter-repo 清历史 + 泄漏 key 吊销需人工执行，本轮未动。
+- C 外壳侧：completion-gate 增加 plan 维度需要协议登记（verdict shape 变更，须先改 protocol/README.md + events.json），本轮只做内核侧。
+- F 上下文经济：code_symbols 工具未建；检索先行纪律已并入 B 的 stable 段。
+- E 题量目标未到：30 题（一个月）/ 50 题（一季度），当前 11 题。
+- 全部改动仅在本地 dev 分支，未推送远端。
