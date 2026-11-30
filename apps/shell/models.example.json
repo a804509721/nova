@@ -7,10 +7,10 @@
       "baseUrl": "https://api.deepseek.com/v1",
       "apiKey": "",
       "model": "deepseek-chat",
-      "group": "本地",
+      "group": "Agent",
       "canChat": false,
       "canAgent": true,
-      "desc": "仓库自带 Python 内核，ACP stdio，支持编辑后自动校验",
+      "desc": "仓库自带 Python 内核，ACP stdio，支持编辑后自动校验。智能上限 = 后端模型的质量：执行器建议接旗舰云端模型（GLM / DeepSeek / 豆包 coding）；本地小模型只适合隐私场景，长任务表现受限",
       "contextWindow": 65536
     },
     {
@@ -37,6 +37,30 @@
       "costPerM": 0,
       "costPerMOut": 0,
       "contextWindow": 65536
+    },
+    {
+      "id": "glm",
+      "name": "GLM (智谱)",
+      "type": "openai",
+      "baseUrl": "https://open.bigmodel.cn/api/paas/v4",
+      "apiKey": "",
+      "envKey": "GLM_API_KEY",
+      "model": "glm-4.6",
+      "group": "云端",
+      "canChat": true,
+      "canAgent": false,
+      "channels": [
+        {
+          "baseUrl": "https://open.bigmodel.cn/api/paas/v4",
+          "apiKey": "",
+          "model": "glm-4.6",
+          "costPerM": 0,
+          "costPerMOut": 0
+        }
+      ],
+      "costPerM": 0,
+      "costPerMOut": 0,
+      "contextWindow": 131072
     },
     {
       "id": "huoshan",
