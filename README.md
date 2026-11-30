@@ -310,6 +310,7 @@ Python 测试只用标准库，不需要装 pytest。
 | `GATEWAY_TOKEN` | 空 | 网关独立令牌，启用时必填 |
 | `NOVA_LOAD_ENV_FILE` | `0` | 设 `1` 才把 `.env` 注入 `process.env` |
 | `NOVA_ALLOW_OUTSIDE_WORKSPACE` | `0` | 设 `1` 放开内核文件工具的路径边界 |
+| `NOVA_LANG_DIAG` | `1` | 设 `0` 关闭内核编辑后的语言级诊断（ruff / tsc） |
 | `NOVA_DATA_DIR` | 仓库 `data/` | 运行时数据目录 |
 
 **待处理项**
