@@ -61,6 +61,18 @@ _NO_TOOLS_NOTICE = (
     "禁止输出任何工具调用语法或标记（例如 DSML、<|...|>、伪 JSON 调用），也不要声称已经执行过命令。\n"
     "如果用户要办的事必须动手才能完成，就直说「这需要动手，你再说一次我来做」，然后用中文正常回答。"
 )
+
+# 事中规划纪律（G4-C）：多步任务在裸奍时的内部提醒。与 _NO_TOOLS_NOTICE 同一通道哲学：
+# 内部 user 消息，不进用户可见流。模型拿着工具干了很多步却从没提交过 update_plan，
+# 多半是没有清单撑着——长任务跑偏的首要来源。提醒一次就好，反复纠缠只会烧 token。
+_PLAN_REMIND_AFTER = 6
+_PLAN_REMINDER = (
+    "【内部纪律提醒】本次任务已经执行了多步工具调用，但你从未提交过任务清单（update_plan）。"
+    "请立刻提交全量步骤清单：已完成步骤标 completed，正在做的标 in_progress，其余 pending；"
+    "之后每完成一步就更新一次，全部完成时保证没有遗留的 pending/in_progress。"
+    "这是内部提醒，不要向用户复述这条提醒本身。"
+)
+
 from nova_kernel.core.event_bus import EventBus
 from nova_kernel.core.memory import MemoryManager
 from nova_kernel.core.prompt_builder import PromptBuilder
@@ -1041,6 +1053,10 @@ class AgentRunLoop:
         # 泄漏进对话流。只有"干着干着活突然只动嘴"才值得提醒。
         self._used_tools_this_run = False
         self._no_tool_warned_once = False
+        # 事中规划纪律（G4-C）：update_plan 用没用、动了多少次工具，run 收尾要对账。
+        self._plan_steps: list[dict] | None = None   # 最近一次 update_plan 的全量快照
+        self._tool_calls_this_run = 0
+        self._plan_reminded_once = False
         # 失败即停：同一 (工具, 参数) 连续失败到阈值就终止本轮。
         # 没有这条，模型会把同一个注定失败的命令一直重试到迭代上限，
         # 每轮都烧 token、每轮都拿到同样的错误，最后还可能报「完成」。
@@ -1313,6 +1329,22 @@ class AgentRunLoop:
                 # task_report 等工具来"自证"，浪费轮次还污染对话）。
                 if not self._used_tools_this_run:
                     break
+                # 事中规划纪律：干了不少活却从没建过清单——多步任务在裸奍。
+                # 内部提醒一次给模型补建的机会；提醒过就不再纠缠（防烧 token）。
+                if (
+                    not self._plan_reminded_once
+                    and self._plan_steps is None
+                    and self._tool_calls_this_run >= _PLAN_REMIND_AFTER
+                    and self.iteration < self.config.max_iterations - 1
+                ):
+                    self._plan_reminded_once = True
+                    logger.warning(
+                        "Plan never submitted after %d tool calls, injecting plan reminder",
+                        self._tool_calls_this_run,
+                    )
+                    self.messages.append(Message(role=Role.USER, content=_PLAN_REMINDER))
+                    full_messages = self._build_full_messages()
+                    continue
                 # 任务进行中突然只动嘴：内部提醒一次（不进用户流），若模型
                 # 仍然不调工具就放行结束，避免无限循环烧 token。
                 no_tool_warning = self._healer.check_no_tool_calls()
@@ -1336,6 +1368,13 @@ class AgentRunLoop:
                 # Reset no-tool-call counter (we have a tool call)
                 self._healer.reset_no_tool_call_count()
                 self._used_tools_this_run = True
+                self._tool_calls_this_run += 1
+                # 事中规划纪律：记下最近一次 plan 全量快照（工具本身是幂等快照语义），
+                # 收尾对账「有没有遗留未完成步骤」就认这份账，不认模型的话。
+                if tc.name == "update_plan":
+                    _steps = (tc.arguments or {}).get("steps") if isinstance(tc.arguments, dict) else None
+                    if isinstance(_steps, list):
+                        self._plan_steps = _steps
 
                 # Emit tool_call event
                 if self._on_event:
@@ -1499,6 +1538,25 @@ class AgentRunLoop:
                     logger.info("memory prune: %s", dropped)
             except Exception as exc:
                 logger.warning("memory prune failed: %s", exc)
+        # === 事中规划纪律：收尾对账 plan 遗留 ===
+        # 与「声称 vs 真相」同一哲学：清单里还有 pending/in_progress 就不算全部完成。
+        # 提醒走通知通道（不进正文、不判失败——计划可能是用户主动叫停的），
+        # 把事实亮给人看，去留由人决定。
+        try:
+            if self._plan_steps:
+                _leftover = [
+                    s for s in self._plan_steps
+                    if isinstance(s, dict) and s.get("status") in ("pending", "in_progress")
+                ]
+                if _leftover:
+                    _titles = "、".join(str(s.get("title") or "")[:40] for s in _leftover[:5])
+                    await self._emit_notice(
+                        f"收尾对账：任务清单还有 {len(_leftover)} 步未完成（{_titles}）。"
+                        "本轮按「未全部完成」记录，可继续对话让模型接着做。"
+                    )
+        except Exception:  # 对账不该成为新的故障点
+            pass
+
         # 先亮结论再收尾：外壳拿到 done 时就已经知道这一轮到底做了什么，
         # 不必再去猜"模型说改了"和"git 说没改"哪个可信。
         verdict = self.get_verdict()
