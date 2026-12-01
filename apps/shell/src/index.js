@@ -39,6 +39,22 @@ const createWsHandler = require('./ws-handler');
 const ttsService = require('./tts-service');
 const terminalService = require('./terminal-service');
 const store = require('../store');
+
+// ===== G5-M1.5 崩溃上报：上次异常退出 → 通知中心 =====
+// crash-guard 在 install() 时已写本次启动序号；detectPreviousCrash 用它判定
+// 上一次运行是否有退出记录（SIGKILL/断电没有），以及退出码是否异常。
+try {
+  const prev = crashGuard.detectPreviousCrash();
+  if (prev && prev.crashed) {
+    const e = prev.prevExit || {};
+    const when = String(e.at || '').replace('T', ' ').slice(0, 19);
+    const body = e.reason
+      ? `上次运行于 ${when} 结束（${prev.kind}，code=${e.code}）。本次启动已自动接管。`
+      : '上次运行被强杀或断电（无退出记录）。本次启动已自动接管。';
+    store.addNotification('system', 'Nova 异常退出已自动恢复', body, null);
+    console.log('[nova] 崩溃上报: ' + body);
+  }
+} catch {}
 const { createPluginLoader } = require('./plugin-loader');
 const createStoreV2 = require('../store-v2');
 const createIntegrations = require('./integrations');

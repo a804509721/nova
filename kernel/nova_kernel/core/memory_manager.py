@@ -614,6 +614,38 @@ class MemoryManager:
             )
         return promoted
 
+    # ------------------------------------------------------------------
+    # 用户画像（G5-M3）
+    # ------------------------------------------------------------------
+
+    def get_profile(self, max_entries: int = 8, max_chars: int = 700) -> str:
+        """从长期层（global + project）聚合画像类条目为紧凑段落。
+
+        零 LLM、零外部依赖：条目增删自动反映，prompt 每次装配时现算；
+        只认 PROMOTE_TAGS 里的画像类标签（偏好/身份/环境/约束/禁忌/教训），
+        事实流水不进画像。排序：priority > 命中次数 > 新旧。
+        """
+        try:
+            from .profile import build_profile_text
+        except Exception:
+            return ""
+        try:
+            from .memory_retrieval import PROMOTE_TAGS
+        except Exception:
+            PROMOTE_TAGS = {"preference", "identity", "environment", "constraint", "avoid", "lesson"}
+        picked: list[MemoryEntry] = []
+        seen: set[str] = set()
+        for layer in (self.global_mem, self.project):
+            for e in layer.entries:
+                if not (set(e.tags or ()) & PROMOTE_TAGS):
+                    continue
+                if e.text in seen:
+                    continue
+                seen.add(e.text)
+                picked.append(e)
+        picked.sort(key=lambda e: (-(e.priority), -(e.hits), -e.created_at))
+        return build_profile_text(picked[:max_entries], max_chars=max_chars)
+
     def get_context(self, query: str = "", top_k: int = 8, max_chars: int = 2600) -> str:
         """Get memory as context string for the model.
 

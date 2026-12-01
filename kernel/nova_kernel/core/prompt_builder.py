@@ -165,6 +165,9 @@ class PromptBuilder:
         anchor_block = self._build_anchor_block()
         if anchor_block:
             context_parts.append(anchor_block)
+        profile_block = self._build_profile_block()
+        if profile_block:
+            context_parts.append(profile_block)
         memory_block = self._build_memory_block()
         if memory_block:
             context_parts.append(memory_block)
@@ -463,6 +466,19 @@ class PromptBuilder:
     # ------------------------------------------------------------------
     # Memory
     # ------------------------------------------------------------------
+
+    def _build_profile_block(self) -> str:
+        """G5-M3 用户画像：长期记忆里的画像类条目自动聚合（见 profile.py）。
+
+        零 LLM；条目增删自动反映。放在 context 档（画像变化是天级，
+        不碰 stable 前缀缓存）。
+        """
+        try:
+            if not hasattr(self.memory, "get_profile"):
+                return ""
+            return self.memory.get_profile() or ""
+        except Exception:
+            return ""
 
     def _build_memory_block(self, query: str = "") -> str:
         """Build memory context from three-layer memory system.

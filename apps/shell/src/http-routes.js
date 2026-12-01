@@ -465,6 +465,15 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
 
     // ===== 通知 API =====
     if (urlPath === '/api/notifications' && method === 'GET') { json(res, 200, store.listNotifications()); return; }
+    // G5-M2：外部监控/看门狗的推送入口（令牌鉴权与其它 /api/* 一致）。
+    // 服务器上的 cron 监控脚本靠它把磁盘/内存/端口异常推进通知中心。
+    if (urlPath === '/api/notifications' && method === 'POST') {
+      const body = await readBody(req) || {};
+      const notif = store.addNotification(String(body.type || 'monitor'), String(body.title || '通知'), String(body.body || ''), body.convId || null);
+      try { broadcast({ type: 'notify', notif }); } catch {}
+      json(res, 200, { ok: true, notif });
+      return;
+    }
     if (urlPath === '/api/notifications/read' && method === 'POST') { store.markNotificationsRead(); json(res, 200, { ok: true }); return; }
 
     // ===== 人设与用户画像（SOUL.md / USER.md）=====
