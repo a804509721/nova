@@ -248,11 +248,11 @@
 ### 里程碑
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| M1 | 常驻化：systemd（Restart=always）+ 每分钟看门狗 hang 自愈 | 🟢 本轮落地（deploy/nova.service + nova-watchdog.sh，已装 corepu-nova） |
-| M1.5 | 崩溃上报：外壳启动时检测上次异常退出 → 通知中心/微信告知 | ❌ 未做 |
-| M2 | 主动：晨报（cron+微信）+ 事件监听（磁盘/内存/服务异常主动说话） | ❌ 未开工 |
-| M3 | 理解：用户画像三层炼化（偏好/项目/节律）+ 回答前注入 | ❌ 未开工 |
-| M4 | 嘴：ASR 语音闭环（微信语音 → 听懂 → 语音回 → 皮套动嘴，ASR 放本机） | ❌ 未开工 |
+| M1 | 常驻化：systemd（Restart=always）+ 每分钟看门狗 hang 自愈 | 🟢 本轮落地（deploy/nova.service + nova-watchdog.sh，已装 corepu-nova；SIGKILL 后 13s 自愈实测） |
+| M1.5 | 崩溃上报：启动标记轮换 boot-prev.json + at 比对判定强杀，启动时推通知中心 | 🟢 本轮落地（SIGKILL 实弹验收：通知中心收到 killed-or-power-loss 上报） |
+| M2 | 主动监控：POST /api/notifications 推送端点 + nova-monitor.sh 每 5 分钟巡检（服务/端口/磁盘/内存/晨报） | 🟢 本轮落地（POST 链路实测 ok:true，监控 cron 已装 */5；微信晨报需在微信会话内配 cron，待陛下启用） |
+| M3 | 理解：画像注入已上线（core/profile.py 零 LLM 聚合 → prompt context 档；服务器真实记忆实测 6 条画像）；项目全景/节律层未做 | 🟡 核心已上线 |
+| M4 | 嘴：实测微信语音输入已自带转写（voice_item.text）；输出侧微信 API 只渲染文字（实测记录），网页 TTS 已有——语音回复 + 皮套口型并入 assistant 项目 | 🟡 本方案范围内收口 |
 
 ### M1 验收标准（行为级）
 - SIGKILL 后 60s 内端口 53988 自行恢复、首页 200（systemd Restart=always，RestartSec=5）
