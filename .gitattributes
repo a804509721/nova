@@ -2,3 +2,4 @@
 # 一旦让 git 自动转 CRLF，换台机器 checkout 出来基线就对不上了。
 evals/fixtures/** -text
 evals/solutions/** -text
+deploy/** text eol=lf
