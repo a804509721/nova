@@ -87,23 +87,23 @@
 :root[data-theme="light"] {
   color-scheme: light;
 
-  --bg: #eef0f1;            /* 画布：比正文暗一档，窗口四周有"下沉"感 */
-  --surface: #ffffff;       /* 卡片 / 阅读面：唯一纯白，最亮层 */
-  --surface-2: #f3f4f6;     /* 侧栏、右栏：比正文暗，靠明度分栏不靠线 */
-  --surface-3: #eceef0;     /* 内嵌块：代码、输入底、hover */
-  --surface-4: #e2e5e8;     /* 更深：按压、选中 */
+  --bg: #F1F5FB;            /* 画布：冷白，v9 回归深蓝精密 */
+  --surface: #FFFFFF;       /* 卡片 / 阅读面：唯一纯白，最亮层 */
+  --surface-2: #F3F4F6;     /* 侧栏、右栏：比正文暗，靠明度分栏不靠线（侧栏本体在下方作用域里换深海军） */
+  --surface-3: #EAF0F9;     /* 内嵌块：代码、输入底、hover */
+  --surface-4: #DFE7F3;     /* 更深：按压、选中 */
 
-  --line: #e4e6e9;          /* 常规分隔 */
-  --line-soft: #eef0f2;     /* 极淡 */
-  --line-strong: #d6d9de;   /* 强调分隔、输入框描边 */
+  --line: #DFE6F2;          /* 常规分隔 */
+  --line-soft: #EBF0F8;     /* 极淡 */
+  --line-strong: #C7D4E8;   /* 强调分隔、输入框描边 */
 
-  --fg: #141414;            /* 正文 */
-  --fg-2: #5d5d5d;          /* 次要正文 */
-  --fg-3: #8a9099;          /* 元信息、占位 */
+  --fg: #0E1C33;            /* 正文 */
+  --fg-2: #44546E;          /* 次要正文 */
+  --fg-3: #5B6E8E;          /* 元信息、占位 */
 
-  --brand: #00c29a;         /* 品牌青绿：品牌标、运行中、成功、选中态 */
-  --brand-ink: #047f68;     /* 青绿作文字时的可读色 */
-  --link: #1470b4;
+  --brand: #1F6FEB;         /* 品牌电光蓝：品牌标、运行中、成功、选中态（v9 回归） */
+  --brand-ink: #1246A0;     /* 电光蓝作文字时的可读色 */
+  --link: #1F6FEB;
 
   --danger: #e5484d;
   --warn: #e07b00;
@@ -117,15 +117,15 @@
   --c-run: #c2740b;         /* 运行：橙 */
   --c-sys: #64748b;         /* 系统：石板灰 */
 
-  --ink: #141414;           /* 主按钮底 */
+  --ink: #1F6FEB;           /* 主按钮底：v9 回归电光蓝 */
   --ink-inv: #ffffff;       /* 主按钮字 */
-  --ink-hover: #2b2b2b;
+  --ink-hover: #1A5FD0;
 
-  --user-bubble: color-mix(in srgb, var(--brand) 13%, #ffffff);  /* 用户消息气泡：淡青，和正文区分 */
-  --user-fg: #141414;
+  --user-bubble: color-mix(in srgb, var(--brand) 12%, #ffffff);  /* 用户消息气泡：极淡电蓝 */
+  --user-fg: #0E1C33;
   --user-line: color-mix(in srgb, var(--brand) 26%, transparent);
 
-  --focus: #141414;         /* 焦点环：黑色描边，不用彩色光晕 */
+  --focus: #1F6FEB;         /* 焦点环：电光蓝 */
 
   --sh-card: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 1px rgba(16, 24, 40, .03);
   --sh-raise: 0 2px 8px -2px rgba(16, 24, 40, .10), 0 1px 2px rgba(16, 24, 40, .05);
@@ -141,7 +141,7 @@
   --scroll-thumb: #d4d4d4;
   --scroll-thumb-hover: #bdbdbd;
 
-  --code-bg: #f7f7f7;
+  --code-bg: #F0F4FA;
   --mark-bg: #fff3c4;
   --mark-fg: #6b4b00;
 }
@@ -153,23 +153,23 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --bg: #141414;
-  --surface: #212121;       /* 正文最亮 */
-  --surface-2: #191919;     /* 侧栏 / 右栏下沉 */
-  --surface-3: #2a2a2a;
-  --surface-4: #343434;
+  --bg: #070D1A;
+  --surface: #101B30;       /* 正文最亮 */
+  --surface-2: #0A1220;     /* 侧栏 / 右栏下沉 */
+  --surface-3: #16233C;
+  --surface-4: #1E2E4B;
 
-  --line: #2e2e2e;
-  --line-soft: #262626;
-  --line-strong: #414141;
+  --line: #25365A;
+  --line-soft: #1A2945;
+  --line-strong: #3C5480;
 
-  --fg: #f2f2f2;
-  --fg-2: #a6a6a6;
-  --fg-3: #7c828c;
+  --fg: #EAF1FF;
+  --fg-2: #9AAECB;
+  --fg-3: #8296B3;
 
-  --brand: #2ed3ab;
-  --brand-ink: #5ee3c1;
-  --link: #6cb6ff;
+  --brand: #5AA9FF;
+  --brand-ink: #8CC2FF;
+  --link: #6CB6FF;
 
   --danger: #ff6b6b;
   --warn: #f5a623;
@@ -181,15 +181,15 @@
   --c-run: #f0a44c;
   --c-sys: #94a3b8;
 
-  --ink: #f2f2f2;
-  --ink-inv: #141414;
-  --ink-hover: #d8d8d8;
+  --ink: #5AA9FF;
+  --ink-inv: #001028;
+  --ink-hover: #7CC0FF;
 
-  --user-bubble: color-mix(in srgb, var(--brand) 12%, #2c2c2c);
-  --user-fg: #f2f2f2;
-  --user-line: color-mix(in srgb, var(--brand) 22%, transparent);
+  --user-bubble: color-mix(in srgb, var(--brand) 14%, #101B30);
+  --user-fg: #EAF1FF;
+  --user-line: color-mix(in srgb, var(--brand) 26%, transparent);
 
-  --focus: #f2f2f2;
+  --focus: #5AA9FF;
 
   --sh-card: 0 1px 2px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .03);
   --sh-raise: 0 2px 10px -2px rgba(0, 0, 0, .55), 0 1px 2px rgba(0, 0, 0, .35);
@@ -204,9 +204,54 @@
   --scroll-thumb: #3a3a3a;
   --scroll-thumb-hover: #4a4a4a;
 
-  --code-bg: #1d1d1d;
+  --code-bg: #0E1A30;
   --mark-bg: #4a3608;
   --mark-fg: #ffd76a;
+}
+
+/* ============================================================================
+   v9 招牌：浅色模式下侧栏保持整块深海军蓝（作用域重映射，子树全部换肤）
+   ============================================================================ */
+:root:not([data-theme="dark-blue"]):not([data-theme="dark"]) .convpanel {
+  --surface: #0D1B33;
+  --surface-2: #0D1B33;
+  --surface-3: #16233C;
+  --surface-4: #1E2E4B;
+  --line: #25365A;
+  --line-soft: #1A2945;
+  --line-strong: #3C5480;
+  --fg: #EAF1FF;
+  --fg-2: #9AAECB;
+  --fg-3: #8296B3;
+  --brand: #5AA9FF;
+  --brand-ink: #8CC2FF;
+  --user-bubble: #16294A;
+  --user-fg: #EAF1FF;
+  --user-line: color-mix(in srgb, var(--brand) 26%, transparent);
+  --code-bg: #0E1A30;
+  --focus: #5AA9FF;
+  /* 兼容别名重指向：--text/--muted/--user-text 等是在 ：root 层解析的，
+     不重指向的话侧栏子树会拿到浅色令牌的旧值（海军蓝底配深蓝字）。 */
+  --text: var(--fg);
+  --muted: var(--fg-2);
+  --muted2: var(--fg-3);
+  --user-text: var(--fg);
+  --bg2: var(--surface);
+  --bg3: var(--surface-3);
+  --border: var(--line);
+  --border-soft: var(--line-soft);
+  --border-lit: var(--line-strong);
+  --panel: var(--surface);
+  /* 关键：颜色继承的是“上层解析后的值”，不是变量引用——必须在侧栏层级重算一次，
+     否则 body/.app 上解析的浅色 --fg 会一路继承下来，海军蓝底配深蓝字。 */
+  color: var(--fg);
+}
+
+/* 深色下侧栏再深一档（画布 #070D1A < 侧栏 #050A14）*/
+:root[data-theme="dark-blue"] .convpanel,
+:root[data-theme="dark"] .convpanel {
+  --surface-2: #050A14;
+  color: var(--fg);
 }
 
 /* ============================================================================

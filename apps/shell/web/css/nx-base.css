@@ -130,7 +130,7 @@ body.panel-hidden .convpanel { display: none; }
   display: grid;
   place-items: center;
   border-radius: var(--r2);
-  background: linear-gradient(135deg, #10c9a6 0%, #0f8fc4 100%);
+  background: linear-gradient(135deg, var(--brand) 0%, #1F6FEB 100%);
   color: #fff;
   font-size: var(--t-12);
   font-weight: 700;
@@ -412,9 +412,8 @@ body.nx-resizing-y, body.nx-resizing-y * { cursor: row-resize !important; user-s
   pointer-events: none;
   background: linear-gradient(90deg,
     transparent 0,
-    color-mix(in srgb, var(--brand) 68%, transparent) 14%,
-    color-mix(in srgb, var(--c-content) 52%, transparent) 52%,
-    color-mix(in srgb, var(--c-ext) 40%, transparent) 78%,
+    color-mix(in srgb, var(--brand) 68%, transparent) 10%,
+    color-mix(in srgb, var(--brand) 30%, transparent) 55%,
     transparent 100%);
   opacity: 1;
 }
