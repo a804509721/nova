@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>导航方案对比 · 综合管理平台</title>
+<style>
+:root{
+  --ink:#111827; --sub:#4b5563; --muted:#8a9a95; --line:#e6eaea;
+  --brand:#16735c; --brand2:#0f5a48; --soft:#e6f2ee; --bg:#f7f9f8;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:#eceff1;color:var(--ink);padding:22px}
+.wrap{max-width:1200px;margin:0 auto}
+.head{display:flex;align-items:center;gap:14px;margin-bottom:12px;flex-wrap:wrap}
+h1{font-size:17px;font-weight:700}
+.hint{font-size:12px;color:var(--sub)}
+.switch{display:flex;gap:6px;margin-left:auto}
+.switch button{border:1px solid #d5dbd9;background:#fff;color:var(--sub);padding:7px 14px;border-radius:8px;font-size:12.5px;cursor:pointer;font-family:inherit;transition:.15s}
+.switch button:hover{border-color:#b9c6c2}
+.switch button.on{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:600}
+.tip{font-size:12.5px;color:var(--sub);background:#fff;border:1px solid var(--line);border-left:3px solid var(--brand);border-radius:8px;padding:11px 13px;margin-bottom:14px;line-height:1.75}
+.tip b{color:var(--brand2)}
+.frame{background:#fff;border:1px solid #d8dedd;border-radius:12px;overflow:hidden;box-shadow:0 8px 26px rgba(16,40,34,.09)}
+.chrome{display:flex;align-items:center;gap:6px;padding:8px 12px;background:#f7f9f8;border-bottom:1px solid var(--line)}
+.dot{width:9px;height:9px;border-radius:50%;background:#d9e0de}
+.url{margin-left:8px;font-size:11px;color:#9aa5a1}
+.stage{display:none;height:600px;position:relative}
+.stage.on{display:block}
+
+/* ---------- 方案 A：顶部导航 + 分组下拉 ---------- */
+.appA{height:100%;display:flex;flex-direction:column;background:var(--bg)}
+.navA{display:flex;align-items:center;height:56px;background:#fff;border-bottom:1px solid var(--line);padding-right:12px;flex:none}
+.brandA{width:152px;height:56px;background:var(--brand);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;letter-spacing:.6px;flex:none}
+.menuA{display:flex;align-items:stretch;height:56px}
+.item{display:flex;align-items:center;padding:0 15px;font-size:13px;color:var(--sub);cursor:pointer;border-bottom:3px solid transparent;white-space:nowrap;transition:.15s;user-select:none}
+.item:hover{background:#f3f7f5;color:var(--brand)}
+.item.on{color:var(--brand2);font-weight:700;border-bottom-color:var(--brand)}
+.item .caret{font-size:9px;margin-left:5px;color:#a9b6b2;transform:translateY(1px)}
+.hasdrop{position:relative}
+.drop{position:absolute;top:53px;left:0;min-width:152px;background:#fff;border:1px solid var(--line);border-radius:9px;box-shadow:0 12px 26px rgba(16,40,34,.13);padding:6px;display:none;z-index:9}
+.hasdrop:hover .drop{display:block}
+.drop a{display:block;padding:8px 10px;font-size:12.5px;color:var(--sub);border-radius:6px;cursor:pointer;white-space:nowrap}
+.drop a:hover{background:var(--soft);color:var(--brand2)}
+.drop.right{left:auto;right:0}
+.drop .sep{height:1px;background:var(--line);margin:5px 4px}
+.rightA{margin-left:auto;display:flex;align-items:center;gap:10px}
+.searchA{display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;background:#eef2f1;border-radius:8px;font-size:11.5px;color:#93a29d;min-width:180px}
+.kbd{background:#fff;border:1px solid #dde5e2;border-radius:4px;padding:1px 5px;font-size:9.5px;color:#93a29d;margin-left:auto}
+.bell{width:28px;height:28px;border-radius:7px;background:#f3f6f5;display:flex;align-items:center;justify-content:center;font-size:13px;color:#7b8d87;cursor:pointer}
+.avatar{width:28px;height:28px;border-radius:50%;background:var(--brand);color:#fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.badge{background:#d3452f;color:#fff;font-size:9px;font-weight:700;border-radius:9px;padding:1px 5px}
+
+/* ---------- 方案 B：左侧竖栏 ---------- */
+.appB{height:100%;display:flex;background:var(--bg)}
+.sideB{width:204px;background:#fbfcfc;border-right:1px solid var(--line);display:flex;flex-direction:column;padding:14px 11px;flex:none}
+.brandB{font-size:13.5px;font-weight:700;padding:0 6px 12px;letter-spacing:.4px}
+.searchB{display:flex;align-items:center;height:30px;padding:0 9px;background:#eef2f1;border-radius:8px;font-size:11px;color:#93a29d;margin-bottom:14px}
+.searchB .kbd{margin-left:auto}
+.navB{flex:1;overflow:hidden}
+.mi{display:flex;align-items:center;gap:9px;height:34px;padding:0 9px;border-radius:7px;font-size:12.5px;color:var(--sub);cursor:pointer;margin-bottom:2px;transition:.15s;user-select:none}
+.mi:hover{background:#f1f6f4;color:var(--brand2)}
+.mi.on{background:var(--soft);color:var(--brand2);font-weight:700;box-shadow:inset 3px 0 0 var(--brand)}
+.mi .ic{width:14px;height:14px;border-radius:4px;background:#c8d4d0;flex:none}
+.mi.on .ic{background:var(--brand);opacity:.78}
+.mi .cnt{margin-left:auto;background:var(--brand);color:#fff;font-size:9px;font-weight:700;border-radius:9px;padding:1px 5px}
+.glabel{font-size:10px;font-weight:600;color:#a7b3af;padding:10px 9px 5px;letter-spacing:.5px;display:flex;align-items:center;gap:6px}
+.glabel:after{content:"";flex:1;height:1px;background:#eceff1}
+.sub{display:flex;align-items:center;gap:9px;height:31px;padding:0 9px 0 16px;border-radius:7px;font-size:12px;color:var(--sub);cursor:pointer}
+.sub:hover{background:#f1f6f4;color:var(--brand2)}
+.sub .ic{width:12px;height:12px;border-radius:3px;background:#d3ddd9;flex:none}
+.footB{border-top:1px solid var(--line);padding-top:11px;display:flex;align-items:center;gap:9px}
+.footB .nm{font-size:11.5px;font-weight:600}
+.footB .rl{font-size:9.5px;color:#a7b3af}
+.gear{margin-left:auto;width:16px;height:16px;border:1.4px solid #b6c4bf;border-radius:5px;position:relative}
+.gear:after{content:"";position:absolute;inset:4px;border:1.4px solid #b6c4bf;border-radius:50%}
+
+/* ---------- 方案 C：顶部域 tab + 左侧二级 ---------- */
+.appC{height:100%;display:flex;flex-direction:column;background:var(--bg)}
+.navC{display:flex;align-items:center;height:54px;background:#fff;border-bottom:1px solid var(--line);padding-right:12px;flex:none}
+.brandC{width:140px;height:54px;background:var(--brand);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13.5px;letter-spacing:.5px;flex:none}
+.tabsC{display:flex;height:54px}
+.tabC{display:flex;align-items:center;padding:0 16px;font-size:13px;color:var(--sub);cursor:pointer;border-bottom:3px solid transparent;white-space:nowrap;transition:.15s}
+.tabC:hover{background:#f3f7f5;color:var(--brand)}
+.tabC.on{color:var(--brand2);font-weight:700;border-bottom-color:var(--brand)}
+.sideC{width:196px;background:#fbfcfc;border-right:1px solid var(--line);padding:14px 11px;flex:none}
+.sideC .mi{height:33px}
+.bottomC{flex:1;display:flex;min-height:0}
+
+/* ---------- 内容区 ---------- */
+.content{flex:1;padding:18px 20px;overflow:hidden;min-width:0}
+.crumb{font-size:11.5px;color:#9aa5a1;margin-bottom:13px}
+.crumb b{color:var(--ink);font-weight:600}
+.cards{display:flex;gap:12px;margin-bottom:16px}
+.card{background:#fff;border:1px solid #eceff1;border-radius:9px;padding:13px 15px}
+.card .lb{font-size:11px;color:#8a9a95;margin-bottom:9px}
+.card .big{font-size:26px;font-weight:700;line-height:1}
+.card .unit{font-size:11px;color:#9aa5a1;margin-left:4px;font-weight:400}
+.card.w1{flex:0 0 232px}
+.card.w2{flex:0 0 148px}
+.bar{height:6px;border-radius:3px;background:var(--soft);margin-top:11px;overflow:hidden}
+.bar i{display:block;height:100%;width:62%;background:var(--brand);border-radius:3px}
+.sect{font-size:11.5px;font-weight:600;color:var(--sub);margin:0 0 9px}
+.quick{display:flex;gap:10px;margin-bottom:16px}
+.qi{background:#fff;border:1px solid #eceff1;border-radius:8px;padding:11px 13px;font-size:11.5px;color:var(--sub);display:flex;align-items:center;gap:8px;cursor:pointer}
+.qi:hover{border-color:#c9d8d3;color:var(--brand2)}
+.qi .ic{width:14px;height:14px;border-radius:4px;background:#dbe5e1}
+.row{background:#fff;border:1px solid #eceff1;border-radius:8px;padding:11px 13px;margin-bottom:9px;display:flex;align-items:center;gap:11px}
+.row .ic{width:20px;height:20px;border-radius:6px;background:var(--soft);flex:none}
+.row .t{font-size:11.5px;font-weight:600}
+.row .m{font-size:10px;color:#9aa5a1;margin-top:2px}
+.pill{margin-left:auto;font-size:10px;border-radius:10px;padding:3px 9px}
+.pill.g{background:var(--soft);color:var(--brand2)}
+.pill.y{background:#fdf2e3;color:#8a5a12}
+.footer-note{position:absolute;bottom:8px;left:16px;right:16px;font-size:10.5px;color:#a7b3af;text-align:center;pointer-events:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <h1>导航方案对比</h1>
+    <span class="hint">同一套菜单：综合管理 / 项目管理 / 外包管理 / 需求管理 / 财务管理 / 测试管理 / 安全管理 / 设备管理 / 运维管理 / 市县科技 / 后台管理</span>
+    <div class="switch">
+      <button data-tab="a" class="on">A · 顶部收口</button>
+      <button data-tab="b">B · 左侧竖栏</button>
+      <button data-tab="c">C · 顶部域 + 左侧二级</button>
+    </div>
+  </div>
+
+  <div class="tip" id="tip"></div>
+
+  <div class="frame">
+    <div class="chrome">
+      <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+      <span class="url">zhpt.snxf.com.cn / dashboard</span>
+    </div>
+
+    <!-- ========== A ========== -->
+    <section class="stage on" id="stage-a">
+      <div class="appA">
+        <header class="navA">
+          <div class="brandA">综合平台</div>
+          <nav class="menuA">
+            <a class="item on">工作台</a>
+            <div class="hasdrop">
+              <a class="item">项目交付<span class="caret">▼</span></a>
+              <div class="drop">
+                <a>项目管理</a><a>需求管理</a><a>测试管理</a><a>外包管理</a>
+              </div>
+            </div>
+            <div class="hasdrop">
+              <a class="item">运行保障<span class="caret">▼</span></a>
+              <div class="drop">
+                <a>运维管理</a><a>设备管理</a><a>安全管理</a>
+              </div>
+            </div>
+            <a class="item">财务管理</a>
+            <a class="item">市县科技</a>
+          </nav>
+          <div class="rightA">
+            <div class="searchA">🔍 搜索模块<span class="kbd">Ctrl K</span></div>
+            <div class="bell">🔔</div>
+            <div class="hasdrop">
+              <div class="avatar">赵</div>
+              <div class="drop right">
+                <a>后台管理</a><a>个人设置</a>
+                <div class="sep"></div>
+                <a>退出登录</a>
+              </div>
+            </div>
+          </div>
+        </header>
+        <main class="content">
+          <div class="crumb"><b>工作台</b> / 我的待办</div>
+          <div class="cards">
+            <div class="card w1">
+              <div class="lb">我的待办</div>
+              <div class="big">6<span class="unit">项待处理</span></div>
+              <div class="bar"><i></i></div>
+            </div>
+            <div class="card w2">
+              <div class="lb">本周完成</div>
+              <div class="big">14<span class="unit">项</span></div>
+            </div>
+            <div class="card w2">
+              <div class="lb">进行中项目</div>
+              <div class="big">7<span class="unit">个</span></div>
+            </div>
+          </div>
+          <div class="sect">常用入口</div>
+          <div class="quick">
+            <div class="qi"><span class="ic"></span>新建需求</div>
+            <div class="qi"><span class="ic"></span>提交外包</div>
+            <div class="qi"><span class="ic"></span>设备报修</div>
+            <div class="qi"><span class="ic"></span>查看财务</div>
+          </div>
+          <div class="sect">我的项目</div>
+          <div class="row"><span class="ic"></span><div><div class="t">智慧园区二期</div><div class="m">需求 12 · 测试 3 · 外包 2</div></div><span class="pill g">进行中</span></div>
+          <div class="row"><span class="ic"></span><div><div class="t">市县科技专网改造</div><div class="m">需求 5 · 测试 1 · 外包 0</div></div><span class="pill y">待评审</span></div>
+        </main>
+      </div>
+      <div class="footer-note">一级只有 5 项，后台管理收进右上角头像菜单</div>
+    </section>
+
+    <!-- ========== B ========== -->
+    <section class="stage" id="stage-b">
+      <div class="appB">
+        <aside class="sideB">
+          <div class="brandB">综合平台</div>
+          <div class="searchB">🔍 搜索<span class="kbd">Ctrl K</span></div>
+          <nav class="navB">
+            <div class="mi on"><span class="ic"></span>工作台<span class="cnt">6</span></div>
+            <div class="glabel">项目交付</div>
+            <div class="sub"><span class="ic"></span>项目管理</div>
+            <div class="sub"><span class="ic"></span>需求管理</div>
+            <div class="sub"><span class="ic"></span>测试管理</div>
+            <div class="sub"><span class="ic"></span>外包管理</div>
+            <div class="glabel">运行保障</div>
+            <div class="sub"><span class="ic"></span>运维管理</div>
+            <div class="sub"><span class="ic"></span>设备管理</div>
+            <div class="sub"><span class="ic"></span>安全管理</div>
+            <div class="glabel">其他</div>
+            <div class="mi"><span class="ic"></span>财务管理</div>
+            <div class="mi"><span class="ic"></span>市县科技</div>
+          </nav>
+          <div class="footB">
+            <div class="avatar">赵</div>
+            <div><div class="nm">老赵</div><div class="rl">系统管理员</div></div>
+            <div class="gear"></div>
+          </div>
+        </aside>
+        <main class="content">
+          <div class="crumb"><b>工作台</b> / 我的待办</div>
+          <div class="cards">
+            <div class="card w1">
+              <div class="lb">我的待办</div>
+              <div class="big">6<span class="unit">项待处理</span></div>
+              <div class="bar"><i></i></div>
+            </div>
+            <div class="card w2">
+              <div class="lb">本周完成</div>
+              <div class="big">14<span class="unit">项</span></div>
+            </div>
+            <div class="card w2">
+              <div class="lb">进行中项目</div>
+              <div class="big">7<span class="unit">个</span></div>
+            </div>
+          </div>
+          <div class="sect">常用入口</div>
+          <div class="quick">
+            <div class="qi"><span class="ic"></span>新建需求</div>
+            <div class="qi"><span class="ic"></span>提交外包</div>
+            <div class="qi"><span class="ic"></span>设备报修</div>
+            <div class="qi"><span class="ic"></span>查看财务</div>
+          </div>
+          <div class="sect">我的项目</div>
+          <div class="row"><span class="ic"></span><div><div class="t">智慧园区二期</div><div class="m">需求 12 · 测试 3 · 外包 2</div></div><span class="pill g">进行中</span></div>
+          <div class="row"><span class="ic"></span><div><div class="t">市县科技专网改造</div><div class="m">需求 5 · 测试 1 · 外包 0</div></div><span class="pill y">待评审</span></div>
+        </main>
+      </div>
+      <div class="footer-note">左下角头像右侧的齿轮 = 后台管理，不进主导航</div>
+    </section>
+
+    <!-- ========== C ========== -->
+    <section class="stage" id="stage-c">
+      <div class="appC">
+        <header class="navC">
+          <div class="brandC">综合平台</div>
+          <div class="tabsC" id="tabsC">
+            <div class="tabC on" data-dom="work">工作台</div>
+            <div class="tabC" data-dom="proj">项目交付</div>
+            <div class="tabC" data-dom="ops">运行保障</div>
+            <div class="tabC" data-dom="fin">财务管理</div>
+            <div class="tabC" data-dom="city">市县科技</div>
+          </div>
+          <div class="rightA">
+            <div class="searchA">🔍 搜索模块<span class="kbd">Ctrl K</span></div>
+            <div class="bell">🔔</div>
+            <div class="hasdrop">
+              <div class="avatar">赵</div>
+              <div class="drop right"><a>后台管理</a><a>个人设置</a><div class="sep"></div><a>退出登录</a></div>
+            </div>
+          </div>
+        </header>
+        <div class="bottomC">
+          <aside class="sideC">
+            <nav class="navB" id="sideCnav"></nav>
+          </aside>
+          <main class="content">
+            <div class="crumb"><b id="crumbC">工作台</b> / 我的待办</div>
+            <div class="cards">
+              <div class="card w1">
+                <div class="lb">我的待办</div>
+                <div class="big">6<span class="unit">项待处理</span></div>
+                <div class="bar"><i></i></div>
+              </div>
+              <div class="card w2">
+                <div class="lb">本周完成</div>
+                <div class="big">14<span class="unit">项</span></div>
+              </div>
+              <div class="card w2">
+                <div class="lb">进行中项目</div>
+                <div class="big">7<span class="unit">个</span></div>
+              </div>
+            </div>
+            <div class="sect">常用入口</div>
+            <div class="quick">
+              <div class="qi"><span class="ic"></span>新建需求</div>
+              <div class="qi"><span class="ic"></span>提交外包</div>
+              <div class="qi"><span class="ic"></span>设备报修</div>
+              <div class="qi"><span class="ic"></span>查看财务</div>
+            </div>
+            <div class="sect">我的项目</div>
+            <div class="row"><span class="ic"></span><div><div class="t">智慧园区二期</div><div class="m">需求 12 · 测试 3 · 外包 2</div></div><span class="pill g">进行中</span></div>
+            <div class="row"><span class="ic"></span><div><div class="t">市县科技专网改造</div><div class="m">需求 5 · 测试 1 · 外包 0</div></div><span class="pill y">待评审</span></div>
+          </main>
+        </div>
+      </div>
+      <div class="footer-note">点顶部域名切换，左侧二级跟着变；同一时间屏幕上只有一层菜单</div>
+    </section>
+  </div>
+</div>
+
+<script>
+const TIPS = {
+  a: '<b>方案 A · 顶部收口</b>　保留您现在的顶部导航，只把 11 项压成 5 项：项目交付 ▼、运行保障 ▼ 两个下拉装 7 个子模块，财务与市县科技单独留。改动最小，开发成本最低；缺点是下拉要点一下，且顶部横向空间到 6 项就到头了，再加只能进下拉。',
+  b: '<b>方案 B · 左侧竖栏</b>　导航搬到左侧 204px，分组标题（灰色小字 + 分隔线）把子项降一档。层级一眼看清，顶部整条让给搜索和页头，纵向可以一直加模块。缺点是占掉 200px 横向宽度，宽表要横向滚动；用户要重新养成位置习惯。',
+  c: '<b>方案 C · 顶部域 + 左侧二级</b>　顶部只放 5 个业务域，左侧显示当前域的二级，任何时候只看到一层菜单。层级最清楚，扩展性最好（新增模块只需挂到某个域，顶部永不变长）。缺点是切换域时左侧菜单整体换掉，用户容易迷失位置，需要面包屑配合。'
+};
+const stageTips = document.getElementById('tip');
+function setTab(k){
+  document.querySelectorAll('.switch button').forEach(b=>b.classList.toggle('on', b.dataset.tab===k));
+  document.querySelectorAll('.stage').forEach(s=>s.classList.toggle('on', s.id==='stage-'+k));
+  stageTips.innerHTML = TIPS[k];
+}
+document.querySelectorAll('.switch button').forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
+setTab('a');
+
+const DOMAINS = {
+  work: {name:'工作台', items:[{t:'我的待办',n:6,on:true},{t:'我的项目'},{t:'我的申请'}]},
+  proj: {name:'项目交付', items:[{t:'项目管理',on:true},{t:'需求管理'},{t:'测试管理'},{t:'外包管理'}]},
+  ops:  {name:'运行保障', items:[{t:'运维管理',on:true},{t:'设备管理'},{t:'安全管理'}]},
+  fin:  {name:'财务管理', items:[{t:'费用报销',on:true},{t:'预算管理'},{t:'合同结算'}]},
+  city: {name:'市县科技', items:[{t:'科技项目申报',on:true},{t:'区域看板'},{t:'专项报表'}]}
+};
+function renderSide(dom){
+  const d = DOMAINS[dom];
+  document.getElementById('sideCnav').innerHTML = d.items.map(i=>
+    `<div class="mi ${i.on?'on':''}"><span class="ic"></span>${i.t}${i.n?`<span class="cnt">${i.n}</span>`:''}</div>`
+  ).join('');
+  document.getElementById('crumbC').textContent = d.name;
+}
+document.querySelectorAll('.tabC').forEach(t=>{
+  t.onclick = ()=>{
+    document.querySelectorAll('.tabC').forEach(x=>x.classList.remove('on'));
+    t.classList.add('on');
+    renderSide(t.dataset.dom);
+  };
+});
+renderSide('work');
+</script>
+</body>
+</html>
