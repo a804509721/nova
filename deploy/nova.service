@@ -1,0 +1,20 @@
+[Unit]
+Description=Nova — 自托管编码 Agent 工作台
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/nova
+EnvironmentFile=/home/ubuntu/nova.env
+ExecStart=/usr/bin/node /home/ubuntu/nova/start.js --no-open
+Restart=always
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=15
+StandardOutput=append:/home/ubuntu/nova/nova-run.log
+StandardError=append:/home/ubuntu/nova/nova-run.log
+
+[Install]
+WantedBy=multi-user.target
