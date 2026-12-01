@@ -42,6 +42,7 @@ function install(opts) {
   const crashesDir = path.join(dataDir, 'crashes');
   const lastExitFile = path.join(dataDir, 'last-exit.json');
   const bootSeqFile = path.join(dataDir, 'boot-seq.json');
+  const bootPrevFile = path.join(dataDir, 'boot-prev.json');
   let myBootSeq = 0;
 
   const state = {
@@ -176,17 +177,24 @@ function install(opts) {
 
   /** G5-M1.5：判断上一次运行是否异常结束。
    *
-   * 依据：退出记录里带的 bootSeq。若退出记录的 bootSeq 落后于本次序号减一，
-   * 说明中间有运行没写过退出记录（SIGKILL / 断电 / 崩溃吞掉）——强杀痕迹。
-   * 有记录则看 code：非 0 且不是 signal 优雅停机 → 异常（如 crash-loop）。
+   * 主判据（at 比对）：上次启动标记（boot-prev.json）的时间晚于最后退出记录
+   * 的时间（或退出记录不存在）→ 那次运行没写过退出记录 → SIGKILL / 断电。
+   * SIGKILL 的难点在于死亡瞬间写不了文件，所以必须靠「启动标记轮换」来留痕。
+   * 次判据：有退出记录但 code 非 0 且不是 signal 优雅停机 → 异常（如 crash-loop）。
    */
   function detectPreviousCrash() {
     const exit = readLastExit();
-    if (!exit) return { crashed: false, firstBoot: myBootSeq <= 1 };
-    const seq = Number(exit.bootSeq || 0);
-    if (seq && seq <= myBootSeq - 2) {
-      return { crashed: true, kind: 'killed-or-power-loss', prevExit: exit };
+    const prevBoot = (() => { try { return JSON.parse(fs.readFileSync(bootPrevFile, 'utf8')); } catch { return null; } })();
+    if (prevBoot && prevBoot.at) {
+      const prevBootAt = Date.parse(prevBoot.at) || 0;
+      const exitAt = exit && exit.at ? Date.parse(exit.at) || 0 : 0;
+      if (!exitAt || exitAt < prevBootAt) {
+        return { crashed: true, kind: 'killed-or-power-loss', prevExit: exit };
+      }
+      const abnormal = Number(exit.code || 0) !== 0 && !/^signal /i.test(exit.reason || '');
+      return { crashed: abnormal, kind: exit.reason || ('exit ' + exit.code), prevExit: exit };
     }
+    if (!exit) return { crashed: false, firstBoot: myBootSeq <= 1 };
     const abnormal = Number(exit.code || 0) !== 0 && !/^signal /i.test(exit.reason || '');
     return { crashed: abnormal, kind: exit.reason || ('exit ' + exit.code), prevExit: exit };
   }
@@ -243,9 +251,12 @@ function install(opts) {
   const api = { install: installHooks, setSnapshot, stats, writeReport, readLastExit, writeLastExit, detectPreviousCrash };
   // 建好即装：调用方拿到的就该是"已经在守着的"对象。
   // （踩过：工厂只返回 api 而不装钩子，验收脚本里一个 rejection 就把进程带走了。）
-  // G5-M1.5：每次启动写自增启动序号。退出记录带上自己的 bootSeq——
-  // 启动时若退出记录的 bootSeq 落后于本次序号减一，说明上一次运行没写过
-  // 退出记录（SIGKILL / 断电），这就是「被强杀」的可判定痕迹。
+  // G5-M1.5：启动标记轮换——旧标记存进 boot-prev.json（供强杀判定），
+  // 再写本次启动序号。退出记录带 bootSeq + 本次序号自增。
+  try {
+    const oldBoot = fs.readFileSync(bootSeqFile, 'utf8');
+    if (oldBoot) fs.writeFileSync(bootPrevFile, oldBoot, 'utf8');
+  } catch {}
   try {
     myBootSeq = readBootSeq() + 1;
     fs.writeFileSync(bootSeqFile, JSON.stringify({ seq: myBootSeq, at: new Date().toISOString(), pid: process.pid }), 'utf8');

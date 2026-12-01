@@ -30,12 +30,12 @@ test('上次干净退出（systemd SIGINT 停机）：不判崩溃', () => {
   assert.equal(r.crashed, false, JSON.stringify(r));
 });
 
-test('SIGKILL 痕迹：退出记录 bootSeq 落后两次 → 判崩溃', () => {
+test('SIGKILL 痕迹：退出记录早于上次启动标记 → 判崩溃', () => {
   const dir = tmpData();
   let cg = install({ config: { dataDir: dir } }); // seq=1
   cg.writeLastExit(0, 'normal'); // 干净退出，bootSeq=1
   cg = install({ config: { dataDir: dir } }); // seq=2：这次运行将被 SIGKILL，留不下退出记录
-  cg = install({ config: { dataDir: dir } }); // seq=3：bootSeq=1 的退出记录落后两次
+  cg = install({ config: { dataDir: dir } }); // seq=3：bootPrev=marker2，退出记录早于它
   const r = cg.detectPreviousCrash();
   assert.equal(r.crashed, true);
   assert.equal(r.kind, 'killed-or-power-loss');
@@ -50,13 +50,26 @@ test('crash-loop 退出（code=1）：判异常', () => {
   assert.equal(r.crashed, true);
 });
 
-test('连续多次 install（无退出记录）不误报', () => {
+test('第二次启动且中间无退出记录：判崩溃（首次运行被强杀）', () => {
   const dir = tmpData();
-  let cg = install({ config: { dataDir: dir } });
-  cg = install({ config: { dataDir: dir } });
-  cg = install({ config: { dataDir: dir } });
+  install({ config: { dataDir: dir } }); // boot1
+  install({ config: { dataDir: dir } }); // boot2：boot1 被 SIGKILL，无退出记录
+  const r = install({ config: { dataDir: dir } }).detectPreviousCrash();
+  assert.equal(r.crashed, true, JSON.stringify(r));
+});
+
+test('服务器实景复刻：功能上线前最后一次干净退出 → 首次 SIGKILL 也能判出', () => {
+  // 旧版本写的退出记录没有 bootSeq 字段；新版本首次启动后 bootPrev 即生效
+  const dir = tmpData();
+  fs.writeFileSync(
+    path.join(dir, 'last-exit.json'),
+    JSON.stringify({ at: '2026-12-01T03:15:51.541Z', code: 0, reason: 'signal SIGINT', pid: 2688067, uptimeSec: 1950, crashCount: 0 }),
+  );
+  install({ config: { dataDir: dir } }); // boot1：bootPrev 不存在 → 不误报（与服务器实测一致）
+  const cg = install({ config: { dataDir: dir } }); // boot2：bootPrev=boot1，退出记录早于它
   const r = cg.detectPreviousCrash();
-  assert.equal(r.crashed, false);
+  assert.equal(r.crashed, true);
+  assert.equal(r.kind, 'killed-or-power-loss');
 });
 
 test('writeLastExit 带 bootSeq，能被下一次启动比对', () => {
