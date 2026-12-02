@@ -30,7 +30,8 @@ STEP_GESTURE = 16
 HEIGHT = 486
 QUALITY = 78
 
-DANCES = {"molu", "lanqiji", "pipa", "shanshen", "langzi", "gouxiong", "yaotou", "kemusan"}
+DANCES = {"molu", "lanqiji", "pipa", "shanshen", "langzi", "gouxiong", "yaotou",
+          "kemusan", "haicao", "dingding"}
 DONE = {}
 
 
@@ -66,6 +67,10 @@ def gen_frame(act, idx, pose, seed, steps, tries=3):
         log(f"  p{idx} 已存在，跳过")
         return dst
     for t in range(tries):
+        if not comfy_alive():
+            if not wait_comfy(10):
+                log(f"  p{idx} ComfyUI 一直不在线")
+                continue
         cmd = [PY, COMFY_TOOL, "--image", REF, "--prompt", BASE + pose,
                "--negative", NEG, "--prefix", f"kf_{act}_p{idx}",
                "--seed", str(seed), "--steps", str(steps), "--cfg", "4.0",
@@ -121,21 +126,39 @@ def build_static():
     log("static idle/rig_master OK")
 
 
+def git_exe():
+    """计划任务里的 PATH 不含 git，得自己找。"""
+    import shutil
+    cands = [
+        shutil.which("git"),
+        r"D:\workbuddy\resources\vendor\PortableGit\mingw64\bin\git.exe",
+        r"C:\Program Files\Git\cmd\git.exe",
+        r"C:\Program Files (x86)\Git\cmd\git.exe",
+    ]
+    for c in cands:
+        if c and os.path.exists(c):
+            return c
+    return "git"
+
+
 def git_commit():
+    git = git_exe()
+
     def run(args, timeout=180):
-        r = subprocess.run(args, cwd=NOVA, capture_output=True, text=True,
+        r = subprocess.run([git] + args, cwd=NOVA, capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=timeout)
         return r.returncode, (r.stdout or "") + (r.stderr or "")
 
-    run(["git", "add", "-A", "--", "apps/shell/web", "tools"])
-    code, out = run(["git", "commit", "-m",
-                     "助手新角色（灰运动服）全套动作素材 + 关键帧管线\n\n"
-                     "- tools/newchar_poses.py 22 个动作的关键帧脚本\n"
+    run(["add", "-A", "--", "apps/shell/web", "tools"])
+    code, out = run(["commit", "-m",
+                     "助手新角色（灰运动服）全套 24 个动作素材\n\n"
+                     "- tools/newchar_poses.py 24 个动作的关键帧脚本（15 手势 + 9 舞蹈）\n"
                      "- tools/gen_kf.py / mk_dance_webp.py 关键帧→透明WebP（交叉淡入）\n"
-                     "- assets/assistant/gray/ 新角色 23 个动作 + idle + rig_master\n"
-                     "- assistant.js: 新增 kemusan，角色可切换（可选）"])
+                     "- tools/night_run.py 无人值守流水线 + comfy_watchdog.ps1 看门狗\n"
+                     "- assets/assistant/gray/ 新角色全套动作 + idle + rig_master\n"
+                     "- assistant.js: 新增 kemusan；角色可切换（白发科幻 <-> 灰运动服）"])
     log(f"git commit: {out.strip()[:400]}")
-    code, out = run(["git", "push", "origin", "dev"], timeout=120)
+    code, out = run(["push", "origin", "dev"], timeout=180)
     log(f"git push: {out.strip()[:400]}")
 
 
@@ -158,7 +181,7 @@ def main():
     t0 = time.time()
     log("=" * 60)
     log(f"夜间任务开始，待跑 {len(ACTS)} 个动作")
-    if not wait_comfy(10):
+    if not wait_comfy(40):
         log("ComfyUI 一直不在线，放弃")
         return 1
 
