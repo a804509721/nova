@@ -26,6 +26,7 @@
 <script>window.NOVA_TOKEN='__NOVA_TOKEN__'||new URLSearchParams(location.search).get('token')||'';</script>
 <script>window.NOVA_VER='__NOVA_VER__';</script>
 <script defer src="js/shell-enhance.js?v=__NOVA_VER__"></script>
+<script defer src="js/immersive.js?v=__NOVA_VER__"></script>
 <script defer src="js/resize.js?v=__NOVA_VER__"></script>
 </head>
 <body>
@@ -124,6 +125,11 @@
         <select id="chModel" class="ch-model" title="当前会话的执行器"></select>
         <div class="flexsp"></div>
         <div class="status"><span class="dot" id="dot"></span><span id="stat">连接中</span></div>
+        <!-- 全屏 / 沉浸阅读：收起侧栏、右栏、立绘与工具按钮，正文列放宽（js/immersive.js） -->
+        <button class="iconbtn" id="btnImmersive" type="button" title="全屏阅读（Ctrl+Shift+F）" aria-label="全屏阅读" aria-pressed="false">
+          <svg class="ic-in" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M16 21h3a2 2 0 0 0 2-2v-3M8 21H5a2 2 0 0 1-2-2v-3"/></svg>
+          <svg class="ic-out" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h3a2 2 0 0 0 2-2V3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M21 16h-3a2 2 0 0 0-2 2v3"/></svg>
+        </button>
       </div>
       <div class="groupbar" id="groupBar" style="display:none">
         <svg class="gb-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg>

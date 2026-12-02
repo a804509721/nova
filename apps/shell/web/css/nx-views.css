@@ -1693,3 +1693,40 @@ body.ins-open .nx-inspector { display: flex; }
   width: min(960px, 74vw) !important;
   height: min(620px, 74vh) !important;
 }
+
+/* ════════════════════════════════════════════════════════════════════════════
+   17. 全屏阅读（body.immersive，由 js/immersive.js 控制）
+   ------------------------------------------------------------------------
+   只在「看正文」时用：侧栏、右栏、立绘、悬浮浏览器、顶栏工具一起收起，
+   正文列 764 → 980，外壳贴满视口。退出按钮与连接状态必须留着，
+   否则用户进去以后找不到出口、也不知道是不是断线了。
+   ═══════════════════════════════════════════════════════════════════════════ */
+body.immersive { --col-w: 980px; }
+
+body.immersive .app {
+  height: 100dvh;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+body.immersive .convpanel,
+body.immersive .sidegrip,
+body.immersive .dockhost,
+body.immersive .browserdock,
+body.immersive .nxreplay-fab,
+body.immersive .na-root { display: none !important; }
+
+/* 空态的四宫格是 620px 死宽，沉浸态下正文列已经 980，卡片不跟着放宽反而更空 */
+body.immersive .nx-es-grid { max-width: 880px; }
+body.immersive .nx-es-sub { max-width: 62ch; }
+
+body.immersive .chathead { padding-left: var(--s5); }
+body.immersive .chathead .iconbtn:not(#btnImmersive),
+body.immersive .chathead .ch-sep,
+body.immersive .chathead .ch-model { display: none; }
+
+/* 图标：平时是「四角向外」，沉浸时换成「四角向内」 */
+#btnImmersive .ic-out { display: none; }
+body.immersive #btnImmersive .ic-in { display: none; }
+body.immersive #btnImmersive .ic-out { display: block; }

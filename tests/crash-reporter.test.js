@@ -34,6 +34,14 @@ test('SIGKILL 痕迹：退出记录早于上次启动标记 → 判崩溃', () =
   const dir = tmpData();
   let cg = install({ config: { dataDir: dir } }); // seq=1
   cg.writeLastExit(0, 'normal'); // 干净退出，bootSeq=1
+  // 判据是 boot-prev.at 与 last-exit.at 的先后（ISO 毫秒）。三次 install 挤在同一
+  // 毫秒里比不出先后，这条会假红——`node --test` 因为框架开销凑巧跨了毫秒才过，
+  // 而测试套件是逐文件直跑（scripts/lib/run-suites.js）。这里把退出记录往前拨 1s，
+  // 显式构造「SIGKILL 没来得及写退出记录」的时间关系。
+  const exitFile = path.join(dir, 'last-exit.json');
+  const rec = JSON.parse(fs.readFileSync(exitFile, 'utf8'));
+  rec.at = new Date(Date.now() - 1000).toISOString();
+  fs.writeFileSync(exitFile, JSON.stringify(rec, null, 2), 'utf8');
   cg = install({ config: { dataDir: dir } }); // seq=2：这次运行将被 SIGKILL，留不下退出记录
   cg = install({ config: { dataDir: dir } }); // seq=3：bootPrev=marker2，退出记录早于它
   const r = cg.detectPreviousCrash();

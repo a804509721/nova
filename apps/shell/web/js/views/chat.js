@@ -79,9 +79,12 @@ function clearEmptyState(){
 }
 // 状态栏版本标记：改完前端到底有没有生效，肉眼就能判断（老代码没有这个后缀）。
 // 同时写一份到 window.__novaStat / console，方便远程排障。
+// 2026-12：版本号不再挂在状态文字后面（"已连接 · md1" 在全屏态下是唯一的噪音，
+// 也容易被误读成乱码），改挂 title —— hover 能看，window.__novaUI 照旧。
 const UI_VER = 'md1';
 export function setStat(t,cls){
-  els.stat.textContent = (t === '已连接') ? (t + ' · ' + UI_VER) : t;
+  els.stat.textContent = t;
+  els.stat.title = (t === '已连接') ? '界面版本 ' + UI_VER : '';
   els.dot.className='dot '+(cls||'');
   if (typeof window !== 'undefined') window.__novaUI = UI_VER;
 }
