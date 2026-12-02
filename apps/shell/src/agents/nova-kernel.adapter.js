@@ -273,6 +273,10 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
     // Windows 下 Python 子进程默认按 GBK 编码，中文输出会乱码
     env.PYTHONIOENCODING = 'utf-8';
     env.PYTHONUTF8 = '1';
+    // Playwright 浏览器装在真实 ~/.cache/ms-playwright，而上面的 HOME 被搬到了
+    // data/kernel-home —— 不透传这个变量，内核里的 playwright 就去错误目录找浏览器，
+    // browser open 必然报 "Executable doesn't exist"。本机没配就跳过，行为不变。
+    if (process.env.PLAYWRIGHT_BROWSERS_PATH) env.PLAYWRIGHT_BROWSERS_PATH = process.env.PLAYWRIGHT_BROWSERS_PATH;
     return env;
   }
 
