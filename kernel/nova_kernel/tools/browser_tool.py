@@ -85,10 +85,12 @@ class BrowserTool(Tool):
 
     def description(self) -> str:
         return (
-            "操作内置无头浏览器（能渲染 JS、保留登录态）。动作闭环：browser open 打开网页 → "
+            "操作内置浏览器（真渲染 JS、保留登录态、默认真实浏览器 UA）。"
+            "**凡是要打开网页、点击、填表、截图的任务，优先用本工具，不要用 mcp_playwright**："
+            "本工具的截图会直接内嵌到对话里，而且用户能在「浏览器面板」里实时看到你操作的页面，"
+            "MCP playwright 这两者都做不到。动作闭环：browser open 打开网页 → "
             "browser snapshot 拿到带 [n] 引用号的可交互元素清单 → browser click/fill 用 ref 操作 → "
-            "browser screenshot 截图核对。适合：要看 JS 渲染后的页面、登录后操作、点按钮填表单、"
-            "网页截图。纯读文档用 web_fetch 更轻；动桌面应用用 screenshot+ui_action。"
+            "browser screenshot 截图核对。纯读文档用 web_fetch 更轻；动桌面应用用 screenshot+ui_action。"
         )
 
     def needs_approval(self) -> bool:
@@ -156,8 +158,12 @@ class BrowserTool(Tool):
             if cls._context is None:
                 cls._context = await cls._browser.new_context(
                     viewport={"width": 1440, "height": 900}, locale="zh-CN",
+                    # 真实桌面 Chrome UA + 抹掉 navigator.webdriver：百度等站点会把无头浏览器重定向到安全验证页
+                    user_agent=("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
                 )
                 cls._context.set_default_timeout(ACTION_TIMEOUT_MS)
+                await cls._context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined});")
                 cls._context.on("page", cls._on_new_page)
             if cls._page is None or cls._page.is_closed():
                 cls._page = await cls._context.new_page()
