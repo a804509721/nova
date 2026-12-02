@@ -7,7 +7,15 @@
  */
 import { state } from './state.js';
 
-const IMG = '/assets/assistant/idle.webp';
+/* 角色切换：两套形象都保留，素材同名不同目录。
+ *   nova = 白发科幻装（原始素材，散在 /assets/assistant/ 根下）
+ *   gray = 灰运动服（新，整套在 /assets/assistant/gray/，文件名 = 动作名）
+ * 切换只改 localStorage 再刷新，不动其它逻辑。 */
+const CHAR_KEY = 'nova.assistant.char';
+let charId = 'nova';
+try { charId = localStorage.getItem(CHAR_KEY) === 'gray' ? 'gray' : 'nova'; } catch (e) {}
+const CHAR_ROOT = charId === 'gray' ? '/assets/assistant/gray' : '/assets/assistant';
+const IMG = CHAR_ROOT + '/idle.webp';
 /* 真动作素材 v5：全身立绘出片 → 透明动态 WebP
  * 体积控制：素材按「人物身高 480px」定（显示容器 176x240，2x DPR）；
  *   各动作宽高比不同（站姿 0.39 / 张开双臂 0.71），所以按统一高度缩放、各自裁剪，
@@ -43,7 +51,18 @@ const VID_ACT = {
   langzi:   { src:'/assets/assistant/langzi.webp',   lines:['看我这脚！','浪子踢球～'], dance:true },
   gouxiong: { src:'/assets/assistant/gouxiong.webp', lines:['抖起来～','这叫狗熊哆嗦毛，非遗！'], dance:true },
   yaotou:   { src:'/assets/assistant/yaotou.webp',   lines:['摇啊摇～','摇头晃脑，解压。'], dance:true },
+  /* 2026-12 关键帧管线：8 个完整全身姿势图交叉淡入合成，不做切层皮套，
+     所以永远不会出现断肢/错层。生成脚本 tools/gen_kf.py + tools/mk_dance_webp.py */
+  kemusan:  { src:'/assets/assistant/kemusan.webp',  lines:['科目三，走一个～','手花、顶胯、蝴蝶步，齐活！','这段我练了好久。'], dance:true },
 };
+
+/* 切到新角色时，把动作素材路径整体指到 gray/ 下（文件名统一用动作名） */
+if (charId === 'gray') {
+  for (const k in VID_ACT) {
+    const v = VID_ACT[k];
+    v.src = CHAR_ROOT + '/' + k + '.webp';
+  }
+}
 const POS_KEY = 'nova.assistant.pos';
 const CHATTER_KEY = 'nova.assistant.chatter';   // quiet | normal | chatty
 const MOODS = ['idle','talk','think','happy','error','shy','wink','surprise'];
@@ -215,7 +234,7 @@ function canIdle(){
    两个分开是因为「发起请求」不等于「能立刻显示」——首帧还没下载完就切 src，
    浏览器会先闪一下旧图。 */
 const requested = new Set();
-const ready = new Set(['/assets/assistant/idle.webp']);
+const ready = new Set([IMG]);
 let preloadQueue = Object.keys(VID_ACT);
 function lazyPreload(){
   const next = ()=>{
@@ -428,11 +447,12 @@ function chatterTick(){
 /* 网红舞：两支随机挑，也可用 novaAssistant.dance('molu'|'lanqiji') 精确点名。
    放全局作用域，主菜单和 @ 唤起都能调。 */
 function pickDance(){
-  const names=['molu','lanqiji'];
+  const names=['molu','lanqiji','kemusan'];
   const n=names[Math.floor(Math.random()*names.length)];
   stopAct(); playAct(n, 8000);
   if(window.__naFx) window.__naFx.play('note');
-  speak(n==='molu' ? '看我跳茉茉手势舞～' : '来一段烂奇迹手势舞！');
+  speak({molu:'看我跳茉茉手势舞～',lanqiji:'来一段烂奇迹手势舞！',
+         kemusan:'科目三，手花加蝴蝶步！'}[n]);
 }
 /* 国风/非遗舞：团扇 + 四连随机挑 */
 function pickFolkDance(){
@@ -458,6 +478,7 @@ function buildMenu(){
     <button data-act="play">玩点花样 🎲</button>
     <button data-act="dance">💃 跳网红舞</button>
     <button data-act="folkdance">🏮 国风/非遗舞</button>
+    <button data-act="switchchar">🔄 换个形象（当前：${charId === 'gray' ? '灰运动服' : '白发科幻'}）</button>
     <button data-act="settings">打开设置</button>
     <button data-act="bottom">消息回到底部</button>`;
   root.appendChild(menuEl);
@@ -477,6 +498,12 @@ function buildMenu(){
     else if(act==='play'){ openPlayMenu(b); }
     else if(act==='dance'){ pickDance(); }
     else if(act==='folkdance'){ pickFolkDance(); }
+    else if(act==='switchchar'){
+      const next = charId === 'gray' ? 'nova' : 'gray';
+      try { localStorage.setItem(CHAR_KEY, next); } catch(e) {}
+      speak(next === 'gray' ? '换个形象，灰运动服～' : '换回原来那个我～');
+      setTimeout(()=>location.reload(), 420);
+    }
     else if(act==='persona'){
       const ks=Object.keys(PERSONAS);
       persona=ks[(ks.indexOf(persona)+1)%ks.length];
@@ -585,7 +612,7 @@ function build(){
   };
   /* 皮套降级链：v2 六层(带肘) → v1 四层 → WebGL 形变 */
   const fallbackRig = () => import('./assistant_rig.js')
-    .then(m=>m.createRig(rigCanvas, '/assets/assistant/rig_master.webp')).then(mountRig);
+    .then(m=>m.createRig(rigCanvas, CHAR_ROOT + '/rig_master.webp')).then(mountRig);
   const fallbackV1 = () => import('./assistant_puppet.js')
     .then(m=>m.createPuppet(rigCanvas, '/assets/assistant/puppet'))
     .then(p=>{ if(p && mountRig(p)) return true; return fallbackRig(); });
@@ -1379,7 +1406,7 @@ export function initAssistant(){
     menu:openMenu,
     act:()=>{ const a=wPick(actsOf()); playAct(a.n,a.d); },
     actByName:(n,d)=>{ if(!VID_ACT[n]) return false; playAct(n, d||2200); return true; },
-    dance:(n,d)=>{ const ok=['molu','lanqiji','pipa','shanshen','langzi','gouxiong','yaotou'];
+    dance:(n,d)=>{ const ok=['molu','lanqiji','kemusan','pipa','shanshen','langzi','gouxiong','yaotou'];
                    const name=ok.indexOf(n)>=0?n:'molu'; stopAct(); playAct(name,d||8000);
                    if(window.__naFx) window.__naFx.play(name==='pipa'||ok.indexOf(n)>1?'petal':'note'); return true; },
     chatter:setChatter,

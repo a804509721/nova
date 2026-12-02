@@ -58,3 +58,11 @@ desktop/dist/
 
 # 本地渲染产物（不入库）
 /uploads/
+
+# 角色关键帧中间产物：每帧 600KB，全套上百张，只入库合成后的 WebP
+designs/dance-kf/
+animchk/
+designs/character-v4/source_*.png
+
+# 皮套试验期的调试截图（散在仓库根目录）
+animchk_*.png
