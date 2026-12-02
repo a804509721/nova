@@ -610,8 +610,59 @@
 }
 .termdock.active { display: flex; }
 
-/* 浏览器面板：贴终端抽屉同款骨架，画面区是图片不是 xterm */
-.browserdock { height: var(--browser-h, 44%); }
+/* ════════════════════════════════════════════════════════════════════════
+   浏览器面板：右下角悬浮小窗
+   原来它贴终端抽屉的骨架占 44% 高度，AI 一开浏览器就把对话挤成一条。
+   现在是浮在正文之上的画中画：平时完全隐藏，内核 state.active 时才浮出，
+   浏览器关闭自动缩回。默认小窗 340×210，可拖标题栏换位置，不占布局流。
+   ════════════════════════════════════════════════════════════════════════ */
+.browserdock {
+  position: fixed !important;
+  /* 默认落在助手左侧：助手固定在 right:22px 宽约 150px（z-index 900），
+     浮窗 z-index 60 在她下面，压在同一竖带会被她整个人挡住。 */
+  right: var(--browser-x, 196px);
+  bottom: var(--browser-y, 22px);
+  left: auto !important;
+  top: auto !important;
+  z-index: 60;
+  display: flex !important;              /* 常态隐藏由 opacity/visibility 控制，不用 display */
+  width: var(--browser-w, 340px);
+  height: var(--browser-h, 210px);
+  min-height: 0;
+  flex-direction: column;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r3, 12px);
+  overflow: hidden;
+  background: rgba(13, 17, 23, .96);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 18px 50px -20px rgba(0, 0, 0, .8), 0 2px 10px rgba(0, 0, 0, .35);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(12px) scale(.96);
+  transform-origin: bottom right;
+  transition: opacity .22s ease, transform .22s ease, visibility .22s;
+  pointer-events: none;
+}
+.browserdock.active {                     /* AI 正在操作：浮出 */
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+.browserdock.pinned {                     /* 用户手动钉住：不随 active 缩回 */
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  pointer-events: auto;
+}
+.browserdock.dragging { transition: none; }
+.browserdock .termbar {
+  cursor: grab;
+  user-select: none;
+  background: rgba(18, 22, 28, .92);
+}
+.browserdock.dragging .termbar { cursor: grabbing; }
+.browserdock .termbar .termbtn { cursor: pointer; }
 .browserdock .browserwrap {
   flex: 1 1 auto;
   min-height: 0;
@@ -622,19 +673,19 @@
   padding: var(--s2);
 }
 .browserdock .browserwrap img {
-  max-width: 100%;
-  max-height: 100%;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
+  object-position: top center;
   border-radius: var(--r2);
-  box-shadow: 0 8px 28px -18px rgba(0, 0, 0, .5);
 }
 .browser-empty {
   color: var(--fg-3);
-  font-size: var(--t-13);
-  padding: var(--s4);
+  font-size: var(--t-12);
+  padding: var(--s3);
   text-align: center;
-  max-width: 46ch;
-  line-height: 1.7;
+  max-width: 34ch;
+  line-height: 1.6;
 }
 
 /* 拖动热区：压在顶边上，往上 4px 往下 6px，鼠标不用对准 1px 线 */

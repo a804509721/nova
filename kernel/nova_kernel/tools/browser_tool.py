@@ -373,8 +373,42 @@ class BrowserTool(Tool):
             except Exception:  # noqa: BLE001
                 await loc.select_option(label=text, timeout=ACTION_TIMEOUT_MS)
             return f"已下拉选择 {sel} = {text!r}。"
-        await loc.fill(text, timeout=ACTION_TIMEOUT_MS)
-        return f"已填入 {sel} ← {text[:50]!r}。需要的话 browser press Enter 提交。"
+        # 电商站（京东/淘宝）的搜索框是 React 延迟渲染：snapshot 时元素在 DOM 里，
+        # 但 fill 时它还不可见/不可编辑，硬等 10s 必超时。先短等可见，再退到 JS 原生
+        # setter 赋值（React 受控组件只认原生 value setter 派发的 input/change 事件）。
+        filled = False
+        try:
+            await loc.wait_for(state="visible", timeout=2_500)
+            await loc.fill(text, timeout=3_000)
+            filled = True
+        except Exception:  # noqa: BLE001 - 不可见或被遮挡，走 JS 兜底
+            pass
+        if not filled:
+            # 选择器压根没匹配到元素时，loc.evaluate 会继承 context 默认 10s 超时，
+            # 白等一轮还报 "Locator.evaluate: Timeout"。先 count 一下，零命中立刻
+            # 明确失败，让模型换 selector，而不是干等。
+            try:
+                if await loc.count() == 0:
+                    return f"browser fill 失败：选择器没匹配到元素：{sel}。先 browser snapshot 拿正确的 [n] 引用号。"
+            except Exception:  # noqa: BLE001 - count 本身失败就继续走兜底
+                pass
+            js = (
+                "(el, v) => {"
+                " const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;"
+                " Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);"
+                " el.dispatchEvent(new Event('input', {bubbles: true}));"
+                " el.dispatchEvent(new Event('change', {bubbles: true}));"
+                "}"
+            )
+            try:
+                await loc.evaluate(js, text)
+                filled = True
+                via = "（JS 赋值兜底）"
+            except Exception as e:  # noqa: BLE001
+                return f"browser fill 失败：元素不可见且 JS 赋值也失败：{e}"
+        else:
+            via = ""
+        return f"已填入 {sel} ← {text[:50]!r}{via}。需要的话 browser press Enter 提交。"
 
     async def _act_press(self, page, args) -> str:
         key = str(args.get("key") or "Enter").strip()

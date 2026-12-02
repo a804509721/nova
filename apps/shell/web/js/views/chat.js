@@ -121,6 +121,31 @@ export function contentToParts(c){
 }
 
 export function addUser(content){
+  // 内核注入的浏览器截图（[用户提供的图片：./.nova/screenshots/xxx.png]）原本
+  // 渲染成一条完整用户气泡，把对话切得稀碎。改成折叠小卡片：默认一行标题，
+  // 点开才看画面，既不打断阅读又随时可查。用原生 details，零额外状态。
+  const raw = typeof content === 'string' ? content : '';
+  const shotM = raw.match(/^\[用户提供的图片：(.+?)\]\s*$/);
+  if (shotM) {
+    const path = shotM[1].trim();
+    const fname = path.split('/').pop().replace(/^shot-/, 'shot·');
+    const url = '/api/files/download?path=' + encodeURIComponent(path) + '&inline=1' +
+                '&token=' + encodeURIComponent(window.NOVA_TOKEN || '');
+    clearEmptyState();
+    const card = document.createElement('details');
+    card.className = 'shot-fold';
+    const sum = document.createElement('summary');
+    sum.textContent = '🖼 浏览器截图 · ' + fname.slice(0, 28);
+    const body = document.createElement('div');
+    body.className = 'shot-fold-body';
+    const im = document.createElement('img');
+    im.src = url; im.alt = '浏览器截图'; im.loading = 'lazy';
+    im.onclick = (ev) => { ev.stopPropagation(); zoomMedia(url); };
+    body.appendChild(im);
+    card.appendChild(sum); card.appendChild(body);
+    els.msgs.appendChild(card); scroll();
+    return card;
+  }
   clearEmptyState();
   const d=document.createElement('div');d.className='msg user';
   const{text,hasImage,images,videos}=contentToParts(content);

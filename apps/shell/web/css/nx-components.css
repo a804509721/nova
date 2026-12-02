@@ -1113,3 +1113,115 @@ select option { background: var(--surface); color: var(--fg); }
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
   white-space: pre-wrap;
 }
+
+/* ===== 浏览器截图折叠卡片 =====
+   内核每次截图都往对话里注入一条 user 消息，原样渲染会把正文切成碎片。
+   默认收成一行小标题，点开才展开画面；用原生 details，无需 JS 状态。 */
+.shot-fold {
+  align-self: center;
+  max-width: min(100%, 620px);
+  margin: 3px 0;
+  border: 1px solid var(--line, #2a3342);
+  border-radius: var(--r2, 8px);
+  background: var(--surface-2, rgba(255,255,255,.03));
+  color: var(--fg-2, #9aa7b8);
+  font-size: var(--t-12, 12px);
+  overflow: hidden;
+}
+.shot-fold > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 5px 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+  transition: background .15s;
+}
+.shot-fold > summary::-webkit-details-marker { display: none; }
+.shot-fold > summary:hover { background: var(--surface-3, rgba(255,255,255,.06)); color: var(--fg-1, #dce6f5); }
+.shot-fold > summary::before {
+  content: '▸';
+  display: inline-block;
+  margin-right: 6px;
+  opacity: .65;
+  transition: transform .18s;
+}
+.shot-fold[open] > summary::before { transform: rotate(90deg); }
+.shot-fold-body { padding: 0 8px 8px; border-top: 1px solid var(--line, #2a3342); }
+.shot-fold-body img {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  margin: 8px auto 0;
+  border-radius: var(--r1, 5px);
+  cursor: zoom-in;
+  box-shadow: 0 6px 20px -12px rgba(0,0,0,.6);
+}
+
+/* ===== 浏览器截图折叠卡片 =====
+   内核每次截图都往对话里注入一条 user 消息，原样渲染会把正文切成碎片。
+   默认收成一行小标题，点开才展开画面；用原生 details，无需 JS 状态。 */
+.shot-fold {
+  align-self: center;
+  max-width: min(100%, 620px);
+  margin: 3px 0;
+  border: 1px solid var(--line, #2a3342);
+  border-radius: var(--r2, 8px);
+  background: var(--surface-2, rgba(255,255,255,.03));
+  color: var(--fg-2, #9aa7b8);
+  font-size: var(--t-12, 12px);
+  overflow: hidden;
+}
+.shot-fold > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 5px 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+  transition: background .15s;
+}
+.shot-fold > summary::-webkit-details-marker { display: none; }
+.shot-fold > summary:hover { background: var(--surface-3, rgba(255,255,255,.06)); color: var(--fg-1, #dce6f5); }
+.shot-fold > summary::before {
+  content: '▸';
+  display: inline-block;
+  margin-right: 6px;
+  opacity: .65;
+  transition: transform .18s;
+}
+.shot-fold[open] > summary::before { transform: rotate(90deg); }
+.shot-fold-body { padding: 0 8px 8px; border-top: 1px solid var(--line, #2a3342); }
+.shot-fold-body img {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  margin: 8px auto 0;
+  border-radius: var(--r1, 5px);
+  cursor: zoom-in;
+  box-shadow: 0 6px 20px -12px rgba(0,0,0,.6);
+}
+  cursor: zoom-in;
+  box-shadow: 0 6px 20px -12px rgba(0,0,0,.6);
+}
+
+/* ===== 工具前旁白（interim）弱化 =====
+   addToolCall 会把"说完立刻调工具"的气泡打上 .interim，但样式表里一直没定义，
+   于是每句旁白都以正常正文显示，把对话切成碎片。这里压成过程小字：
+   信息还在（可查），但不再跟结论抢视觉。prompt 层也已约束少旁白。 */
+.msg.asst.interim {
+  opacity: .62;
+}
+.msg.asst.interim .at {
+  font-size: var(--t-12, 12px);
+  color: var(--fg-3, #8592a4);
+  font-style: italic;
+}
+.msg.asst.interim .at::before {
+  content: '· ';
+  opacity: .5;
+}
