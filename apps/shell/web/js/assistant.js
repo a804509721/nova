@@ -62,6 +62,8 @@ if (charId === 'gray') {
     const v = VID_ACT[k];
     v.src = CHAR_ROOT + '/' + k + '.webp';
   }
+  // 手掌局部摆动是按旧立绘的手部坐标标定的，换人后关掉，免得动到奇怪的位置
+  if (VID_ACT.wave) VID_ACT.wave.hand = false;
 }
 const POS_KEY = 'nova.assistant.pos';
 const CHATTER_KEY = 'nova.assistant.chatter';   // quiet | normal | chatty
