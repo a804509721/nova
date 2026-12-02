@@ -210,49 +210,11 @@
 }
 
 /* ============================================================================
-   v9 招牌：浅色模式下侧栏保持整块深海军蓝（作用域重映射，子树全部换肤）
+   v9.2（2026-12-02）：撤销 v9 的深海军侧栏作用域重映射——作者实测否决「深侧栏+浅内容」拼色，
+   全界面统一浅色。侧栏回到 nx-base 的 var(--surface-2)（浅灰），文本/选中态用默认浅色令牌。
+   教训（写进 UI-V8 §6）：换肤的「标志性设计」必须先过作者实拍验收，文档叙事不能凌驾于观感。
+   若将来要重做深色侧栏，参考 git 历史 0be9320 之前的作用域块写法（含别名重指向）。
    ============================================================================ */
-:root:not([data-theme="dark-blue"]):not([data-theme="dark"]) .convpanel {
-  --surface: #0D1B33;
-  --surface-2: #0D1B33;
-  --surface-3: #16233C;
-  --surface-4: #1E2E4B;
-  --line: #25365A;
-  --line-soft: #1A2945;
-  --line-strong: #3C5480;
-  --fg: #EAF1FF;
-  --fg-2: #9AAECB;
-  --fg-3: #8296B3;
-  --brand: #5AA9FF;
-  --brand-ink: #8CC2FF;
-  --user-bubble: #16294A;
-  --user-fg: #EAF1FF;
-  --user-line: color-mix(in srgb, var(--brand) 26%, transparent);
-  --code-bg: #0E1A30;
-  --focus: #5AA9FF;
-  /* 兼容别名重指向：--text/--muted/--user-text 等是在 ：root 层解析的，
-     不重指向的话侧栏子树会拿到浅色令牌的旧值（海军蓝底配深蓝字）。 */
-  --text: var(--fg);
-  --muted: var(--fg-2);
-  --muted2: var(--fg-3);
-  --user-text: var(--fg);
-  --bg2: var(--surface);
-  --bg3: var(--surface-3);
-  --border: var(--line);
-  --border-soft: var(--line-soft);
-  --border-lit: var(--line-strong);
-  --panel: var(--surface);
-  /* 关键：颜色继承的是“上层解析后的值”，不是变量引用——必须在侧栏层级重算一次，
-     否则 body/.app 上解析的浅色 --fg 会一路继承下来，海军蓝底配深蓝字。 */
-  color: var(--fg);
-}
-
-/* 深色下侧栏再深一档（画布 #070D1A < 侧栏 #050A14）*/
-:root[data-theme="dark-blue"] .convpanel,
-:root[data-theme="dark"] .convpanel {
-  --surface-2: #050A14;
-  color: var(--fg);
-}
 
 /* ============================================================================
    旧名兼容层
