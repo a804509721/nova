@@ -30,9 +30,11 @@ test('classifyIntent routes real session utterances correctly', () => {
   }
 });
 
-test('answer + unclear get empty tool mask; execute gets full (null)', () => {
+test('answer gets empty tool mask; unclear/execute get full (null)', () => {
+  // 32f4925 起 unclear 保留全工具：摘空后模型会退回 DSML 文本协议手写工具调用，
+  // 外壳只认结构化 tool_calls → 那坨标记直接当正文吐给用户，比给工具危险得多。
   assert.deepEqual(toolMaskFor('answer'), []);
-  assert.deepEqual(toolMaskFor('unclear'), []);
+  assert.equal(toolMaskFor('unclear'), null);
   assert.equal(toolMaskFor('execute'), null);
 });
 

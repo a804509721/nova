@@ -73,12 +73,19 @@ test('kernelEntry：NOVA_ACP_BIN/ARGS 显式指定时完全听用户的', () => 
   }
 });
 
-test('scripts/run-acp.py 能独立跑起来（--help 退出码 0）', () => {
+test('scripts/run-acp.py 能独立跑起来（--help 退出码 0）', (t) => {
   const { RUN_ACP, workingPython } = freshEntry();
   if (!fs.existsSync(RUN_ACP)) return; // 分支裁剪：没有该入口就不测
   const py = workingPython();
   if (!py) return;
+  // 环境守卫：本机没装内核 venv 时（ModuleNotFoundError: aiosqlite 等）这是环境缺口不是回归，
+  // 明确跳过而非假红；有完整环境（服务器 / .nova-test-deps）时照常跑。
   const { spawnSync } = require('node:child_process');
+  const probe = spawnSync(py[0], [...py.slice(1), '-c', 'import aiosqlite'], { encoding: 'utf8', timeout: 15000 });
+  if (probe.status !== 0) {
+    t.skip('本机无内核依赖（aiosqlite 缺失），跳过 run-acp.py 启动验证');
+    return;
+  }
   const r = spawnSync(py[0], [...py.slice(1), RUN_ACP, '--help'], { encoding: 'utf8', timeout: 60000 });
   assert.strictEqual(r.status, 0, 'run-acp.py --help 必须能跑通；stderr: ' + (r.stderr || '').slice(0, 300));
   assert.match(String(r.stdout || ''), /workspace|ACP/i);

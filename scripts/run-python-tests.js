@@ -69,11 +69,21 @@ const errFile = path.join(tmpDir, 'stderr.txt');
 const results = { pass: [], skip: [], fail: [] };
 
 try {
+  // 不能只靠 PYTHONPATH 环境变量：**嵌入版 Python**（带 pythonXXX._pth，AutoClaw 随包发行的就是）
+  // 会完全忽略 PYTHONPATH → 36 个依赖它的测试文件全部 `No module named 'nova_kernel'`（本机实测）。
+  // 改用 -c 包装器显式把 kernel/ 插进 sys.path，再以 __main__ 身份跑目标文件，
+  // 嵌入版 / 标准版 / venv 行为一致。PYTHONPATH 仍保留给外部工具。
+  const bootstrap = [
+    'import sys, runpy',
+    `sys.path.insert(0, ${JSON.stringify(path.join(root, 'kernel'))})`,
+    'runpy.run_path(sys.argv[1], run_name="__main__")',
+  ].join('; ');
+
   for (const file of files) {
     const fd = fs.openSync(errFile, 'w');
     let r;
     try {
-      r = spawnSync(py.cmd, [...py.pre, path.join('kernel', 'tests', file)], {
+      r = spawnSync(py.cmd, [...py.pre, '-c', bootstrap, path.join('kernel', 'tests', file)], {
         cwd: root,
         stdio: ['ignore', 'ignore', fd],
         timeout: 600000,
