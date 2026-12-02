@@ -114,10 +114,14 @@ export async function openConv(id){
   const chTitle=document.getElementById('nxChTitle');
   if(chTitle)chTitle.textContent=c.title||'未命名会话';
   document.getElementById('discussBar')&&(document.getElementById('discussBar').style.display='none');
+  // 续段判定：中间只隔少量工具、且相隔不到 90 秒，才算「同一段话被过程打断」。
+  // 隔了几十次工具的两段是不同阶段的汇报，各自带头像才看得清进度。
+  let prevAsst=false, prevAsstAt=0, procCount=0;
   (c.messages||[]).forEach(m=>{
-    if(m.role==='user')addUser(m.content); // contentToParts 内部兼容 string / 数组 / {text,hasImage}
+    if(m.role==='user'){prevAsst=false;procCount=0;addUser(m.content);} // contentToParts 内部兼容 string / 数组 / {text,hasImage}
     else if(m.role==='tool'){
       if(!(m.tool||m.args||m.output))return;
+      procCount++;
       // 历史回放：工具调用只进右栏，不在正文里铺进度行（否则翻旧会话满屏都是它）
       setReplaying(true);
       addToolCall({ id: m.tcId || m.id, tool: m.tool, args: m.args, output: m.output, status: m.status || 'done' });
@@ -138,8 +142,12 @@ export async function openConv(id){
       // 「本轮完成（37.6s）：执行 2 条命令」这类成功小结是纯噪音，历史里不再回放；
       // 但「本轮未通过……」属于事故，必须留着——事故不能被折叠掉。
       if(m.mode==='summary'&&/^本轮完成/.test(String(m.content||''))) return;
+      if(!String(m.content||'').trim()) return;   // 工具前 flush 留下的空壳，别画空气泡
       const p=contentToParts(m.content);
-      const el=addAsst(p.text,{model:m.model,mode:m.mode,rc:m.rc,elapsed:m.elapsed});
+      const at0=Number(m.at)||0;
+      const cont=prevAsst && procCount<=3 && at0>0 && prevAsstAt>0 && at0-prevAsstAt<=90000;
+      const el=addAsst(p.text,{model:m.model,mode:m.mode,rc:m.rc,elapsed:m.elapsed,cont});
+      prevAsst=true;prevAsstAt=at0||Date.now();procCount=0;
       // 历史回放同样做 markdown 渲染（与实时消息一致）
       const at=el&&el.querySelector('.at');
       if(at)renderMarkdown(at);

@@ -1225,3 +1225,11 @@ select option { background: var(--surface); color: var(--fg); }
   content: '· ';
   opacity: .5;
 }
+
+/* ===== 同一条回复被工具过程打断后的续段 =====
+   模型「说一句 → 调工具 → 继续说」时，内核按 LLM 回合分两条落库；两条各带头像和名字，
+   一句完整的话就被切成两个人在说话（截图里「…App 扫」/「一下。我这边会…」正是这样）。
+   续段隐藏 header、贴紧上文，读起来是一段话。 */
+.msg.asst.cont { padding-top: 0; margin-top: -6px; }
+.msg.asst.cont > .hd { display: none; }
+.msg.asst.cont > .at { padding-left: 2px; }

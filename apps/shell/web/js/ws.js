@@ -159,7 +159,13 @@ function showAskUser(m){
 
 function ensureAssistant(model){
   if(state.cur)return;
-  state.cur=addAsst('',{model:model||state.currentModel});
+  // 续段 = 本轮已画过正文 + 中间只隔少量工具 + 距上一段不到 90 秒（同一段话被过程打断）
+  const cont = state.runSeg>0 && (state.runToolCount||0)<=3
+               && (Date.now()-(state.runSegAt||0))<=90000;
+  state.cur=addAsst('',{model:model||state.currentModel, cont});
+  state.runSeg=(state.runSeg||0)+1;
+  state.runSegAt=Date.now();
+  state.runToolCount=0;
   const cursor=document.createElement('span');cursor.className='cursor';
   state.cur.querySelector('.at').after(cursor);
 }
@@ -338,7 +344,7 @@ export function connect(){
       state.multiMode=(m.mode==='discuss'||m.mode==='relay');
       state.openBubbles={};
       if(!state.multiMode){
-        state.asstBuf='';state.cur=null;
+        state.asstBuf='';state.cur=null;state.runSeg=0;state.runSegAt=0;state.runToolCount=0;
       }
       const prevConv=state.currentConv;
       if(m.convId)state.currentConv=m.convId;
@@ -423,12 +429,14 @@ export function connect(){
       if(m.taskId)return; // 后台任务的工具消息，不污染当前聊天
       hideThinking();
       addTool(m.text);
+      state.runToolCount=(state.runToolCount||0)+1;
       bus('tool',{text:m.text||''});
     }else if(m.type==='tool_call'){
       if(m.convId&&m.convId!==state.currentConv)return;
       if(m.taskId)return;
       hideThinking();
       addToolCall(m);
+      state.runToolCount=(state.runToolCount||0)+1;
       bus('tool-call',{tool:m.tool||'',status:m.status||'',error:(m.status==='error'||!!m.isError)});
     }else if(m.type==='error'){
       hideThinking();

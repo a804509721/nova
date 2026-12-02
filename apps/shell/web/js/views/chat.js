@@ -175,7 +175,16 @@ export function addUser(content){
 
 export function addAsst(t,meta){
   clearEmptyState();
-  const d=document.createElement('div');d.className='msg asst'+(meta&&meta.mode==='diff'?' diffmsg':'')+(meta&&meta.mode==='summary'?' mode-summary':'');
+  // 续段：上一段原本被 addToolCall 标成 interim（过程话术，灰斜体），
+  // 现在它是同一段话的开头，撤销弱化，两半同一个字色。
+  if(meta&&meta.cont){
+    try{
+      let p=els.msgs.lastElementChild;
+      while(p&&!(p.classList&&p.classList.contains('asst'))) p=p.previousElementSibling;
+      if(p) p.classList.remove('interim');
+    }catch{}
+  }
+  const d=document.createElement('div');d.className='msg asst'+(meta&&meta.mode==='diff'?' diffmsg':'')+(meta&&meta.mode==='summary'?' mode-summary':'')+((meta&&meta.cont)?' cont':'');
   d.dataset.i = state.msgSeq++;
   const mid=meta&&meta.model?meta.model:(state.currentModel||'');
   const mname=meta&&meta.model?((state.models.find(mm=>mm.id===meta.model)||{}).name||''):((state.models.find(mm=>mm.id===state.currentModel)||{}).name||'');
@@ -494,7 +503,9 @@ export function addToolCall(tc){
     const codeMatch=flat.match(/Exit code (-?\d+)/);
     const body=flat.replace(/^\[Shell:[^\]]*\]\s*/,'').replace(/^Exit code -?\d+:\s*/,'').trim();
     const hard=!codeMatch || !body || /timed out|not found|No such file|command not found/i.test(flat);
-    if(hard){
+    // 用户自己按了停止：工具被打断不是故障，正文里甩一条红字只会把一句话劈成两半
+    const stoppedByUser=/已停止|用户中断|stopped by user|aborted|interrupt/i.test(flat);
+    if(hard && !stoppedByUser){
       const d=document.createElement('div');
       d.className='msg tool bad';
       d.innerHTML='<span class="tick">›</span><span></span>';

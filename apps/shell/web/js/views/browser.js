@@ -26,6 +26,8 @@ export function initBrowser() {
     window.addEventListener('pointermove', onDragMove);
     window.addEventListener('pointerup', onDragEnd);
   }
+  restoreGeom();
+  initResize();
   // 每 2 秒扫一眼：会话在跑就开轮询（浏览器动作只可能发生在跑的期间），
   // 没跑且没钉住就停轮询并让小窗自动缩回。
   setInterval(watchRunning, 2000);
@@ -120,7 +122,15 @@ function onDragStart(e) {
 }
 function onDragMove(e) {
   if (!dragState) return;
-  const { sx, sy, left, top, v } = dragState;
+  const { sx, sy, v } = dragState;
+  if (dragState.mode === 'resize') {              // 拖右下角：改尺寸，别超过视口
+    const w = Math.max(240, Math.min(innerWidth - 24, dragState.w + e.clientX - sx));
+    const h = Math.max(150, Math.min(innerHeight - 24, dragState.h + e.clientY - sy));
+    v.style.width = w + 'px';
+    v.style.height = h + 'px';
+    return;
+  }
+  const { left, top } = dragState;
   const vw = innerWidth, vh = innerHeight;
   const x = Math.max(4, Math.min(vw - 80, left + e.clientX - sx));
   const y = Math.max(4, Math.min(vh - 40, top + e.clientY - sy));
@@ -134,4 +144,55 @@ function onDragEnd() {
   const { v } = dragState;
   v.classList.remove('dragging');
   dragState = null;
+  saveGeom(v);                                   // 位置/尺寸都记下来，下次还在这儿
+}
+
+/* ── 尺寸与位置记忆 ──
+   小窗默认 340×210 只够看个大概，页面元素密的时候（登录框、按钮）根本认不出。
+   右下角给一个拖拽手柄改大小，双击画面在「小窗 / 大窗」之间切。 */
+function saveGeom(v) {
+  try {
+    if (v.classList.contains('zoom')) return;    // 放大态不覆盖用户自己调好的尺寸
+    const r = v.getBoundingClientRect();
+    localStorage.setItem('nova.browser.geom', JSON.stringify({
+      w: Math.round(r.width), h: Math.round(r.height),
+      left: Math.round(r.left), top: Math.round(r.top),
+    }));
+  } catch {}
+}
+function restoreGeom() {
+  const v = document.getElementById('viewBrowser');
+  if (!v) return;
+  let g = null;
+  try { g = JSON.parse(localStorage.getItem('nova.browser.geom') || 'null'); } catch {}
+  if (!g) return;
+  if (g.w) v.style.width = Math.max(240, Math.min(innerWidth - 24, g.w)) + 'px';
+  if (g.h) v.style.height = Math.max(150, Math.min(innerHeight - 24, g.h)) + 'px';
+  if (g.left != null && g.top != null) {
+    v.style.left = Math.max(4, Math.min(innerWidth - 120, g.left)) + 'px';
+    v.style.top = Math.max(4, Math.min(innerHeight - 60, g.top)) + 'px';
+    v.style.right = 'auto';
+    v.style.bottom = 'auto';
+  }
+}
+function initResize() {
+  const v = document.getElementById('viewBrowser');
+  if (!v) return;
+  let h = v.querySelector('.br-resize');
+  if (!h) {
+    h = document.createElement('div');
+    h.className = 'br-resize';
+    h.title = '拖动调整大小 · 双击画面放大';
+    v.appendChild(h);
+  }
+  h.addEventListener('pointerdown', e => {
+    const r = v.getBoundingClientRect();
+    dragState = { mode: 'resize', sx: e.clientX, sy: e.clientY, w: r.width, h: r.height, v };
+    v.classList.add('dragging');
+    try { h.setPointerCapture(e.pointerId); } catch {}
+    e.stopPropagation();
+    e.preventDefault();
+  });
+  const img = document.getElementById('browserShot');
+  if (img) img.addEventListener('dblclick', () => { v.classList.toggle('zoom'); });
 }

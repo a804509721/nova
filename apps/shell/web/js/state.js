@@ -4,6 +4,7 @@ export const state = {
   running: false,
   cur: null,             // 当前单人回话气泡
   asstBuf: '',           // 单人流式缓冲
+  runSeg: 0,             // 本轮已渲染的正文段数：>0 时新段落接上文，不重复头像/名字
   currentModel: null,
   models: [],
   currentConv: null,

@@ -1651,3 +1651,22 @@ body.ins-open .nx-inspector { display: flex; }
   border-radius:6px;background:rgba(255,255,255,.03)}
 @media (max-width:720px){.nxreplay-body{grid-template-columns:1fr}
   .nxreplay-list{max-height:38%;border-right:none;border-bottom:1px solid rgba(255,255,255,.07)}}
+
+/* 右下角拖拽改尺寸；双击画面在「小窗 / 大窗」之间切换 */
+.browserdock .br-resize {
+  position: absolute;
+  right: 0; bottom: 0;
+  width: 18px; height: 18px;
+  cursor: nwse-resize;
+  z-index: 6;
+  opacity: .45;
+  transition: opacity .15s;
+  background:
+    linear-gradient(135deg, transparent 42%, var(--fg-3, #8592a4) 44%, var(--fg-3, #8592a4) 50%, transparent 52%),
+    linear-gradient(135deg, transparent 62%, var(--fg-3, #8592a4) 64%, var(--fg-3, #8592a4) 70%, transparent 72%);
+}
+.browserdock .br-resize:hover { opacity: 1; }
+.browserdock.zoom {
+  width: min(960px, 74vw) !important;
+  height: min(620px, 74vh) !important;
+}
