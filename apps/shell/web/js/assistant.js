@@ -56,11 +56,16 @@ const VID_ACT = {
   kemusan:  { src:'/assets/assistant/kemusan.webp',  lines:['科目三，走一个～','手花、顶胯、蝴蝶步，齐活！','这段我练了好久。'], dance:true },
 };
 
-/* 切到新角色时，把动作素材路径整体指到 gray/ 下（文件名统一用动作名） */
+/* 切到新角色时，把动作素材路径整体指到 gray/ 下（文件名统一用动作名）。
+   GRAY_READY = 新角色已经做好的动作；没做的直接摘掉，避免点了没反应或闪空白。
+   科目三本来就是新角色素材，留在根目录，不参与重写。 */
+const GRAY_READY = new Set(['wave','think','happy','pat','angry','shy','fist','spin',
+                            'stretch','doze','type','facepalm','dodge','smash']);
 if (charId === 'gray') {
   for (const k in VID_ACT) {
-    const v = VID_ACT[k];
-    v.src = CHAR_ROOT + '/' + k + '.webp';
+    if (k === 'kemusan') continue;
+    if (GRAY_READY.has(k)) VID_ACT[k].src = CHAR_ROOT + '/' + k + '.webp';
+    else delete VID_ACT[k];
   }
   // 手掌局部摆动是按旧立绘的手部坐标标定的，换人后关掉，免得动到奇怪的位置
   if (VID_ACT.wave) VID_ACT.wave.hand = false;
@@ -221,7 +226,7 @@ function wPick(arr){
 /* 当前性格的动作表（权重不同，乖巧多伸懒腰、摸鱼多打瞌睡、捣蛋多打拳） */
 function actsOf(){
   const p = PERSONAS[persona] || PERSONAS.sweet;
-  return Object.keys(p.acts).map(n=>({ n, w:p.acts[n], d:ACT_DUR[n]||2000 }));
+  return Object.keys(p.acts).filter(n=>VID_ACT[n]).map(n=>({ n, w:p.acts[n], d:ACT_DUR[n]||2000 }));
 }
 function sayOf(kind){
   const p = PERSONAS[persona] || PERSONAS.sweet;
@@ -449,7 +454,8 @@ function chatterTick(){
 /* 网红舞：两支随机挑，也可用 novaAssistant.dance('molu'|'lanqiji') 精确点名。
    放全局作用域，主菜单和 @ 唤起都能调。 */
 function pickDance(){
-  const names=['molu','lanqiji','kemusan'];
+  const names=['molu','lanqiji','kemusan'].filter(n=>VID_ACT[n]);
+  if(!names.length){ speak('这个形象还没学舞呢～'); return; }
   const n=names[Math.floor(Math.random()*names.length)];
   stopAct(); playAct(n, 8000);
   if(window.__naFx) window.__naFx.play('note');
@@ -458,7 +464,8 @@ function pickDance(){
 }
 /* 国风/非遗舞：团扇 + 四连随机挑 */
 function pickFolkDance(){
-  const names=['pipa','shanshen','langzi','gouxiong','yaotou'];
+  const names=['pipa','shanshen','langzi','gouxiong','yaotou'].filter(n=>VID_ACT[n]);
+  if(!names.length){ speak('国风舞还没给这个形象做～'); return; }
   const n=names[Math.floor(Math.random()*names.length)];
   stopAct(); playAct(n, 8000);
   if(window.__naFx) window.__naFx.play('petal');

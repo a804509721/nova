@@ -159,7 +159,48 @@ def git_commit():
                      "- assistant.js: 新增 kemusan；角色可切换（白发科幻 <-> 灰运动服）"])
     log(f"git commit: {out.strip()[:400]}")
     code, out = run(["push", "origin", "dev"], timeout=180)
-    log(f"git push: {out.strip()[:400]}")
+    log(f"git push: rc={code} {out.strip()[:400]}")
+    return code == 0
+
+
+DEPLOY_HOST = "ubuntu@124.222.124.234"
+DEPLOY_DIR = "/home/ubuntu/nova"
+
+
+def deploy_online():
+    """线上更新：服务器拉 dev → 需要时装依赖 → 重启 nova.service → 健康检查。"""
+    remote = (
+        "set -e; "
+        f"cd {DEPLOY_DIR}; "
+        "before=$(git rev-parse HEAD); "
+        "git fetch -q origin dev; git reset -q --hard origin/dev; "
+        "after=$(git rev-parse HEAD); echo \"HEAD $before -> $after\"; "
+        "if git diff --name-only $before $after | grep -qE '^package\\.json$'; then "
+        "  echo 'package.json 变更，npm install'; "
+        "  npm install --no-fund --no-audit >/dev/null 2>&1 || echo 'npm install 失败'; "
+        "fi; "
+        "sudo -n systemctl restart nova; "
+        "code=000; "
+        "for i in 1 2 3 4 5 6; do "
+        "  sleep 4; "
+        "  code=$(curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:53888/ || true); "
+        "  if [ \"$code\" = \"200\" ]; then echo \"ONLINE OK head=$after\"; exit 0; fi; "
+        "done; "
+        "echo \"ONLINE FAIL last=$code\"; exit 3"
+    )
+    log("线上更新：开始")
+    try:
+        r = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+             "-o", "StrictHostKeyChecking=no", DEPLOY_HOST, remote],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=420)
+        out = ((r.stdout or "") + (r.stderr or "")).strip()
+        log(f"线上更新 rc={r.returncode} {out[-600:]}")
+        return r.returncode == 0 and "ONLINE OK" in out
+    except Exception as e:
+        log(f"线上更新异常: {e}")
+        return False
 
 
 def keep_awake():
@@ -225,15 +266,25 @@ def main():
         json.dump(status, f, ensure_ascii=False, indent=1)
     log("STATUS " + json.dumps(status, ensure_ascii=False))
 
+    pushed = False
     try:
-        git_commit()
+        pushed = git_commit()
     except Exception as e:
         log(f"git 失败: {e}")
 
-    log(f"全部结束，用时 {(time.time()-t0)/3600:.2f}h")
+    if pushed:
+        try:
+            ok_online = deploy_online()
+        except Exception as e:
+            log(f"线上更新异常: {e}")
+            ok_online = False
+    else:
+        log("push 没成功，跳过线上更新（服务器拉不到新代码）")
+        ok_online = False
+
+    log(f"全部结束，用时 {(time.time()-t0)/3600:.2f}h  线上={ok_online}")
     if fail:
-        log("有失败项，不关机，留给人看")
-        return 2
+        log(f"有失败项 {fail}，已生成的部分已提交，仍按计划关机")
     log("准备关机")
     subprocess.run(["shutdown", "/s", "/t", "180",
                     "/c", "nova 夜间素材任务完成，自动关机"], shell=False)

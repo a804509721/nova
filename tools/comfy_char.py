@@ -18,6 +18,7 @@ import shutil
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -46,6 +47,43 @@ def http_post(path, payload, timeout=120):
         body = e.read().decode("utf-8", "replace")
         print(f"[HTTP {e.code}] {body[:1500]}", flush=True)
         raise
+
+
+def http_upload(filepath, timeout=120):
+    """走 /upload/image 上传参考图，避免依赖服务端的 input 目录在哪。
+    （Comfy-Desktop 会把 input 指到 ComfyUI-Shared\\input，直接拷贝文件会 Invalid image file）"""
+    boundary = "----novaboundary" + uuid.uuid4().hex
+    name = os.path.basename(filepath)
+    with open(filepath, "rb") as f:
+        data = f.read()
+    body = b""
+    body += f"--{boundary}\r\n".encode()
+    body += f'Content-Disposition: form-data; name="image"; filename="{name}"\r\n'.encode()
+    body += b"Content-Type: image/png\r\n\r\n"
+    body += data + b"\r\n"
+    body += f"--{boundary}\r\n".encode()
+    body += b'Content-Disposition: form-data; name="overwrite"\r\n\r\ntrue\r\n'
+    body += f"--{boundary}--\r\n".encode()
+    req = urllib.request.Request(
+        COMFY + "/upload/image", data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        j = json.loads(r.read().decode())
+    sub = j.get("subfolder") or ""
+    return (sub + "/" + j["name"]) if sub else j["name"]
+
+
+def http_download(info, dst, timeout=180):
+    q = urllib.parse.urlencode({
+        "filename": info.get("filename"),
+        "subfolder": info.get("subfolder", ""),
+        "type": info.get("type", "output"),
+    })
+    with urllib.request.urlopen(f"{COMFY}/view?{q}", timeout=timeout) as r:
+        blob = r.read()
+    with open(dst, "wb") as f:
+        f.write(blob)
+    return dst
 
 
 def http_get(path, timeout=60):
@@ -146,7 +184,7 @@ def wait(pid, timeout=1800, quiet=False):
                 files = []
                 for o in h[pid].get("outputs", {}).values():
                     for f in o.get("images", []) + o.get("gifs", []):
-                        files.append(f.get("filename"))
+                        files.append(f)          # 保留完整信息，后面用 /view 下载
                 return files
             if st.get("status_str") == "error":
                 return {"error": st}
@@ -195,13 +233,10 @@ def main():
             print("编辑模式需要 --image")
             return 2
         src = args.image
-        name = f"ch_{uuid.uuid4().hex[:8]}_{os.path.basename(src)}"
-        name = os.path.splitext(name)[0] + os.path.splitext(src)[1]
-        shutil.copy2(src, os.path.join(INPUT_DIR, name))
+        name = http_upload(src)
         name2 = ""
         if args.image2:
-            name2 = f"ch2_{uuid.uuid4().hex[:8]}" + os.path.splitext(args.image2)[1]
-            shutil.copy2(args.image2, os.path.join(INPUT_DIR, name2))
+            name2 = http_upload(args.image2)
         wf = build_edit_wf(name, args.prompt, neg, args.seed, args.steps, args.cfg, name2)
         mode = f"edit({name}{'+' + name2 if name2 else ''})"
 
@@ -219,11 +254,11 @@ def main():
         print("失败:", json.dumps(out, ensure_ascii=False)[:800])
         return 1
     for f in out:
-        s = os.path.join(OUTPUT_DIR, f)
-        if os.path.exists(s):
-            d = os.path.join(args.out, f)
-            shutil.copy2(s, d)
-            print(f"OK {int(time.time()-t0)}s -> {d}")
+        # f 是 history 里的图片信息 dict；走 /view 下载，不依赖服务端 output 目录
+        if isinstance(f, dict):
+            dst = os.path.join(args.out, f.get("filename", "out.png"))
+            http_download(f, dst)
+            print(f"OK {int(time.time()-t0)}s -> {dst}")
     return 0
 
 
