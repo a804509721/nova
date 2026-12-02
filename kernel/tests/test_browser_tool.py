@@ -91,6 +91,17 @@ class RealBrowserSmoke(unittest.TestCase):
         import asyncio
         return asyncio.run(coro)
 
+    async def _full_teardown(self):
+        # 类级单例跨 asyncio.run() 循环会死（playwright 驱动绑定创建它的 loop），
+        # 每个真浏览器用例结束必须连驱动一起停——生产内核单长循环无此问题。
+        await BrowserTool._shutdown()
+        if BrowserTool._pw is not None:
+            try:
+                await BrowserTool._pw.stop()
+            except Exception:
+                pass
+            BrowserTool._pw = None
+
     def test_open_snapshot_fill_close(self):
         async def body():
             t = BrowserTool()
@@ -113,7 +124,7 @@ class RealBrowserSmoke(unittest.TestCase):
             r5 = await t.execute({"action": "console"}, ctx)
             self.assertFalse(r5.is_error)
 
-            await BrowserTool._shutdown()
+            await self._full_teardown()
         self._run(body())
 
     @staticmethod
@@ -139,7 +150,7 @@ class RealBrowserSmoke(unittest.TestCase):
             self.assertTrue(shots, "截图没落盘")
             w, h = _desktop.png_size(str(shots[0]))
             self.assertGreater(w * h, 0)
-            await BrowserTool._shutdown()
+            await self._full_teardown()
         self._run(body())
 
 
