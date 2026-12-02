@@ -694,8 +694,8 @@
   background: #6e7681;
   transition: background var(--d1) var(--ease), box-shadow var(--d1) var(--ease);
 }
-.termstatus.live { color: #7ee7c7; }
-.termstatus.live::before { background: #2ed3ab; box-shadow: 0 0 0 3px rgba(46, 211, 171, .16); }
+.termstatus.live { color: var(--brand-ink); }
+.termstatus.live::before { background: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 16%, transparent); }
 .termstatus.err { color: #ff9b9b; }
 .termstatus.err::before { background: #ff6b6b; }
 
@@ -1228,9 +1228,9 @@ body.ins-open .nx-inspector { display: flex; }
   width: 44px;
   height: 44px;
   border-radius: var(--r4);
-  background: linear-gradient(135deg, #10c9a6 0%, #0f8fc4 100%);
+  background: linear-gradient(135deg, var(--brand) 0%, #1F6FEB 100%);
   color: #fff;
-  box-shadow: 0 6px 18px -8px rgba(15, 143, 196, .55);
+  box-shadow: 0 6px 18px -8px rgba(31, 111, 235, .5);
 }
 .nx-es-mark .ix { width: 22px; height: 22px; stroke-width: 1.5; vertical-align: 0; }
 
