@@ -51,7 +51,7 @@ async function tick() {
   if (j.active && j.mtime) {
     empty.hidden = true;
     img.hidden = false;
-    if (j.mtime !== lastMtime) { lastMtime = j.mtime; img.src = `/api/browser/panel.jpg?ts=${j.mtime}`; }
+    if (j.mtime !== lastMtime) { lastMtime = j.mtime; img.src = `/api/browser/panel.jpg?ts=${j.mtime}&token=${encodeURIComponent(window.NOVA_TOKEN || '')}`; }
     st.textContent = (j.title || j.url || '浏览中') + (j.action ? ` · ${j.action}` : '');
   } else {
     img.hidden = true;
