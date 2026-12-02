@@ -118,6 +118,7 @@
         <button class="iconbtn ch-side" id="btnSideM" title="打开侧栏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
         <button class="iconbtn ch-side" id="btnTermToggle" title="终端（显示/隐藏）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3M13 15h5"/></svg></button>
         <button class="iconbtn ch-side" id="btnDock" title="运行面板（计划 / 命令）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14 4v16M6.5 9h4M6.5 13h4"/></svg></button>
+        <button class="iconbtn ch-side" id="btnBrowserToggle" title="浏览器面板（AI 正在操作的网页）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.2 12h17.6M12 3a15.5 15.5 0 0 1 0 18M12 3a15.5 15.5 0 0 0 0 18"/></svg></button>
         <div class="nx-ch-title" id="nxChTitle">未命名会话</div>
         <select id="chModel" class="ch-model" title="当前会话的执行器"></select>
         <div class="flexsp"></div>
@@ -178,6 +179,19 @@
       <div class="termwrap" id="termWrap"><div id="termHost"></div></div>
       <div class="termdrop" id="termDrop" aria-hidden="true"><span>松手即上传，路径自动写进命令行</span></div>
       <input type="file" id="termFileInput" multiple hidden>
+    </section>
+    <!-- 浏览器面板：AI 操作的云端无头浏览器画面直播（内核 BrowserTool 每次动作后自动截图，1.5s 轮询） -->
+    <section class="termdock browserdock" id="viewBrowser" aria-label="浏览器面板">
+      <div class="termbar">
+        <span class="termico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.2 12h17.6M12 3a15.5 15.5 0 0 1 0 18M12 3a15.5 15.5 0 0 0 0 18"/></svg></span>
+        <span class="termtitle">浏览器 · AI 正在操作</span>
+        <span class="termstatus" id="browserStatus">空闲</span>
+        <button class="termbtn" id="browserClose" title="关闭面板"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      </div>
+      <div class="browserwrap" id="browserWrap">
+        <img id="browserShot" alt="浏览器画面" hidden>
+        <div class="browser-empty" id="browserEmpty">AI 还没开浏览器——在对话里让它「打开某个网页」试试，这里会实时显示它看到的画面。</div>
+      </div>
     </section>
     </div><!-- /chatstack -->
 

@@ -13,6 +13,7 @@ import { loadFiles, initProjects, loadProjects } from './views/files.js';
 import { initTasks } from './views/tasks.js';
 import { initMemory, loadMemory } from './views/memory.js';
 import { bindTerm, closeTermOverlay } from './views/terminal.js';
+import { initBrowser } from './views/browser.js';
 import { initApps } from './views/apps.js';
 import { initAssistant } from './assistant.js';
 import { initLang, setLang, getLang, applyI18n } from './i18n.js';
@@ -161,6 +162,7 @@ function init(){
   }
   document.getElementById('btnRunning').onclick=()=>showRunning();
   bindTerm();
+  initBrowser();
   bindDock(); // 运行面板：宽屏默认打开，窄屏默认收起（见 rundock.js）
   initApps();
   initAssistant();  // 桌面助手：立绘 + 气泡 + 表情

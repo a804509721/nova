@@ -941,6 +941,28 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       return;
     }
 
+    // ===== 浏览器面板：内核 BrowserTool 画面直播（前端 1.5s 轮询这两个端点）=====
+    if (urlPath === '/api/browser/panel.json' && method === 'GET') {
+      const dir = projectResolve('.nova/browser');
+      let state = null;
+      let mtime = 0;
+      if (dir) {
+        try { state = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')); } catch { /* 还没开过浏览器 */ }
+        try { mtime = fs.statSync(path.join(dir, 'panel.jpg')).mtimeMs; } catch { /* 还没画面 */ }
+      }
+      json(res, 200, { ok: true, active: !!(state && state.active), url: (state && state.url) || '', title: (state && state.title) || '', action: (state && state.action) || '', mtime });
+      return;
+    }
+    if (urlPath === '/api/browser/panel.jpg' && method === 'GET') {
+      const img = projectResolve('.nova/browser/panel.jpg');
+      if (!img) { json(res, 403, { error: '路径越界' }); return; }
+      let buf;
+      try { buf = fs.readFileSync(img); } catch { json(res, 404, { error: '暂无画面' }); return; }
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'Content-Length': buf.length });
+      res.end(buf);
+      return;
+    }
+
     if (urlPath === '/api/files/write' && method === 'PUT') {
       const b = await readBody(req);
       const abs = projectResolve(b.path || '');

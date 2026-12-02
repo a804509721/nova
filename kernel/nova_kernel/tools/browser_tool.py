@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
 from typing import Any
@@ -34,6 +35,7 @@ IDLE_CLOSE_SECONDS = 180.0
 GOTO_TIMEOUT_MS = 30_000
 ACTION_TIMEOUT_MS = 10_000
 SNAPSHOT_MAX = 120
+PANEL_DIRNAME = os.path.join('.nova', 'browser')  # 面板直播文件（面板轮询它）
 
 # 在页面里给可交互元素打 [n] 引用号（data-nref），模型报 ref 我就能唯一定位。
 # 纯 DOM 遍历不引外部库；隐藏元素（无尺寸 / display:none 子树）直接跳过。
@@ -76,6 +78,7 @@ class BrowserTool(Tool):
     _console_buf: list[str] = []
     _idle_handle = None
     _last_used = 0.0
+    _panel_dir = None
 
     def name(self) -> str:
         return "browser"
@@ -197,6 +200,35 @@ class BrowserTool(Tool):
             pass
 
     @classmethod
+    async def _panel_capture(cls, workspace: str, action: str) -> None:
+        """面板直播：每次动作后把画面落成小 JPEG + 状态 JSON，Nova UI 的浏览器面板轮询它。
+        附加体验，任何失败都静默（绝不能因面板拖垮主流程）。"""
+        try:
+            page = cls._page
+            if page is None or page.is_closed():
+                return
+            d = os.path.join(workspace, PANEL_DIRNAME)
+            os.makedirs(d, exist_ok=True)
+            await page.screenshot(path=os.path.join(d, 'panel.jpg'), type='jpeg', quality=70, timeout=10_000)
+            state = {'active': True, 'url': page.url, 'title': await page.title(), 'action': action, 'ts': int(time.time())}
+            with open(os.path.join(d, 'state.json'), 'w', encoding='utf-8') as f:
+                json.dump(state, f, ensure_ascii=False)
+            cls._panel_dir = d
+        except Exception:  # noqa: BLE001
+            pass
+
+    @classmethod
+    def _panel_clear(cls) -> None:
+        """浏览器关闭时把面板置回空闲。"""
+        try:
+            d = cls._panel_dir
+            if d:
+                with open(os.path.join(d, 'state.json'), 'w', encoding='utf-8') as f:
+                    json.dump({'active': False, 'url': '', 'title': '', 'action': '', 'ts': int(time.time())}, f, ensure_ascii=False)
+        except Exception:  # noqa: BLE001
+            pass
+
+    @classmethod
     async def _shutdown(cls) -> None:
         try:
             if cls._browser is not None:
@@ -205,6 +237,7 @@ class BrowserTool(Tool):
             pass
         cls._browser = cls._context = cls._page = None
         cls._idle_handle = None
+        cls._panel_clear()
 
     # ── 定位 ─────────────────────────────────────────────────────────────
 
@@ -253,6 +286,7 @@ class BrowserTool(Tool):
                 out = self._act_console()
             elif action == "close":
                 await self._shutdown()
+                self._panel_clear()
                 out = "浏览器已关闭，内存已回收。"
             else:
                 return ToolResult(content=f"未知动作 {action!r}，可用：open/snapshot/click/fill/press/scroll/screenshot/console/close", is_error=True)
@@ -260,6 +294,9 @@ class BrowserTool(Tool):
             return ToolResult(content=f"browser {action} 失败：{e}", is_error=True)
         finally:
             self._touch()
+        # 动作成功后面板直播一张（open/click/fill/press/scroll/screenshot 六类都覆盖）
+        if action != "console":
+            await self._panel_capture((context or {}).get("workspace") or os.getcwd(), action)
         return ToolResult(content=out)
 
     # ── 各动作 ───────────────────────────────────────────────────────────

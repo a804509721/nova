@@ -610,6 +610,33 @@
 }
 .termdock.active { display: flex; }
 
+/* 浏览器面板：贴终端抽屉同款骨架，画面区是图片不是 xterm */
+.browserdock { height: var(--browser-h, 44%); }
+.browserdock .browserwrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  background: var(--surface-3);
+  overflow: hidden;
+  padding: var(--s2);
+}
+.browserdock .browserwrap img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--r2);
+  box-shadow: 0 8px 28px -18px rgba(0, 0, 0, .5);
+}
+.browser-empty {
+  color: var(--fg-3);
+  font-size: var(--t-13);
+  padding: var(--s4);
+  text-align: center;
+  max-width: 46ch;
+  line-height: 1.7;
+}
+
 /* 拖动热区：压在顶边上，往上 4px 往下 6px，鼠标不用对准 1px 线 */
 .termgrip {
   position: absolute;
