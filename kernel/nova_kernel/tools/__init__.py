@@ -31,6 +31,7 @@ from nova_kernel.tools.plan_tool import UpdatePlanTool
 from nova_kernel.tools.view_image_tool import ViewImageTool
 from nova_kernel.tools.screenshot_tool import ScreenshotTool
 from nova_kernel.tools.ui_action_tool import UIActionTool
+from nova_kernel.tools.browser_tool import BrowserTool
 from nova_kernel.tools.checkpoint_tools import CheckpointTool, RollbackTool
 from nova_kernel.tools.memory_tool import RememberTool
 from nova_kernel.tools.forget_tool import ForgetTool
@@ -66,6 +67,8 @@ __all__ = [
     # Desktop（截图 + 鼠标键盘）
     "ScreenshotTool",
     "UIActionTool",
+    # 内置浏览器（Playwright 无头 Chromium）
+    "BrowserTool",
     # 快照与回滚
     "CheckpointTool",
     "RollbackTool",

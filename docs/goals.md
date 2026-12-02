@@ -253,6 +253,7 @@
 | M2 | 主动监控：POST /api/notifications 推送端点 + nova-monitor.sh 每 5 分钟巡检（服务/端口/磁盘/内存/晨报） | 🟢 本轮落地（POST 链路实测 ok:true，监控 cron 已装 */5；微信晨报需在微信会话内配 cron，待陛下启用） |
 | M3 | 理解：画像注入已上线（core/profile.py 零 LLM 聚合 → prompt context 档；服务器真实记忆实测 6 条画像）；项目全景/节律层未做 | 🟡 核心已上线 |
 | M4 | 嘴：实测微信语音输入已自带转写（voice_item.text）；输出侧微信 API 只渲染文字（实测记录），网页 TTS 已有——语音回复 + 皮套口型并入 assistant 项目 | 🟡 本方案范围内收口 |
+| M5 | 手·加强：内置浏览器 BrowserTool（Playwright 无头 Chromium）——open/snapshot（[n] 引用号）/click/fill/scroll/screenshot/console；懒启动 + 闲置 180s 自关（3.6G 内存纪律）；JS 页面/登录态操作可用，CodeBuddy 式页面闭环 | 🟢 本轮落地（corepu-nova 装 playwright+chromium，E2E 实测） |
 
 ### M1 验收标准（行为级）
 - SIGKILL 后 60s 内端口 53988 自行恢复、首页 200（systemd Restart=always，RestartSec=5）

@@ -173,6 +173,7 @@ def _build_tool_registry() -> ToolRegistry:
         WebSearchTool,
         ScreenshotTool,
         UIActionTool,
+        BrowserTool,
         CheckpointTool,
         RollbackTool,
         RememberTool,
@@ -210,6 +211,7 @@ def _build_tool_registry() -> ToolRegistry:
         ViewImageTool,           # 看图
         ScreenshotTool,          # 截屏（GUI 任务的第一步）
         UIActionTool,            # 鼠标键盘窗口（截屏的"动"配对）
+        BrowserTool,             # 内置浏览器（JS 页面/登录态操作，snapshot 带 [n] 引用号）
         CheckpointTool,          # 快照
         RollbackTool,            # 回滚（默认只预览）
         RememberTool,            # 记住用户偏好（跨会话 USER.md）
