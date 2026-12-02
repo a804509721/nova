@@ -429,7 +429,14 @@ export function initModels(){
     state.currentModel='nova-kernel';
     renderModelSel();buildSheet();
     loadLastConv();
-  }).catch(()=>addErr('无法加载模型列表'));
+  }).catch(e=>{
+    // 模型表拉不到不该在输入框上方挂一个红叉：用户看到的是「页面坏了」，
+    // 其实只是执行器列表没取到。降级成选择器描个橙边 + 控制台可查；
+    // 会话列表照常加载（以前这条 catch 把首屏续会话也一起带没了）。
+    console.warn('[models] 列表加载失败', (e && e.message) || e);
+    if(els.modelSel){ els.modelSel.classList.add('sel-err'); els.modelSel.title='模型列表加载失败，点开可重试'; }
+    loadLastConv();
+  });
   els.modelSel.onclick=()=>{els.sheet.classList.add('show');buildSheet();};
   els.sheet.onclick=e=>{if(e.target.id==='sheet'||e.target.id==='sheetClose')els.sheet.classList.remove('show')};
   if(els.newConv)els.newConv.onclick=newConvDirect;

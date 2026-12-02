@@ -76,7 +76,12 @@ try {
   const bootstrap = [
     'import sys, runpy',
     `sys.path.insert(0, ${JSON.stringify(path.join(root, 'kernel'))})`,
-    'runpy.run_path(sys.argv[1], run_name="__main__")',
+    // 脚本路径从 argv 里摘掉再跑：unittest.main() 会把 sys.argv[1] 当成"要跑的测试名"，
+    // 而这里 argv[1] 是文件路径，于是它去 import 一个叫 kernel 的包，
+    // 整套测试 42 个文件全报 AttributeError: module '__main__' has no attribute 'kernel'。
+    // Windows 上必现（路径带反斜杠），Linux 只是碰巧没炸。
+    '_target = sys.argv[1]; sys.argv = sys.argv[:1]',
+    'runpy.run_path(_target, run_name="__main__")',
   ].join('; ');
 
   for (const file of files) {

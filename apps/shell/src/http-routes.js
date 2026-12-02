@@ -943,8 +943,8 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
 
     // ===== 浏览器面板：内核 BrowserTool 画面直播（前端 1.5s 轮询这两个端点）=====
     // 注意：内核写画面的 workspace 由 agent-service 的 pickCheckDir() 决定——
-    // 开了 NOVA_ALLOW_OUTSIDE_WORKSPACE 时是 config.rootDir（线上 = /home/ubuntu/nova），
-    // 否则是项目根；而 currentProjectRoot() 无项目时回落 defaultProject（/home/ubuntu/nova/workspace），
+    // 开了 NOVA_ALLOW_OUTSIDE_WORKSPACE 时是 config.rootDir（即仓库根），
+    // 否则是项目根；而 currentProjectRoot() 无项目时回落 defaultProject（仓库下的 workspace 目录），
     // 两者差一层 workspace/，曾导致面板永远读到旧图、显示"空闲"。这里用同一套逻辑算。
     const { pickCheckDir } = require('./completion-gate');
     const panelRoot = pickCheckDir({

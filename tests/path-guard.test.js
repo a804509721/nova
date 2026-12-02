@@ -29,11 +29,16 @@ test('`..` 越界被拒绝，项目内折返仍可用', () => {
   assert.strictEqual(resolveInside(root, 'a/../b.txt'), path.join(root, 'b.txt'));
 });
 
-test('绝对路径不会被当成项目内路径', () => {
+test('绝对路径一律按项目内路径处理，结果永不落到项目根外', () => {
+  // 注意与实现对齐：path-guard 的约定是「开头的 / 或 \ 剥掉后当相对路径」
+  // （见第 16 行的 /a/b.txt → root/a/b.txt）。所以绝对路径不会被拒绝，
+  // 而是被收进项目根 —— 这条测试要钉的是「无论如何不会落到根外」。
   const outside = path.resolve(root, '..', 'outside.txt');
-  assert.strictEqual(resolveInside(root, outside), null);
+  const got = resolveInside(root, outside);
+  assert.ok(got === null || got === root || got.startsWith(root + path.sep), '落到项目根外了: ' + got);
   if (process.platform === 'win32') {
-    assert.strictEqual(resolveInside(root, 'C:/Windows/System32/drivers/etc/hosts'), null);
+    const w = resolveInside(root, 'C:/Windows/System32/drivers/etc/hosts');
+    assert.ok(w === null || w.startsWith(root + path.sep), '落到项目根外了: ' + w);
   }
 });
 

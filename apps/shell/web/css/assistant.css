@@ -13,6 +13,16 @@
 }
 .na-root.na-dragging { user-select: none; }
 
+/* 立绘视觉上属于主内容区，不是视口浮层：右栏一展开就按右栏宽度让开，
+   否则打开运行面板后她正好站在计划/命令卡上（1440 宽下压掉小半张卡）。
+   让开之后她的落脚点落在输入区上方（单行输入时输入区约 123px 高），
+   所以要同时抬高 bottom，不然正好压住输入框右端的发送按钮。
+   用户手动拖过之后用内联 left/bottom 定位，这两条都被 inline 覆盖，不会被拽回。 */
+body.dock-open .na-root {
+  right: calc(var(--dock-w) + 22px);
+  bottom: 128px;
+}
+
 /* ---- 头像 + 待机动画 ---- */
 .na-avatar {
   pointer-events: auto;

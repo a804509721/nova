@@ -168,6 +168,8 @@ body.panel-hidden .convpanel { display: none; }
   transition: border-color var(--d1) var(--ease), background var(--d1) var(--ease);
 }
 .sel:hover { border-color: var(--line-strong); background: var(--surface); }
+/* 执行器列表拉取失败：只在选择器上描一道橙边，不在正文里挂红叉（见 conv.js initModels） */
+.sel.sel-err { border-color: color-mix(in srgb, var(--c-run) 55%, var(--line)); }
 /* 模型选择里的 "Agent" 分组标签在 264px 侧栏里纯属占宽，
    它把 "Nova 内核" 挤成 "Nova 内…"。隐藏实体，只留名字。 */
 .sel .sec { display: none; }
@@ -417,6 +419,15 @@ body.nx-resizing-y, body.nx-resizing-y * { cursor: row-resize !important; user-s
     transparent 100%);
   opacity: 1;
 }
+/* 顶栏图标分组：左边是会话列（侧栏/终端/运行），右边是浏览器这类「外部世界」的视图，
+   一根 1px 竖线分开。以前 4 个图标连成一排，看不出谁和谁是一类。 */
+.ch-sep {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 16px;
+  margin: 0 var(--s1);
+  background: var(--line-strong);
+}
 .nx-ch-title {
   font-size: var(--t-14);
   font-weight: 600;
@@ -500,28 +511,35 @@ body.nx-resizing-y, body.nx-resizing-y * { cursor: row-resize !important; user-s
   gap: var(--s2);
 }
 
-/* ── 断线横幅 ────────────────────────────────────────────────────────── */
+/* ── 断线提示：顶部 2px 呼吸条 ──────────────────────────────────────────
+   以前是一条居中的深色胶囊「已断开，重连中…」，和右上角状态点说的是同一件事，
+   两处文字互相抢注意力，还挡住顶栏标题。现在文字只留在状态点，这里只负责
+   「正在重连」的视觉脉冲，不占布局、不重复文案（读屏仍能读到原文）。 */
 .connbanner {
   position: fixed;
-  top: 10px;
-  left: 50%;
-  transform: translate(-50%, -140%);
+  top: 0;
+  left: 0;
+  right: 0;
   z-index: 200;
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  height: var(--h-sm);
-  padding: 0 var(--s3);
-  border-radius: var(--rf);
-  background: var(--ink);
-  color: var(--ink-inv);
-  font-size: var(--t-12);
-  font-weight: 500;
-  box-shadow: var(--sh-pop);
+  height: 2px;
+  padding: 0;
+  border-radius: 0;
+  background: var(--c-run, #c2740b);
+  font-size: 0;
+  color: transparent;
+  overflow: hidden;
+  transform: translateY(-2px);
   transition: transform var(--d2) var(--ease);
   pointer-events: none;
 }
-.connbanner.show { transform: translate(-50%, 0); }
+.connbanner.show {
+  transform: none;
+  animation: conn-pulse 1.4s ease-in-out infinite;
+}
+@keyframes conn-pulse {
+  0%, 100% { opacity: .35; }
+  50%      { opacity: 1; }
+}
 
 /* ── 遮罩 ────────────────────────────────────────────────────────────── */
 .nx-scrim {

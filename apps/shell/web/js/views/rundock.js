@@ -87,11 +87,35 @@ function prettyArgs(tool, raw) {
 /** 空态只留卡头：一块什么都没有的白板比没有面板更碍眼 */
 function markCards() {
   const plan = document.querySelector('.rd-card-plan');
-  if (plan) plan.classList.toggle('is-empty', !(_plan && _plan.length));
+  const planEmpty = !(_plan && _plan.length);
+  if (plan) plan.classList.toggle('is-empty', planEmpty);
   const cmd = document.querySelector('.rd-card-cmd');
-  if (cmd) cmd.classList.toggle('is-empty', _lines.length === 0 && _cards.length === 0);
+  const cmdEmpty = _lines.length === 0 && _cards.length === 0;
+  if (cmd) cmd.classList.toggle('is-empty', cmdEmpty);
   const diff = document.querySelector('.rd-card-diff');
-  if (diff) diff.classList.toggle('is-empty', _diffs.length === 0);
+  const diffEmpty = _diffs.length === 0;
+  if (diff) diff.classList.toggle('is-empty', diffEmpty);
+  markIdle(planEmpty && cmdEmpty && diffEmpty);
+}
+
+/** 三块全空：整列收成一条提示，别再摆三张 0 卡占满右栏 */
+function markIdle(allEmpty) {
+  // 类加在 .rdcol 上而不是 .rdscroll：改动卡落在 .rdscroll 外面（与它同级），
+  // 挂在 .rdscroll 上管不到它，三块全空时仍会露一张空卡头。
+  const col = document.getElementById('runDock');
+  const box = document.querySelector('.rdscroll');
+  if (!col) return;
+  col.classList.toggle('rd-idle', allEmpty);
+  const bar = document.querySelector('.rd-idle-bar');
+  if (allEmpty) {
+    if (bar) return;
+    const d = document.createElement('div');
+    d.className = 'rd-idle-bar';
+    d.innerHTML = '<b>本轮暂无计划、命令与改动</b><span>有进展会实时出现在这里</span>';
+    (box || col).prepend(d);
+  } else if (bar) {
+    bar.remove();
+  }
 }
 
 /* ---------------- 改动区 ---------------- */
@@ -165,6 +189,8 @@ export function setDockOpen(on) {
   // 正文列宽度变了：把视图滚回底部，避免看起来停在半空
   const msgs = el('msgs');
   if (msgs && on) msgs.scrollTop = msgs.scrollHeight;
+  // 立绘站在主内容区右下角：右栏一开一合，可站区域变窄变宽，通知她重算贴边位置
+  try { window.dispatchEvent(new CustomEvent('nova:dock', { detail: { open: !!on } })); } catch {}
 }
 
 export function toggleDock() { setDockOpen(!isDockOpen()); }

@@ -889,7 +889,30 @@ body.dock-open .rdcol { display: flex; }
 .rd-card-plan { --rc: var(--c-content); }
 .rd-card-cmd { --rc: var(--c-ext); }
 .rd-card-diff { --rc: var(--c-run); }
+/* 空态是提示，不是模块：数据为 0 的卡只留 38px 卡头，不再占正文高度。
+   改前三张 0 数据的卡各占 ~80px 正文，一屏 600px 的右栏有 350px 是白板。 */
 .rdcard.is-empty { opacity: .7; }
+.rdcard.is-empty .rdbody { display: none; }
+
+/* 三块全空：整列收成一条提示，右栏不再是一屏空卡片（markCards 给 .rdcol 加 .rd-idle） */
+.rdcol.rd-idle .rdcard { display: none; }
+.rd-idle-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--s3);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r4);
+  background: var(--surface);
+  color: var(--fg-3);
+  font-size: var(--t-12);
+  line-height: 1.45;
+}
+.rd-idle-bar b {
+  color: var(--fg-2);
+  font-weight: 500;
+}
+.rd-idle-bar span { font-size: var(--t-11); }
 .rdh {
   display: flex;
   align-items: center;

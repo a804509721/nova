@@ -616,6 +616,29 @@ function build(){
   try{ const p=JSON.parse(localStorage.getItem(POS_KEY)||'null'); if(p&&typeof p.x==='number'){ root.style.left=p.x+'px'; root.style.top=p.y+'px'; root.style.right='auto'; root.style.bottom='auto'; } }catch{}
   try{ const c=localStorage.getItem(CHATTER_KEY); if(c) chatter=c; }catch{}
   try{ const pn=localStorage.getItem(PERSONA_KEY); if(pn && PERSONAS[pn]) persona=pn; }catch{}
+
+  /* 右栏宽度（没开算 0）：立绘属于主内容区，贴边时要把这块让出去，
+     否则打开运行面板后她就贴在计划/命令卡上，看起来是页面错位。 */
+  const dockWidth = () => {
+    if (!document.body.classList.contains('dock-open')) return 0;
+    const d = document.querySelector('.dockhost');
+    return (d && d.getBoundingClientRect().width) || 0;
+  };
+  // 右栏开合时重新贴边：没手动拖过的交给 CSS 的 right 偏移，拖过的按新边界收回来
+  window.addEventListener('nova:dock', () => {
+    let p = null;
+    try { p = JSON.parse(localStorage.getItem(POS_KEY) || 'null'); } catch {}
+    if (!p || typeof p.x !== 'number') return;
+    const w = root.getBoundingClientRect().width || 150;
+    const limit = window.innerWidth - w - 18 - dockWidth();
+    if (p.x <= limit + 1) return;               // 已经在主内容区内，不动
+    const nx = Math.max(18, limit);
+    root.style.transition = 'left .28s cubic-bezier(.2,.8,.3,1)';
+    root.style.left = nx + 'px';
+    setTimeout(() => { if (root) root.style.transition = ''; }, 320);
+    try { localStorage.setItem(POS_KEY, JSON.stringify({ x: nx, y: p.y || 0 })); } catch {}
+  });
+
   avatar.addEventListener('pointerdown', e=>{
     if(e.button!==0 && e.pointerType==='mouse') return;
     dragging=true; moved=false; sx=e.clientX; sy=e.clientY;
@@ -667,7 +690,7 @@ function build(){
       // 松手贴边：就近吸附左右，别停在屏幕中间挡事
       const w=root.getBoundingClientRect().width||150;
       const curX=parseFloat(root.style.left)||0;
-      const snapX = curX + w/2 < window.innerWidth/2 ? 18 : Math.max(18, window.innerWidth - w - 18);
+      const snapX = curX + w/2 < window.innerWidth/2 ? 18 : Math.max(18, window.innerWidth - w - 18 - dockWidth());
       root.style.transition='left .28s cubic-bezier(.2,.8,.3,1)';
       root.style.left=snapX+'px';
       setTimeout(()=>{ if(root) root.style.transition=''; }, 320);
