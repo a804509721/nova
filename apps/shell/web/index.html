@@ -27,9 +27,10 @@
 window.NOVA_LOGIN_ON='__NOVA_LOGIN_ON__';
 // 令牌来源只有两处，**故意不读 URL 的 ?token=**：
 //   ① 本机访问时服务端注入的主令牌；② 登录/配对后写进 localStorage 的令牌。
-// 之前这里 `'__NOVA_TOKEN__' || searchParams.get('token')` 让 `/?token=xxx`
-// 直接拥有主令牌权限：拿着这条链接的人完全绕过邮箱验证码，而且 URL 会进
-// 浏览器历史、Referer、反代 access log。开登录就等于没开。已移除。
+// 之前这里直接取 URL 查询参数里的 token，让 /?token=xxx 拥有主令牌权限：
+// 拿着这条链接的人完全绕过邮箱验证码，而且 URL 会进浏览器历史、Referer、
+// 反代 access log。开登录就等于没开。已移除。
+// 注意：注释里不要写占位符字面量，服务端只替换第一处。只写代码里的那一处。
 (function(){
   var injected = '__NOVA_TOKEN__';
   var saved = '';
