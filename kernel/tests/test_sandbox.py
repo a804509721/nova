@@ -10,6 +10,7 @@ import asyncio
 import os
 import sys
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch as mock_patch
 
@@ -17,6 +18,26 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from nova_kernel.core import sandbox  # noqa: E402
 from nova_kernel.core.sandbox import SandboxMode, SandboxPolicy  # noqa: E402
+
+# 测试里的工作区路径：断言时用与 sandbox.resolve() 相同的 realpath 归一化，
+# Windows 上 "/tmp/ws" 会变成 "D:\tmp\ws"，写死 POSIX 字符串会假红。
+WORKSPACE_RAW = "/tmp/ws"
+WORKSPACE = os.path.realpath(WORKSPACE_RAW)
+
+
+@contextmanager
+def fake_bwrap():
+    """假装本机是 Linux 且装了 bwrap。
+
+    detect_backend() 按 sys.platform 分支：Windows/macOS 根本不问 which，
+    只 mock shutil.which 在 Windows 上永远装不出假后端，测试会假红。
+    需要"有后端"语义的用例统一走这里，断言保持不变。
+    """
+    with mock_patch.object(sys, "platform", "linux"), \
+         mock_patch.object(sandbox.shutil, "which",
+                           side_effect=lambda n: "/usr/bin/" + n if n in ("bwrap", "firejail") else None):
+        sandbox.detect_backend(refresh=True)
+        yield
 
 
 class _EnvMixin(unittest.TestCase):
@@ -97,10 +118,8 @@ class HonestDegradeTest(_EnvMixin):
 
 class BwrapArgvTest(_EnvMixin):
     def _policy(self, mode) -> SandboxPolicy:
-        with mock_patch.object(sandbox.shutil, "which",
-                               side_effect=lambda n: "/usr/bin/" + n):
-            sandbox.detect_backend(refresh=True)
-            p = sandbox.resolve(mode, workspace="/tmp/ws")
+        with fake_bwrap():
+            p = sandbox.resolve(mode, workspace=WORKSPACE_RAW)
         self.assertTrue(p.enforced)
         self.assertEqual(p.backend, "bwrap")
         return p
@@ -116,13 +135,11 @@ class BwrapArgvTest(_EnvMixin):
         argv = sandbox.build_wrapped_argv("touch a", self._policy("workspace-write"))
         self.assertIn("--bind", argv)
         i = argv.index("--bind")
-        self.assertEqual(argv[i + 1: i + 3], ["/tmp/ws", "/tmp/ws"])
+        self.assertEqual(argv[i + 1: i + 3], [WORKSPACE, WORKSPACE])
         self.assertNotIn("--unshare-net", argv, "工作区可写档不应顺手断网")
 
     def test_full_access不包装(self):
-        with mock_patch.object(sandbox.shutil, "which",
-                               side_effect=lambda n: "/usr/bin/" + n):
-            sandbox.detect_backend(refresh=True)
+        with fake_bwrap():
             p = sandbox.resolve("full-access", workspace="/tmp/ws")
         self.assertIsNone(sandbox.build_wrapped_argv("ls", p))
 
@@ -186,9 +203,7 @@ class ShellToolIntegrationTest(_EnvMixin):
 
     def test_背景进程在有后端时拒绝而非裸跑(self):
         os.environ["NOVA_SANDBOX_MODE"] = "workspace-write"
-        with mock_patch.object(sandbox.shutil, "which",
-                               side_effect=lambda n: "/usr/bin/" + n):
-            sandbox.detect_backend(refresh=True)
+        with fake_bwrap():
             p = self._run({"command": "sleep 1", "background": True},
                           {"workspace": os.getcwd()})
         self.assertTrue(p.is_error)

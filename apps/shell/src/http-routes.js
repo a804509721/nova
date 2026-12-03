@@ -14,7 +14,7 @@ const ckpt = require('./checkpoint-store');
 const { isResumeContinuing } = require('./restart-resume');
 const createOnboarding = require('./onboarding');
 const createAssistantChat = require('./assistant-chat');
-const createSmsAuth = require('./sms-auth');
+const createEmailAuth = require('./email-auth');
 
 module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, indexHtml, tts, nodes, llm, plugins, availability, pairing, artifacts, media, meetings, broadcast, crashGuard, logger, startedAt }) {
   const { readBody, qp, json, readJson, writeJson } = utils;
@@ -23,8 +23,8 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
   // Webhook 入口：外部系统推消息进会话（自带令牌，见 hooks.js 注释）
   const hooks = require('./hooks').createHooks({ config, store, models, agents, log: console.log });
   const assistantChat = createAssistantChat({ config, models, llm });
-  // 短信验证码登录：手机号写死，没配就不启用（publicConfig().enabled=false）
-  const smsAuth = createSmsAuth({ config, logger: console });
+  // 邮箱验证码登录：收件邮箱写死，没配就不启用（publicConfig().enabled=false）
+  const emailAuth = createEmailAuth({ config, logger: console });
   // 对外 LLM 网关（octopus 协议端点 /v1/chat/completions + /v1/messages）
   const createGatewayEndpoints = require('./gateway-endpoints');
   let gw = null;
@@ -295,21 +295,21 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       });
       return;
     }
-    // ===== 短信验证码登录（公开端点，必须在鉴权之前）=====
+    // ===== 邮箱验证码登录（公开端点，必须在鉴权之前）=====
     // 没令牌的人才需要登录，这三个端点若走统一鉴权就是死锁。
     // 前端拿 verify 返回的主令牌写 localStorage['nova.token']，之后 api.js 自动带上。
     if (urlPath === '/api/auth/config' && method === 'GET') {
-      json(res, 200, smsAuth.publicConfig());
+      json(res, 200, emailAuth.publicConfig());
       return;
     }
     if (urlPath === '/api/auth/send-code' && method === 'POST') {
-      const r = await smsAuth.sendCode();
+      const r = await emailAuth.sendCode();
       json(res, r.ok ? 200 : 429, r);
       return;
     }
     if (urlPath === '/api/auth/verify' && method === 'POST') {
       const b = await readBody(req);
-      const r = smsAuth.verify(b && b.code);
+      const r = emailAuth.verify(b && b.code);
       json(res, r.ok ? 200 : 400, r);
       return;
     }

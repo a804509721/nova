@@ -96,12 +96,12 @@
     <div><h1>Nova</h1><div class="sub">WORKSPACE ACCESS</div></div>
   </div>
 
-  <h2>短信验证码登录</h2>
+  <h2>邮箱验证码登录</h2>
   <p class="lead" id="lead">确认是你就好，验证码 5 分钟内有效。</p>
 
   <div class="field">
-    <label>手机号</label>
-    <input type="text" id="phone" readonly value="读取中…" autocomplete="tel">
+    <label>邮箱</label>
+    <input type="text" id="phone" readonly value="读取中…" autocomplete="email">
   </div>
   <div class="field">
     <label>验证码</label>
@@ -135,14 +135,14 @@ async function loadConfig() {
     if (!cfg.enabled) {
       phoneEl.value = '未启用';
       btnCode.disabled = btnLogin.disabled = true;
-      say('服务端未配置登录手机号，请联系管理员', 'err');
+      say('服务端未配置登录邮箱，请联系管理员', 'err');
       return;
     }
-    phoneEl.value = cfg.phoneMasked + '（已配置）';
-    if (!cfg.realSms) {
+    phoneEl.value = (cfg.emailMasked || cfg.phoneMasked) + '（已配置）';
+    if (!cfg.realMail) {
       const note = $('note');
       note.hidden = false;
-      note.innerHTML = '当前是 <code>console</code> 模式：验证码不会真的发短信，而是打到服务器日志里。<br>配置腾讯云 / 阿里云密钥并重启后自动切换为真短信。';
+      note.innerHTML = '当前是 <code>console</code> 模式：验证码不会真的发邮件，而是打到服务器日志里。<br>配好 SMTP（QQ / 163 / Gmail 授权码）并重启后自动切换为真邮件。';
       say('演示模式：去服务器日志找验证码', 'warn');
     }
   } catch (e) {
@@ -158,7 +158,7 @@ async function sendCode() {
     const r = await fetch('/api/auth/send-code', { method: 'POST' });
     const j = await r.json();
     if (!r.ok || !j.ok) { say(j.error || '发送失败', 'err'); btnCode.disabled = false; return; }
-    say('验证码已发送 · ' + (j.masked || ''), 'ok');
+    say('验证码已发往 ' + (j.masked || ''), 'ok');
     countdown = j.ttl || 60;
     btnCode.textContent = countdown + 's 后重发';
     timer = setInterval(() => {
