@@ -59,6 +59,13 @@ const config = {
   // 注入前端 __NOVA_TOKEN__ 模板标记；只在 loopback 请求时注入。
   authToken: authTokenFrom(DATA_DIR, process.env.NOVA_TOKEN),
 
+  // 短信验证码登录：手机号写死一个（个人用，不做用户表）。
+  // 没配 NOVA_LOGIN_PHONE 时整条登录链路关掉，登录页会提示"未启用"。
+  // NOVA_SMS_PROVIDER = tencent | aliyun | console（默认 console：验证码打日志，链路可跑通）。
+  // 各家密钥走 envSecrets（~/.hermes/.env）或 NOVA_* 环境变量，见 sms-auth.js。
+  loginPhone: process.env.NOVA_LOGIN_PHONE || '',
+  smsProvider: process.env.NOVA_SMS_PROVIDER || 'console',
+
   // 对外 LLM 网关：默认关闭。启用必须显式给 GATEWAY_ENABLED=1 + GATEWAY_TOKEN，
   // 且不与网页 token 共用，避免打开页面的人顺手拿到网关凭证。
   gatewayToken: process.env.GATEWAY_TOKEN || '',

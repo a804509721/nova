@@ -14,6 +14,7 @@ const ckpt = require('./checkpoint-store');
 const { isResumeContinuing } = require('./restart-resume');
 const createOnboarding = require('./onboarding');
 const createAssistantChat = require('./assistant-chat');
+const createSmsAuth = require('./sms-auth');
 
 module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, indexHtml, tts, nodes, llm, plugins, availability, pairing, artifacts, media, meetings, broadcast, crashGuard, logger, startedAt }) {
   const { readBody, qp, json, readJson, writeJson } = utils;
@@ -22,6 +23,8 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
   // Webhook 入口：外部系统推消息进会话（自带令牌，见 hooks.js 注释）
   const hooks = require('./hooks').createHooks({ config, store, models, agents, log: console.log });
   const assistantChat = createAssistantChat({ config, models, llm });
+  // 短信验证码登录：手机号写死，没配就不启用（publicConfig().enabled=false）
+  const smsAuth = createSmsAuth({ config, logger: console });
   // 对外 LLM 网关（octopus 协议端点 /v1/chat/completions + /v1/messages）
   const createGatewayEndpoints = require('./gateway-endpoints');
   let gw = null;
@@ -48,9 +51,10 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
   const STATIC_PREFIXES = ['/css/', '/js/', '/vendor/', '/uploads/', '/assets/'];
   // persona-plan.html 是纯静态计划页（无数据、无接口），同上。
   // catchup-plan.html 是「追赶与超越计划 · 人格优先」的静态版（带实测状态列），同上。
-  const PUBLIC_PAGES = new Set(['/', '/m.html', '/index.html', '/promo.html', '/report.html', '/preview.html', '/chat-layout.html', '/persona-plan.html', '/catchup-plan.html']);
+  const PUBLIC_PAGES = new Set(['/', '/login.html', '/m.html', '/index.html', '/promo.html', '/report.html', '/preview.html', '/chat-layout.html', '/persona-plan.html', '/catchup-plan.html']);
   // 手机端要能不加令牌访问的两个接口：领取配对码、以及配对页本身
-  const PUBLIC_API = new Set(['/api/pair/claim']);
+  // 登录端点也必须公开：没令牌的人才需要登录，加了鉴权就死锁了。
+  const PUBLIC_API = new Set(['/api/pair/claim', '/api/auth/config', '/api/auth/send-code', '/api/auth/verify']);
   function isPublicPath(p) {
     return PUBLIC_PAGES.has(p) || PUBLIC_API.has(p) || STATIC_PREFIXES.some(x => p.startsWith(x));
   }
@@ -291,6 +295,25 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       });
       return;
     }
+    // ===== 短信验证码登录（公开端点，必须在鉴权之前）=====
+    // 没令牌的人才需要登录，这三个端点若走统一鉴权就是死锁。
+    // 前端拿 verify 返回的主令牌写 localStorage['nova.token']，之后 api.js 自动带上。
+    if (urlPath === '/api/auth/config' && method === 'GET') {
+      json(res, 200, smsAuth.publicConfig());
+      return;
+    }
+    if (urlPath === '/api/auth/send-code' && method === 'POST') {
+      const r = await smsAuth.sendCode();
+      json(res, r.ok ? 200 : 429, r);
+      return;
+    }
+    if (urlPath === '/api/auth/verify' && method === 'POST') {
+      const b = await readBody(req);
+      const r = smsAuth.verify(b && b.code);
+      json(res, r.ok ? 200 : 400, r);
+      return;
+    }
+
     // 手机（无令牌）用代码换设备令牌；一次性
     if (urlPath === '/api/pair/claim' && method === 'POST' && pairing) {
       const b = await readBody(req);

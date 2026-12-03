@@ -23,7 +23,14 @@
 <script src="vendor/highlight.min.js?v=__NOVA_VER__"></script>
 <script src="vendor/marked.min.js?v=__NOVA_VER__"></script>
 <script src="vendor/xterm/xterm.min.js?v=__NOVA_VER__"></script>
-<script>window.NOVA_TOKEN='__NOVA_TOKEN__'||new URLSearchParams(location.search).get('token')||'';</script>
+<script>
+window.NOVA_TOKEN='__NOVA_TOKEN__'||new URLSearchParams(location.search).get('token')||'';
+// 远程访问且一个令牌都没有 → 去登录页。本机访问注入了主令牌，不受影响；
+// 手机端 URL 带 ?token= 或 localStorage 有配对令牌，也不受影响（配对链路不动）。
+if(!window.NOVA_TOKEN && !localStorage.getItem('nova.token') && location.pathname!=='/login.html'){
+  location.replace('/login.html');
+}
+</script>
 <script>window.NOVA_VER='__NOVA_VER__';</script>
 <script defer src="js/shell-enhance.js?v=__NOVA_VER__"></script>
 <script defer src="js/immersive.js?v=__NOVA_VER__"></script>
