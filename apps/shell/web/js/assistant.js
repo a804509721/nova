@@ -56,19 +56,23 @@ const VID_ACT = {
   kemusan:  { src:'/assets/assistant/kemusan.webp',  lines:['科目三，走一个～','手花、顶胯、蝴蝶步，齐活！','这段我练了好久。'], dance:true },
 };
 
-/* 切到新角色时，把动作素材路径整体指到 gray/ 下（文件名统一用动作名）。
-   GRAY_READY = 新角色已经做好的动作；没做的直接摘掉，避免点了没反应或闪空白。
-   科目三本来就是新角色素材，留在根目录，不参与重写。 */
+/* 角色素材隔离，两个形象不能混用：
+   - nova = 白发科幻装；动作素材散在根目录。kemusan 是灰运动服的，必须摘掉，
+     否则默认角色跳网红舞会抽到它，白发跳着跳着变成另一个人。
+   - gray = 灰运动服；动作素材统一在 gray/ 下，文件名 = 动作名。
+   GRAY_READY = 新角色已经做好的动作；没做的直接摘掉，避免点了没反应或闪空白。 */
 const GRAY_READY = new Set(['wave','think','happy','pat','angry','shy','fist','spin',
                             'stretch','doze','type','facepalm','dodge','smash']);
 if (charId === 'gray') {
   for (const k in VID_ACT) {
-    if (k === 'kemusan') continue;
+    if (k === 'kemusan') continue;   // 科目三本来就是灰角色的，留在根目录
     if (GRAY_READY.has(k)) VID_ACT[k].src = CHAR_ROOT + '/' + k + '.webp';
     else delete VID_ACT[k];
   }
-  // 手掌局部摆动是按旧立绘的手部坐标标定的，换人后关掉，免得动到奇怪的位置
-  if (VID_ACT.wave) VID_ACT.wave.hand = false;
+  // 手掌摆动层用的是 puppet_v2/wave_hand.webp（白发的手），gray 的 src 不含
+  // wave_pose，setBody 里的 isWave 判定自然为 false，不需要额外开关。
+} else {
+  delete VID_ACT.kemusan;
 }
 const POS_KEY = 'nova.assistant.pos';
 const CHATTER_KEY = 'nova.assistant.chatter';   // quiet | normal | chatty
@@ -619,15 +623,23 @@ function build(){
     if(imgEl) imgEl.style.visibility='hidden';
     return true;
   };
-  /* 皮套降级链：v2 六层(带肘) → v1 四层 → WebGL 形变 */
+  /* 皮套降级链：v2 六层(带肘) → v1 四层 → WebGL 形变。
+     v2/v1 的切片素材只有白发角色有，且 createPuppet 的 baseUrl 写死在各自模块里，
+     灰角色加载它们必然串成白发。所以灰角色直接走最底层：用 gray/rig_master.webp
+     做 WebGL 形变待机，动作仍走 gray/*.webp 视频（setBody 会临时隐藏皮套）。
+     rig_master 是 768×1785 瘦长构图，形变引擎按 UV 分区、不依赖固定长宽比，可用。 */
   const fallbackRig = () => import('./assistant_rig.js')
     .then(m=>m.createRig(rigCanvas, CHAR_ROOT + '/rig_master.webp')).then(mountRig);
-  const fallbackV1 = () => import('./assistant_puppet.js')
-    .then(m=>m.createPuppet(rigCanvas, '/assets/assistant/puppet'))
-    .then(p=>{ if(p && mountRig(p)) return true; return fallbackRig(); });
-  import('./assistant_puppet_v2.js').then(m=>m.createPuppet(rigCanvas))
-    .then(p=>{ if(p && p.layerCount===6 && mountRig(p)) return true; return fallbackV1(); })
-    .catch(e=>{ console.info('[nova] 皮套v2跳过，逐级降级:', e && e.message); return fallbackV1().catch(fallbackRig); });
+  if (charId === 'gray') {
+    fallbackRig().catch(e=>console.info('[nova] 灰角色形变层跳过:', e && e.message));
+  } else {
+    const fallbackV1 = () => import('./assistant_puppet.js')
+      .then(m=>m.createPuppet(rigCanvas, '/assets/assistant/puppet'))
+      .then(p=>{ if(p && mountRig(p)) return true; return fallbackRig(); });
+    import('./assistant_puppet_v2.js').then(m=>m.createPuppet(rigCanvas))
+      .then(p=>{ if(p && p.layerCount===6 && mountRig(p)) return true; return fallbackV1(); })
+      .catch(e=>{ console.info('[nova] 皮套v2跳过，逐级降级:', e && e.message); return fallbackV1().catch(fallbackRig); });
+  }
   /* 特效层：粒子覆盖（18 种），失败不影响视频动作 */
   /* 招手掌部摆动层：AI 抬臂 pose 的手掌绕腕关节摆，失败不影响其他动作 */
   import('./assistant_wave.js').then(m=>m.createWave(document.getElementById('naWave')))
@@ -1415,9 +1427,10 @@ export function initAssistant(){
     menu:openMenu,
     act:()=>{ const a=wPick(actsOf()); playAct(a.n,a.d); },
     actByName:(n,d)=>{ if(!VID_ACT[n]) return false; playAct(n, d||2200); return true; },
-    dance:(n,d)=>{ const ok=['molu','lanqiji','kemusan','pipa','shanshen','langzi','gouxiong','yaotou'];
-                   const name=ok.indexOf(n)>=0?n:'molu'; stopAct(); playAct(name,d||8000);
-                   if(window.__naFx) window.__naFx.play(name==='pipa'||ok.indexOf(n)>1?'petal':'note'); return true; },
+    dance:(n,d)=>{ const ok=['molu','lanqiji','kemusan','pipa','shanshen','langzi','gouxiong','yaotou'].filter(k=>VID_ACT[k]);
+                   const name=ok.indexOf(n)>=0?n:(ok[0]||''); if(!name) return false;
+                   stopAct(); playAct(name,d||8000);
+                   if(window.__naFx) window.__naFx.play(['pipa','shanshen','langzi','gouxiong','yaotou'].indexOf(name)>=0?'petal':'note'); return true; },
     chatter:setChatter,
     // 验收钩子：控制台 novaAssistant.run() / .runDone(1) 直接演一遍联动，不用真发消息
     run:onRunStart, runDone:onRunEnd,
