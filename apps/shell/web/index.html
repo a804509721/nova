@@ -193,11 +193,17 @@
         <span class="termico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.2 12h17.6M12 3a15.5 15.5 0 0 1 0 18M12 3a15.5 15.5 0 0 0 0 18"/></svg></span>
         <span class="termtitle">浏览器 · AI 正在操作</span>
         <span class="termstatus" id="browserStatus">空闲</span>
+        <button class="termbtn br-take" id="browserTake" type="button" title="我来操作这个页面（AI 会停下等你）">我来</button>
         <button class="termbtn" id="browserClose" title="关闭面板"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
       </div>
       <div class="browserwrap" id="browserWrap">
         <img id="browserShot" alt="浏览器画面" hidden>
         <div class="browser-empty" id="browserEmpty">AI 还没开浏览器——在对话里让它「打开某个网页」试试，这里会实时显示它看到的画面。</div>
+        <div class="br-hint" id="browserHint" hidden>你正在操作 · 点「交还」后 AI 接着跑</div>
+        <div class="br-inputbar" id="browserInputBar" hidden>
+          <input id="browserText" type="text" placeholder="点页面上的输入框后，在这里打字…" autocomplete="off" spellcheck="false">
+          <button type="button" id="browserEnter" title="在页面里按 Enter（提交表单）">↵</button>
+        </div>
       </div>
     </section>
     </div><!-- /chatstack -->

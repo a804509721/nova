@@ -689,5 +689,31 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
     return { clients: clients.size, alive, activeRuns, oldestIdleMin, idleEvictMin: Math.round(IDLE_MS / 60000) };
   }
 
-  return { run, stop, shutdown, binPath, stats };
+  /** 人工接管浏览器：挑最近活动的内核，直接 tools/call 调 browser，不走 LLM。
+      浏览器面板是附加体验，多会话时取「有活跃 run 的最近使用」那个，够用。 */
+  async function browserAct(args) {
+    let chosen = null;
+    let best = -1;
+    for (const c of clients.values()) {
+      if (!c.alive) continue;
+      const runs = c.activeRuns ? c.activeRuns.size : 0;
+      const score = runs * 1e12 + (c.lastUsed || c.createdAt || 0);
+      if (score > best) { best = score; chosen = c; }
+    }
+    if (!chosen) throw new Error('内核未运行——先在对话里让 AI 打开网页');
+    const res = await chosen.request('tools/call', {
+      name: 'browser',
+      arguments: Object.assign({}, args || {}, { manual: true }),
+    }, 20000);
+    if (res && res.error) throw new Error(res.error.message || '内核拒绝了该操作');
+    const r = res && res.result;
+    if (!r) throw new Error('内核没有返回结果');
+    if (r.isError) {
+      const text = (r.content || []).map(x => x && x.text || '').join(' ');
+      throw new Error(text.slice(0, 200) || '操作失败');
+    }
+    return r;
+  }
+
+  return { run, stop, shutdown, binPath, stats, browserAct };
 };

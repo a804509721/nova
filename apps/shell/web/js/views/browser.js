@@ -8,18 +8,21 @@
      避免给服务器添常驻负担；会话跑起来时才有浏览器动作。
    - 用户点地球图标 = 钉住（一直显示），点 × = 取消钉住并立刻缩回。 */
 
-import { getJSON } from '../api.js';
+import { getJSON, sendJSON } from '../api.js';
 
 let pollTimer = 0;
 let lastMtime = 0;
 let pinned = false;
 let dragState = null;
+let taken = false;      // 用户是否接管了 AI 的浏览器
+let actBusy = false;    // 手动动作串行，避免连点打乱顺序
 
 export function initBrowser() {
   const t = document.getElementById('btnBrowserToggle');
   if (t) t.onclick = toggleBrowserPanel;
   const c = document.getElementById('browserClose');
   if (c) c.onclick = closeBrowserPanel;
+  bindManual();
   const bar = document.querySelector('#viewBrowser .termbar');
   if (bar) {
     bar.addEventListener('pointerdown', onDragStart);
@@ -28,6 +31,8 @@ export function initBrowser() {
   }
   restoreGeom();
   initResize();
+  // 排障钩子：远程看面板时可远距离确认接管/请求状态，和 window.__novaUI 同一定位
+  if (typeof window !== 'undefined') window.__brState = () => ({ taken, actBusy, pinned });
   // 每 2 秒扫一眼：会话在跑就开轮询（浏览器动作只可能发生在跑的期间），
   // 没跑且没钉住就停轮询并让小窗自动缩回。
   setInterval(watchRunning, 2000);
@@ -66,6 +71,7 @@ function toggleBrowserPanel() {
 function closeBrowserPanel() {
   const v = document.getElementById('viewBrowser');
   pinned = false;
+  if (taken) { act({ action: 'release' }); setTaken(false); }   // 关面板等于交还，别留着门闩
   if (v) {
     v.classList.remove('pinned');
     v.classList.remove('active');
@@ -100,12 +106,14 @@ async function tick() {
       img.src = `/api/browser/panel.jpg?ts=${j.mtime}&token=${encodeURIComponent(window.NOVA_TOKEN || '')}`;
     }
     st.textContent = (j.title || j.url || '浏览中') + (j.action ? ` · ${j.action}` : '');
+    if (typeof j.manual === 'boolean' && j.manual !== taken) setTaken(j.manual);
   } else {
     if (!pinned) v.classList.remove('active'); // 浏览器关闭 → 缩回
     img.hidden = true;
     empty.hidden = false;
     lastMtime = 0;
     st.textContent = '空闲';
+    if (taken) setTaken(false);                // 浏览器都没了，别把 AI 锁在门外
   }
 }
 
@@ -195,4 +203,104 @@ function initResize() {
   });
   const img = document.getElementById('browserShot');
   if (img) img.addEventListener('dblclick', () => { v.classList.toggle('zoom'); });
+}
+
+/* ── 人工接管 ──────────────────────────────────────────────────────────
+   点画面 = 在内核那个页面点同一坐标；滚轮 = 页面滚动；输入条 = 键盘打字。
+   内核在 manual=true 时直通这些动作，AI 的动作被门闩挡到「交还」为止。 */
+function bindManual() {
+  const btn = document.getElementById('browserTake');
+  if (btn) btn.onclick = toggleTakeover;
+  const img = document.getElementById('browserShot');
+  if (img) {
+    img.addEventListener('click', onShotClick);
+    img.addEventListener('wheel', onShotWheel, { passive: false });
+  }
+  const txt = document.getElementById('browserText');
+  if (txt) txt.addEventListener('keydown', e => {
+    e.stopPropagation();                         // 别把 Esc 递给全屏、空格递给页面滚动
+    if (e.key === 'Enter') { e.preventDefault(); sendText(); }
+    if (e.key === 'Escape') { e.preventDefault(); if (taken) toggleTakeover(); }
+  });
+  const enter = document.getElementById('browserEnter');
+  if (enter) enter.onclick = () => act({ action: 'press', key: 'Enter' });
+}
+
+async function toggleTakeover() {
+  const next = !taken;
+  if (await act({ action: next ? 'takeover' : 'release' })) setTaken(next);
+}
+
+function setTaken(v) {
+  taken = v;
+  const dock = document.getElementById('viewBrowser');
+  const btn = document.getElementById('browserTake');
+  const hint = document.getElementById('browserHint');
+  const bar = document.getElementById('browserInputBar');
+  const img = document.getElementById('browserShot');
+  if (dock) dock.classList.toggle('taken', v);
+  if (btn) {
+    btn.textContent = v ? '交还' : '我来';
+    btn.title = v ? '交还给 AI 继续操作' : '我来操作这个页面（AI 会停下等你）';
+  }
+  if (hint) hint.hidden = !v;
+  if (bar) bar.hidden = !v;
+  if (img) img.classList.toggle('interactive', v);
+  if (v && txtEl()) txtEl().focus();
+}
+function txtEl() { return document.getElementById('browserText'); }
+
+function sendText() {
+  const txt = txtEl();
+  if (!txt) return;
+  const v = txt.value;
+  txt.value = '';
+  if (v) act({ action: 'type', text: v });
+}
+
+function onShotClick(e) {
+  if (!taken) return;
+  const xy = toPageXY(e);
+  if (xy) act({ action: 'click_xy', x: xy.x, y: xy.y });
+}
+function onShotWheel(e) {
+  if (!taken) return;
+  e.preventDefault();
+  const xy = toPageXY(e) || { x: 720, y: 450 };
+  if (e.deltaY) act({ action: 'wheel', x: xy.x, y: xy.y, dy: Math.round(e.deltaY) });
+}
+
+/* 截图是 1440×900 的视口，面板里 object-fit:contain 缩放且水平居中、顶部对齐。
+   把面板上的点击反算回页面坐标；点在 letterbox 留白区就忽略。 */
+function toPageXY(e) {
+  const img = document.getElementById('browserShot');
+  if (!img || img.hidden) return null;
+  const r = img.getBoundingClientRect();
+  const nw = img.naturalWidth || 1440, nh = img.naturalHeight || 900;
+  if (!r.width || !r.height) return null;
+  const scale = Math.min(r.width / nw, r.height / nh);
+  const offX = (r.width - nw * scale) / 2;
+  const x = (e.clientX - r.left - offX) / scale;
+  const y = (e.clientY - r.top) / scale;
+  if (x < 0 || x > nw || y < 0 || y > nh) return null;
+  return { x: Math.round(x), y: Math.round(y) };
+}
+
+async function act(body) {
+  if (actBusy) return false;
+  actBusy = true;
+  try {
+    const r = await sendJSON('/api/browser/act', 'POST', body);
+    if (!r.ok) throw new Error(r.error || '操作失败');
+    await tick();                                // 立刻刷画面，不等 1.5s 轮询
+    return true;
+  } catch (e) {
+    const st = document.getElementById('browserStatus');
+    if (st) {
+      st.textContent = '操作失败：' + ((e && e.message) || e);
+      st.classList.add('br-err');
+      setTimeout(() => st.classList.remove('br-err'), 2600);
+    }
+    return false;
+  } finally { actBusy = false; }
 }

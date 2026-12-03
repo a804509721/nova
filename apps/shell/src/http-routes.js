@@ -972,6 +972,19 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       res.end(buf);
       return;
     }
+    // 人工接管浏览器：前端把坐标/文字发来，直接调内核 browser 工具（manual=true 绕过 AI 门闩）
+    if (urlPath === '/api/browser/act' && method === 'POST') {
+      if (!agents || typeof agents.browserAct !== 'function') { json(res, 503, { error: '内核未就绪' }); return; }
+      let b;
+      try { b = await readBody(req); } catch (e) { json(res, 400, { error: '请求体解析失败: ' + e.message }); return; }
+      try {
+        const r = await agents.browserAct(b || {});
+        json(res, 200, { ok: true, result: r });
+      } catch (e) {
+        json(res, 502, { error: (e && e.message) || String(e) });
+      }
+      return;
+    }
 
     if (urlPath === '/api/files/write' && method === 'PUT') {
       const b = await readBody(req);

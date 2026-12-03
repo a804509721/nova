@@ -1286,6 +1286,7 @@ dpp = `【群聊寒暄】用户向大家问好。请以「${mc.name || mc.id}」
     stopTask, getRunning, isRunning, projectDiff, dispatchRun, registerAgent,
     checkExecutor, availability, firstAvailableAgent,
     kernelStats: () => { try { return novaKernel.stats ? novaKernel.stats() : null; } catch { return null; } },
+    browserAct: (args) => novaKernel.browserAct(args),
     approvalGrants: { list: readGrants, clear: () => writeGrants({ always: [], sessions: {} }), check: checkGrant },
   };
 };

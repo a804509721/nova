@@ -79,6 +79,26 @@ class BrowserTool(Tool):
     _idle_handle = None
     _last_used = 0.0
     _panel_dir = None
+    # 人工接管：用户在浏览器面板上点「我来操作」后，AI 的 browser 动作暂缓，
+    # 避免两边同时抢同一个 page（Playwright 的 page 不是并发安全的）。
+    _manual_mode = False
+    _ai_gate: asyncio.Event | None = None
+
+    @classmethod
+    def _gate(cls) -> asyncio.Event:
+        if cls._ai_gate is None:
+            cls._ai_gate = asyncio.Event()
+            cls._ai_gate.set()   # 默认放行 AI
+        return cls._ai_gate
+
+    @classmethod
+    async def _await_ai_slot(cls) -> bool:
+        """AI 动作进入前等人工交还。超时放回错误给模型，绝不无限挂住。"""
+        try:
+            await asyncio.wait_for(cls._gate().wait(), timeout=90)
+            return True
+        except asyncio.TimeoutError:
+            return False
 
     def name(self) -> str:
         return "browser"
@@ -216,7 +236,8 @@ class BrowserTool(Tool):
             d = os.path.join(workspace, PANEL_DIRNAME)
             os.makedirs(d, exist_ok=True)
             await page.screenshot(path=os.path.join(d, 'panel.jpg'), type='jpeg', quality=70, timeout=10_000)
-            state = {'active': True, 'url': page.url, 'title': await page.title(), 'action': action, 'ts': int(time.time())}
+            state = {'active': True, 'url': page.url, 'title': await page.title(),
+                     'action': action, 'manual': cls._manual_mode, 'ts': int(time.time())}
             with open(os.path.join(d, 'state.json'), 'w', encoding='utf-8') as f:
                 json.dump(state, f, ensure_ascii=False)
             cls._panel_dir = d
@@ -230,7 +251,7 @@ class BrowserTool(Tool):
             d = cls._panel_dir
             if d:
                 with open(os.path.join(d, 'state.json'), 'w', encoding='utf-8') as f:
-                    json.dump({'active': False, 'url': '', 'title': '', 'action': '', 'ts': int(time.time())}, f, ensure_ascii=False)
+                    json.dump({'active': False, 'url': '', 'title': '', 'action': '', 'manual': False, 'ts': int(time.time())}, f, ensure_ascii=False)
         except Exception:  # noqa: BLE001
             pass
 
@@ -243,6 +264,9 @@ class BrowserTool(Tool):
             pass
         cls._browser = cls._context = cls._page = None
         cls._idle_handle = None
+        # 浏览器关了就别再把 AI 锁在门外（用户没点交还可能正好赶上自动回收）
+        cls._manual_mode = False
+        cls._gate().set()
         cls._panel_clear()
 
     # ── 定位 ─────────────────────────────────────────────────────────────
@@ -256,9 +280,78 @@ class BrowserTool(Tool):
         sel = str(args.get("selector") or "").strip()
         return sel or None
 
+    # ── 人工接管（用户在浏览器面板上直接操作） ───────────────────────────
+
+    @classmethod
+    def _write_manual_state(cls) -> None:
+        """只更新面板状态里的 manual 字段，不重新截图（前端靠它同步接管态）。"""
+        try:
+            d = cls._panel_dir
+            if not d:
+                return
+            p = os.path.join(d, 'state.json')
+            with open(p, 'r', encoding='utf-8') as f:
+                s = json.load(f)
+            s['manual'] = cls._manual_mode
+            with open(p, 'w', encoding='utf-8') as f:
+                json.dump(s, f, ensure_ascii=False)
+        except Exception:  # noqa: BLE001 - 附加状态，失败不影响操作本身
+            pass
+
+    @classmethod
+    def _takeover(cls) -> str:
+        cls._manual_mode = True
+        cls._gate().clear()
+        cls._write_manual_state()
+        return "已接管浏览器：AI 的后续动作会等你交还。"
+
+    @classmethod
+    def _release(cls) -> str:
+        cls._manual_mode = False
+        cls._gate().set()
+        cls._write_manual_state()
+        return "已交还浏览器：AI 可以继续操作。"
+
+    @classmethod
+    async def _act_click_xy(cls, page, args) -> str:
+        x = float(args.get("x") or 0)
+        y = float(args.get("y") or 0)
+        if x < 0 or y < 0 or x > 1440 or y > 900:
+            return "坐标超出页面视口（0..1440 × 0..900），没点。"
+        await page.mouse.click(x, y)
+        return f"已点击页面坐标 ({x:.0f}, {y:.0f})。"
+
+    @classmethod
+    async def _act_type(cls, page, args) -> str:
+        text = str(args.get("text") or "")
+        if not text:
+            return "没有文字可输入。"
+        await page.keyboard.type(text, delay=8)
+        return f"已输入 {len(text)} 个字符。"
+
+    @classmethod
+    async def _act_wheel(cls, page, args) -> str:
+        x = float(args.get("x") if args.get("x") is not None else 720)
+        y = float(args.get("y") if args.get("y") is not None else 450)
+        dy = float(args.get("dy") or 0)
+        if not dy:
+            return "没有滚动距离。"
+        await page.mouse.move(x, y)
+        await page.mouse.wheel(0, dy)
+        return f"已滚动 {dy:+.0f}px。"
+
     # ── 主入口 ───────────────────────────────────────────────────────────
 
     async def execute(self, args: dict[str, Any], context: dict[str, Any]) -> ToolResult:
+        action = str(args.get("action") or "").strip().lower()
+        manual = bool(args.get("manual"))
+
+        # 接管/交还只切门闩，不碰浏览器：用户可能在浏览器已关掉之后才点交还。
+        if action == "takeover":
+            return ToolResult(content=type(self)._takeover())
+        if action == "release":
+            return ToolResult(content=type(self)._release())
+
         if _PW_IMPORT_ERROR is not None:
             return ToolResult(
                 content=("浏览器工具不可用：playwright 未安装。"
@@ -266,7 +359,13 @@ class BrowserTool(Tool):
                 is_error=True, metadata={"no_retry": True},
             )
 
-        action = str(args.get("action") or "").strip().lower()
+        # AI 的动作在人工接管期间排队等交还；人工自己的操作直通，不等自家的门闩。
+        if not manual and not await type(self)._await_ai_slot():
+            return ToolResult(
+                content="用户正在浏览器面板上亲自操作，等待 90 秒仍未交还，本步跳过。",
+                is_error=True, metadata={"no_retry": True},
+            )
+
         ctx_err: dict = {}
         await self._ensure(ctx_err)
         if ctx_err.get("msg"):
@@ -286,6 +385,12 @@ class BrowserTool(Tool):
                 out = await self._act_press(page, args)
             elif action == "scroll":
                 out = await self._act_scroll(page, args)
+            elif action == "click_xy":
+                out = await self._act_click_xy(page, args)
+            elif action == "type":
+                out = await self._act_type(page, args)
+            elif action == "wheel":
+                out = await self._act_wheel(page, args)
             elif action == "screenshot":
                 out = await self._act_screenshot(page, args, context or {})
             elif action == "console":
@@ -295,14 +400,15 @@ class BrowserTool(Tool):
                 self._panel_clear()
                 out = "浏览器已关闭，内存已回收。"
             else:
-                return ToolResult(content=f"未知动作 {action!r}，可用：open/snapshot/click/fill/press/scroll/screenshot/console/close", is_error=True)
+                return ToolResult(content=f"未知动作 {action!r}，可用：open/snapshot/click/fill/press/scroll/click_xy/type/wheel/screenshot/console/close", is_error=True)
         except Exception as e:  # noqa: BLE001 - 页面跳走/超时等，给模型可读的原因
             return ToolResult(content=f"browser {action} 失败：{e}", is_error=True)
         finally:
             self._touch()
-        # 动作成功后面板直播一张（open/click/fill/press/scroll/screenshot 六类都覆盖）
+        # 动作成功后面板直播一张（人工 click_xy/type/wheel 也走这条，用户立刻看到反馈）
         if action != "console":
-            await self._panel_capture((context or {}).get("workspace") or os.getcwd(), action)
+            label = ("人工·" + action) if manual else action
+            await self._panel_capture((context or {}).get("workspace") or os.getcwd(), label)
         return ToolResult(content=out)
 
     # ── 各动作 ───────────────────────────────────────────────────────────
