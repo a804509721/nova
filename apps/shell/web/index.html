@@ -24,10 +24,14 @@
 <script src="vendor/marked.min.js?v=__NOVA_VER__"></script>
 <script src="vendor/xterm/xterm.min.js?v=__NOVA_VER__"></script>
 <script>
+window.NOVA_LOGIN_ON='__NOVA_LOGIN_ON__';
 window.NOVA_TOKEN='__NOVA_TOKEN__'||new URLSearchParams(location.search).get('token')||'';
-// 远程访问且一个令牌都没有 → 去登录页。本机访问注入了主令牌，不受影响；
-// 手机端 URL 带 ?token= 或 localStorage 有配对令牌，也不受影响（配对链路不动）。
-if(!window.NOVA_TOKEN && !localStorage.getItem('nova.token') && location.pathname!=='/login.html'){
+// 远程访问且一个令牌都没有 → 去登录页。三个前提缺一不可：
+//   ① 服务端真配了登录手机号（__NOVA_LOGIN_ON__=1），没配时跳过去只会看到"未启用"，
+//      等于把远程用户锁在外面；
+//   ② 本机访问注入了主令牌，不跳；
+//   ③ 手机端 URL 带 ?token= 或 localStorage 有配对令牌，不跳（配对链路不动）。
+if(window.NOVA_LOGIN_ON==='1' && !window.NOVA_TOKEN && !localStorage.getItem('nova.token') && location.pathname!=='/login.html'){
   location.replace('/login.html');
 }
 </script>

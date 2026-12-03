@@ -99,6 +99,9 @@ function getIndexHtml(req) {
     buildVer = computeBuildVer();
     cachedIndexHtml = fs.readFileSync(config.webDir + '/index.html', 'utf8')
       .replace('__NOVA_TOKEN__', isLoopback(req) ? config.authToken : '')
+      // 只有真配了登录手机号才让首页跳登录页。没配时跳转会把远程用户
+      // 踢到"未启用"的页，等于把自己锁在外面。
+      .replace('__NOVA_LOGIN_ON__', config.loginPhone ? '1' : '0')
       .replace(/__NOVA_VER__/g, buildVer);
   } catch (e) {
     if (!cachedIndexHtml) console.log('[nova] 读取 index.html 失败:', e.message);
