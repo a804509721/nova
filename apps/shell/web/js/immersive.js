@@ -1,16 +1,17 @@
 /* ============================================================
-   全屏阅读（沉浸模式）
+   整体全屏
    ------------------------------------------------------------
-   浏览器全屏只是外壳，真正腾出空间的是 body.immersive 这套类：
-   侧栏、右栏、立绘、悬浮浏览器、顶栏工具一起收起，正文列 764 → 980。
-   退出有三条路：按钮、Esc、浏览器自己的退出全屏（fullscreenchange）。
+   要的是「整个界面铺满」，不是只留对话：侧栏、右栏、立绘、悬浮
+   浏览器、顶栏工具全部保留，只把外壳的 8px 边距和圆角去掉，
+   让 app 贴满视口。想单独收起助手/侧栏有各自的按钮，全屏不管。
+   退出三条路：按钮、Esc、浏览器自己的退出全屏（fullscreenchange）。
    ============================================================ */
 (function () {
   'use strict';
 
   const $ = (id) => document.getElementById(id);
-  const TIP_ON = '退出全屏阅读（Esc）';
-  const TIP_OFF = '全屏阅读（Ctrl+Shift+F）';
+  const TIP_ON = '退出全屏（Esc）';
+  const TIP_OFF = '整体全屏（Ctrl+Shift+F）';
 
   const isOn = () => document.body.classList.contains('immersive');
 
@@ -31,7 +32,7 @@
     try {
       if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
     } catch {
-      /* 不允许真全屏（iframe / 浏览器策略）就只做视觉沉浸，功能不受影响 */
+      /* 不允许真全屏（iframe / 浏览器策略）就只把外壳铺满，功能不受影响 */
     }
   }
 

@@ -16,6 +16,8 @@ let pinned = false;
 let dragState = null;
 let taken = false;      // 用户是否接管了 AI 的浏览器
 let actBusy = false;    // 手动动作串行，避免连点打乱顺序
+let actQueue = [];      // 连点排队而不是丢弃：快速点两下应该点两次
+let shotCheck = null;   // 点击后等新截图的定时器
 
 export function initBrowser() {
   const t = document.getElementById('btnBrowserToggle');
@@ -258,16 +260,43 @@ function sendText() {
   if (v) act({ action: 'type', text: v });
 }
 
-function onShotClick(e) {
-  if (!taken) return;
+/* 点画面就插手：没接管时先自动接管，再点这一下。
+   原实现要求先点标题栏「我来」再点画面，很多人第一下点了没反应就以为坏了。 */
+async function onShotClick(e) {
   const xy = toPageXY(e);
-  if (xy) act({ action: 'click_xy', x: xy.x, y: xy.y });
+  if (!xy) return;
+  if (!taken) {
+    if (!await act({ action: 'takeover' })) return;
+    setTaken(true);
+  }
+  clickMark(xy.x, xy.y);                        // 立刻给反馈，不等截图
+  act({ action: 'click_xy', x: xy.x, y: xy.y });
 }
-function onShotWheel(e) {
-  if (!taken) return;
+async function onShotWheel(e) {
+  const xy = toPageXY(e);
+  if (!xy) return;
   e.preventDefault();
-  const xy = toPageXY(e) || { x: 720, y: 450 };
+  if (!taken) {
+    if (!await act({ action: 'takeover' })) return;
+    setTaken(true);
+  }
   if (e.deltaY) act({ action: 'wheel', x: xy.x, y: xy.y, dy: Math.round(e.deltaY) });
+}
+
+/* 点击落点画一个圈：截图回传要 1~2 秒，没这个圈用户根本不知道点没点上。 */
+function clickMark(pageX, pageY) {
+  const img = document.getElementById('browserShot');
+  if (!img) return;
+  const r = img.getBoundingClientRect();
+  const nw = img.naturalWidth || 1440, nh = img.naturalHeight || 900;
+  const scale = Math.min(r.width / nw, r.height / nh);
+  const offX = (r.width - nw * scale) / 2;
+  const dot = document.createElement('span');
+  dot.className = 'br-clickmark';
+  dot.style.left = Math.round(img.offsetLeft + offX + pageX * scale) + 'px';
+  dot.style.top = Math.round(img.offsetTop + pageY * scale) + 'px';
+  img.parentElement.appendChild(dot);
+  setTimeout(() => dot.remove(), 700);
 }
 
 /* 截图是 1440×900 的视口，面板里 object-fit:contain 缩放且水平居中、顶部对齐。
@@ -287,20 +316,68 @@ function toPageXY(e) {
 }
 
 async function act(body) {
-  if (actBusy) return false;
+  actQueue.push(body);                           // 连点排队，第二下不会被第一下吞掉
+  if (actBusy) return true;
   actBusy = true;
-  try {
-    const r = await sendJSON('/api/browser/act', 'POST', body);
-    if (!r.ok) throw new Error(r.error || '操作失败');
-    await tick();                                // 立刻刷画面，不等 1.5s 轮询
-    return true;
-  } catch (e) {
-    const st = document.getElementById('browserStatus');
-    if (st) {
-      st.textContent = '操作失败：' + ((e && e.message) || e);
-      st.classList.add('br-err');
-      setTimeout(() => st.classList.remove('br-err'), 2600);
+  let ok = true;
+  while (actQueue.length) {
+    const b = actQueue.shift();
+    try {
+      const r = await sendJSON('/api/browser/act', 'POST', b);
+      if (!r.ok) throw new Error(r.error || '操作失败');
+      if (b.action === 'takeover' || b.action === 'release') await tick();
+      else await waitFresh();                    // 动作有画面变化：盯到新截图再返回
+    } catch (e) {
+      ok = false;
+      const st = document.getElementById('browserStatus');
+      if (st) {
+        st.textContent = '操作失败：' + ((e && e.message) || e);
+        st.classList.add('br-err');
+        setTimeout(() => st.classList.remove('br-err'), 2600);
+      }
     }
-    return false;
-  } finally { actBusy = false; }
+  }
+  actBusy = false;
+  return ok;
+}
+
+/* 动作发出去后截图要等内核写完。原实现立刻 tick 拿到的还是旧图，
+   看着就像"点了没反应"。这里盯 mtime 变化，最多等 3 秒，拿到新图就换。 */
+function waitFresh() {
+  if (shotCheck) clearTimeout(shotCheck);
+  const before = lastMtime;
+  return new Promise(resolve => {
+    let n = 0;
+    const step = async () => {
+      let j = null;
+      try { j = await getJSON('/api/browser/panel.json'); } catch {}
+      if (j && j.active && j.mtime && j.mtime !== before) {
+        applyPanel(j);
+        shotCheck = null;
+        resolve(true);
+        return;
+      }
+      if (++n >= 12) {                           // 3 秒还没新图就算了，别卡住队列
+        shotCheck = null;
+        resolve(false);
+        return;
+      }
+      shotCheck = setTimeout(step, 250);
+    };
+    shotCheck = setTimeout(step, 250);
+  });
+}
+
+function applyPanel(j) {
+  const img = document.getElementById('browserShot');
+  const st = document.getElementById('browserStatus');
+  const v = document.getElementById('viewBrowser');
+  if (!img || !st || !v) return;
+  lastMtime = j.mtime;
+  img.src = `/api/browser/panel.jpg?ts=${j.mtime}&token=${encodeURIComponent(window.NOVA_TOKEN || '')}`;
+  img.hidden = false;
+  const empty = document.getElementById('browserEmpty');
+  if (empty) empty.hidden = true;
+  st.textContent = (j.title || j.url || '浏览中') + (j.action ? ` · ${j.action}` : '');
+  if (typeof j.manual === 'boolean' && j.manual !== taken) setTaken(j.manual);
 }

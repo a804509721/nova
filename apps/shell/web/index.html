@@ -27,6 +27,7 @@
 <script>window.NOVA_VER='__NOVA_VER__';</script>
 <script defer src="js/shell-enhance.js?v=__NOVA_VER__"></script>
 <script defer src="js/immersive.js?v=__NOVA_VER__"></script>
+<script defer src="js/assistant-toggle.js?v=__NOVA_VER__"></script>
 <script defer src="js/resize.js?v=__NOVA_VER__"></script>
 </head>
 <body>
@@ -125,7 +126,10 @@
         <select id="chModel" class="ch-model" title="当前会话的执行器"></select>
         <div class="flexsp"></div>
         <div class="status"><span class="dot" id="dot"></span><span id="stat">连接中</span></div>
-        <!-- 全屏 / 沉浸阅读：收起侧栏、右栏、立绘与工具按钮，正文列放宽（js/immersive.js） -->
+        <button class="iconbtn" id="btnAssistantToggle" type="button" title="隐藏桌面助手" aria-label="隐藏桌面助手" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3.2"/><path class="eye-off" d="M3 21 21 3"/></svg>
+        </button>
+        <!-- 全屏：整壳贴满视口，所有面板保留（js/immersive.js） -->
         <button class="iconbtn" id="btnImmersive" type="button" title="全屏阅读（Ctrl+Shift+F）" aria-label="全屏阅读" aria-pressed="false">
           <svg class="ic-in" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M16 21h3a2 2 0 0 0 2-2v-3M8 21H5a2 2 0 0 1-2-2v-3"/></svg>
           <svg class="ic-out" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h3a2 2 0 0 0 2-2V3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M21 16h-3a2 2 0 0 0-2 2v3"/></svg>

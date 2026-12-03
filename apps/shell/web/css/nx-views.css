@@ -1695,36 +1695,25 @@ body.ins-open .nx-inspector { display: flex; }
 }
 
 /* ════════════════════════════════════════════════════════════════════════════
-   17. 全屏阅读（body.immersive，由 js/immersive.js 控制）
+   17. 整体全屏（body.immersive，由 js/immersive.js 控制）
    ------------------------------------------------------------------------
-   只在「看正文」时用：侧栏、右栏、立绘、悬浮浏览器、顶栏工具一起收起，
-   正文列 764 → 980，外壳贴满视口。退出按钮与连接状态必须留着，
-   否则用户进去以后找不到出口、也不知道是不是断线了。
+   整壳贴满视口，所有面板保留。侧栏 / 右栏 / 助手 / 浏览器各有自己的开关，
+   全屏不替用户决定收起什么——用户要的是「整个界面全弄」，不是只留对话。
+   退出按钮与连接状态必须留着，否则进去以后找不到出口、也不知道是否断线。
    ═══════════════════════════════════════════════════════════════════════════ */
 body.immersive { --col-w: 980px; }
 
 body.immersive .app {
+  width: 100vw;
   height: 100dvh;
   margin: 0;
   border: 0;
   border-radius: 0;
 }
 
-body.immersive .convpanel,
-body.immersive .sidegrip,
-body.immersive .dockhost,
-body.immersive .browserdock,
-body.immersive .nxreplay-fab,
-body.immersive .na-root { display: none !important; }
-
-/* 空态的四宫格是 620px 死宽，沉浸态下正文列已经 980，卡片不跟着放宽反而更空 */
+/* 空态四宫格是 620px 死宽，全屏后正文列更宽，卡片跟着放宽才不空 */
 body.immersive .nx-es-grid { max-width: 880px; }
 body.immersive .nx-es-sub { max-width: 62ch; }
-
-body.immersive .chathead { padding-left: var(--s5); }
-body.immersive .chathead .iconbtn:not(#btnImmersive),
-body.immersive .chathead .ch-sep,
-body.immersive .chathead .ch-model { display: none; }
 
 /* 图标：平时是「四角向外」，沉浸时换成「四角向内」 */
 #btnImmersive .ic-out { display: none; }
@@ -1796,3 +1785,27 @@ body.immersive #btnImmersive .ic-out { display: block; }
   cursor: pointer;
 }
 .termstatus.br-err { color: var(--c-err, #ef4444); }
+
+/* 点击落点：截图回传前的即时反馈，0.7s 后自己消失 */
+.br-clickmark {
+  position: absolute;
+  z-index: 3;
+  width: 18px; height: 18px;
+  margin: -9px 0 0 -9px;
+  border: 2px solid var(--c-warn, #f59e0b);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.35), 0 0 8px color-mix(in srgb, var(--c-warn, #f59e0b) 60%, transparent);
+  pointer-events: none;
+  animation: brClick 700ms ease-out forwards;
+}
+@keyframes brClick {
+  0%   { transform: scale(.4); opacity: 1; }
+  70%  { transform: scale(1.15); opacity: .85; }
+  100% { transform: scale(1.5); opacity: 0; }
+}
+
+/* 桌面助手隐藏：顶栏眼睛按钮切 body.assistant-hidden（js/assistant-toggle.js） */
+body.assistant-hidden .na-root { display: none !important; }
+#btnAssistantToggle[aria-pressed="true"] { color: var(--fg-3); }
+#btnAssistantToggle .eye-off { display: none; }
+#btnAssistantToggle[aria-pressed="true"] .eye-off { display: block; }
