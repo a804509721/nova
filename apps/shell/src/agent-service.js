@@ -831,8 +831,11 @@ function startRun(ws, modelCfg, prompt, convId, images, opts) {
           shellCalls,
           prevTurnHadChanges,
         });
-        // ===== 成本真值校验（step 3/4，缺口 4）：模型报了钱但网关没真值 → 提示不采信 =====
-        // 不判失败：这是话术层幻觉，不该让整个 run 挂掉。只在正文后追加一条系统说明。
+        // ===== 成本真值校验：模型报了钱但网关没真值 → 只记事件，不污染正文 =====
+        // 以前这里往正文追加「系统提示：本轮网关未提供成本真值…」，效果是负的：
+        // 模型本来就在每轮末尾报金额，再叠一条免责，等于一条回复加了两段废话；
+        // 而且追加发生在流式之后，把最后一句话劈成两截（用户看到的"断句奇怪"）。
+        // 金额不该出现在对话正文里——用量/成本由 UI 角标展示，这里只给观测层留事件。
         try {
           if (/[¥$]\s?\d+(\.\d+)?/.test(full)) {
             const costEvents = require('./event-bus').query({ types: ['usage'], since: trace.startedAt - 1000 }) || [];
@@ -841,11 +844,12 @@ function startRun(ws, modelCfg, prompt, convId, images, opts) {
               return (d.costSource === 'gateway' || d.costSource === 'real') && Number(d.costCny) > 0;
             });
             if (!gatewayReal) {
-              const costNote = '\n\n> 系统提示：本轮网关未提供成本真值，以上金额由模型自行表述，不作为计费依据。';
-              full += costNote;
-              liveText += costNote;
-              console.log('[agent] 成本幻觉拦截：模型报了金额但无网关真值，已追加提示');
-              try { emitRun('cost.unverified', convId, { runId, model: modelCfg.id }); } catch {}
+              console.log('[agent] 成本幻觉拦截：模型报了金额但无网关真值（不追加正文，只记事件）');
+              try {
+                emitRun('cost.unverified', convId, {
+                  runId, model: modelCfg.id, quoted: (full.match(/[¥$]\s?\d+(\.\d+)?/) || [''])[0],
+                });
+              } catch {}
             }
           }
         } catch (e) { console.warn('[cost] 校验失败:', e.message); }
