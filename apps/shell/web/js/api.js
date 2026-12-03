@@ -16,9 +16,31 @@ function authHeaders(extra) {
   return h;
 }
 
+/* 令牌失效兜底。
+ * 场景：服务端换了主令牌 / 设备被吊销后，浏览器 localStorage 里还留着旧令牌。
+ * 结果就是能进页面，但每个 /api/* 都 401，各视图把异常吞掉 → 只剩空壳白屏，
+ * 页面自己没有任何自救手段（用户只能手动清缓存）。这里统一收口：
+ * 清掉旧令牌，回登录页重新验一次。
+ * 只在开了登录（NOVA_LOGIN_ON=1）时才跳，否则未开登录的部署会被锁死。 */
+let kicked = false;
+function onAuthFail() {
+  if (kicked) return;
+  kicked = true;
+  window.NOVA_TOKEN = '';
+  try { localStorage.removeItem('nova.token'); } catch (e) {}
+  if (window.NOVA_LOGIN_ON === '1' && location.pathname !== '/login.html') {
+    location.replace('/login.html');
+  }
+}
+
+function httpError(r, url) {
+  if (r.status === 401) onAuthFail();
+  return new Error('HTTP ' + r.status + ' ' + url);
+}
+
 export async function getJSON(url) {
   const r = await fetch(url, { headers: authHeaders() });
-  if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + url);
+  if (!r.ok) throw httpError(r, url);
   return r.json();
 }
 
@@ -27,13 +49,13 @@ export async function sendJSON(url, method, body) {
   if (body !== undefined) opt.body = JSON.stringify(body);
   if (method && method !== 'POST') opt.method = method;
   const r = await fetch(url, opt);
-  if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + url);
+  if (!r.ok) throw httpError(r, url);
   return r.json();
 }
 
 async function del(url) {
   const r = await fetch(url, { method: 'DELETE', headers: authHeaders() });
-  if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + url);
+  if (!r.ok) throw httpError(r, url);
   return r;
 }
 
