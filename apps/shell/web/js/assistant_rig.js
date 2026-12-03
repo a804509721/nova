@@ -29,6 +29,7 @@ uniform float uSway;
 uniform float uBounce;
 uniform float uHair;
 uniform float uTime;
+uniform vec2 uFitScale;   // 纹理宽高比 → 画布的 contain 缩放；默认 (1,1) 保持老母版行为
 varying vec2 vUV;
 
 float band(float v, float a, float b, float c, float d){
@@ -74,6 +75,11 @@ void main(){
 
   // ---- 发梢摆动：两侧头发左右摆，越往下摆幅越大 ----
   p.x += uHair * 0.048 * hair * (0.35 + 0.65*uv.y);
+
+  // ---- 宽高比适配：网格是 0..1 铺满画布的，瘦长母版必须按 contain 缩回原始比例，
+  //      否则 768×1785 的图被拉到画布的 0.75 宽高比 → 横向胖 1.7 倍。
+  //      绕脚底中心缩放，保证人物立足点不动。 ----
+  p = (p - vec2(0.5, 0.98)) * uFitScale + vec2(0.5, 0.98);
 
   gl_Position = vec4(p.x*2.0-1.0, 1.0-p.y*2.0, 0.0, 1.0);
   vUV = uv;
@@ -167,7 +173,7 @@ export async function createRig(canvas, imgSrc, opt={}){
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, grid.idx, gl.STATIC_DRAW);
 
   const U = {};
-  for(const k of ['uBreathe','uNod','uTilt','uSway','uBounce','uHair','uTime','uTex'])
+  for(const k of ['uBreathe','uNod','uTilt','uSway','uBounce','uHair','uTime','uTex','uFitScale'])
     U[k] = gl.getUniformLocation(prog, k);
 
   // 纹理（等加载完再 render，否则画空白）
@@ -187,6 +193,15 @@ export async function createRig(canvas, imgSrc, opt={}){
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      // contain 适配：把母版宽高比映射到画布宽高比，只缩不拉。
+      // 白发 768×1024≈0.75 对画布 176×240≈0.733 → 系数≈0.98，肉眼无变化；
+      // 灰衣 768×1785≈0.43 → 横向缩到 ≈0.59，不再胖一圈。
+      const canvasAspect = canvas.clientWidth && canvas.clientHeight
+        ? canvas.clientWidth / canvas.clientHeight : 176 / 240;
+      const texAspect = img.naturalWidth / img.naturalHeight;
+      const fitX = Math.min(1, texAspect / canvasAspect);
+      const fitY = Math.min(1, canvasAspect / texAspect);
+      gl.uniform2f(U.uFitScale, fitX, fitY);
       resolve(true);
     };
     img.onerror = ()=>reject(new Error('纹理加载失败: ' + imgSrc));
@@ -204,6 +219,7 @@ export async function createRig(canvas, imgSrc, opt={}){
   const base = {}, pulse = {}, decay = {}, t0 = {};
   for(const n of NAMES){ base[n]=0; pulse[n]=0; decay[n]=400; t0[n]=0; }
   let breathAuto = true;   // 自动呼吸（待机时常开）
+  const autoHair = opt.autoHair !== false;   // 白发两侧垂肩长发才摆；马尾角色关掉，免得摆到肩膀上
   let running = true, raf = 0, visible = true;
 
   function val(n, now){
@@ -228,7 +244,7 @@ export async function createRig(canvas, imgSrc, opt={}){
       gl.uniform1f(U.uTilt,   val('tilt',now));
       gl.uniform1f(U.uSway,   val('sway',now));
       gl.uniform1f(U.uBounce, val('bounce',now));
-      gl.uniform1f(U.uHair,   val('hair',now) || (0.25*Math.sin(t*0.9)));
+      gl.uniform1f(U.uHair,   autoHair ? (val('hair',now) || (0.25*Math.sin(t*0.9))) : 0);
       gl.uniform1f(U.uTime,   t);
       gl.drawElements(gl.TRIANGLES, grid.idx.length, gl.UNSIGNED_SHORT, 0);
     }

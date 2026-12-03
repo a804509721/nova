@@ -628,10 +628,12 @@ function build(){
      灰角色加载它们必然串成白发。所以灰角色直接走最底层：用 gray/rig_master.webp
      做 WebGL 形变待机，动作仍走 gray/*.webp 视频（setBody 会临时隐藏皮套）。
      rig_master 是 768×1785 瘦长构图，形变引擎按 UV 分区、不依赖固定长宽比，可用。 */
-  const fallbackRig = () => import('./assistant_rig.js')
-    .then(m=>m.createRig(rigCanvas, CHAR_ROOT + '/rig_master.webp')).then(mountRig);
+  const fallbackRig = (opt) => import('./assistant_rig.js')
+    .then(m=>m.createRig(rigCanvas, CHAR_ROOT + '/rig_master.webp', opt)).then(mountRig);
   if (charId === 'gray') {
-    fallbackRig().catch(e=>console.info('[nova] 灰角色形变层跳过:', e && e.message));
+    // 灰角色是马尾 + 768×1785 瘦长母版：关掉按白发两侧长发标定的发摆，
+    // 并按母版真实宽高比 contain 显示（引擎内 uFitScale 自动算）。
+    fallbackRig({ autoHair:false }).catch(e=>console.info('[nova] 灰角色形变层跳过:', e && e.message));
   } else {
     const fallbackV1 = () => import('./assistant_puppet.js')
       .then(m=>m.createPuppet(rigCanvas, '/assets/assistant/puppet'))
