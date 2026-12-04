@@ -305,10 +305,13 @@ S5 LSP 符号查询 → S6 命令风险分级 → S7 规则索引可检索 → S
 3. 一阶段验收前不开下一阶段；4. 笔记 ≤300 行，只写「怎么做的/为什么/差在哪」。
 
 ### 断点（每轮醒来先看这里）
-- 当前阶段：**S2 会话与规则装配**（S1 ✅ 2026-12-04）
-- 下一步具体动作：读 `jarvis_agent/session_manager.py`（1472 行），只回答计划文件
-  「五」里的三个问题，写进 `docs/jarvis-notes/02-session-rules.md`
-- 已完成：S1 → `docs/jarvis-notes/01-agent-loop.md`
+- 当前阶段：**S3 下一阶段待定（先补 S2 尾巴：TASK 层自动开合）**（S1 ✅ S2 ✅ 均 2026-12-04）
+- 下一步具体动作：在 `agent_loop.run()` 里接 `state.begin_task/end_task`，
+  让 `Scope.TASK` 跟着一轮任务自动开合；再接 `begin_turn/end_turn` 到每轮边界。
+  改完在 `tests/test_session_state.py` 旁补一条「run 结束 TASK 层已清」的联动测试。
+- 已完成：S1 → `docs/jarvis-notes/01-agent-loop.md`；S2 → `docs/jarvis-notes/02-session-rules.md`
+  （jarvis 是「主快照 + 4 辅助文件」按文件名分区、留 10 份数量裁剪、无 TTL；
+  分层能力已进 nova kernel：`core/session_state.py` + `core/session.py` 接线，18/18 测试过）
   （jarvis 用 `AgentStatus` 3 态 + `LoopAction` 3 值分层：语义归枚举、技术归 if；
   nova 缺「我在等你」状态、缺 SKIP_TURN、压缩是撞了才补）
 - kernel 待做（S1 结论，按优先级）：A 收敛裸 break 成 `LoopAction` >

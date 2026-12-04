@@ -18,6 +18,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from nova_kernel.core.session_state import SessionState
+
 import aiosqlite
 
 from nova_kernel.core.interfaces import Message, Role, SessionStore, ToolCall
@@ -425,6 +427,9 @@ class SessionManager:
     def __init__(self, store: SQLiteSessionStore):
         self.store = store
         self.current_session_id: str | None = None
+        # 会话运行状态（单轮/任务/长期三层）。落盘走 metadata["session_state"]，
+        # turn 层永不出库；见 core/session_state.py。
+        self.state = SessionState()
 
     async def create(self, metadata: dict | None = None) -> str:
         """Create a new session."""
@@ -437,14 +442,20 @@ class SessionManager:
         """Save current session."""
         if not self.current_session_id:
             self.current_session_id = await self.create()
-        await self.store.save(self.current_session_id, messages, metadata or {})
+        meta = dict(metadata or {})
+        snap = self.state.snapshot()
+        if snap:
+            meta["session_state"] = snap
+        await self.store.save(self.current_session_id, messages, meta)
 
     async def resume(self, session_id: str) -> list[Message] | None:
         """Resume a previous session."""
         result = await self.store.load(session_id)
         if result:
             self.current_session_id = session_id
-            return result[0]
+            messages, metadata = result[0], (result[1] or {})
+            self.state.restore(metadata.get("session_state"))
+            return messages
         return None
 
     async def list_recent(self, limit: int = 20) -> list[dict]:

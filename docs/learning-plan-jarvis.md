@@ -35,7 +35,7 @@
 | # | 阶段 | 读什么（行数） | 落进 kernel 的改动 | 验收标准 | 状态 |
 |---|---|---|---|---|---|
 | S1 | 主循环测绘 | `jarvis_agent/run_loop.py`(908) `jarvis_agent/__init__.py`(2629) | 画出流水线图 + 差异清单 | ✅ 笔记 `docs/jarvis-notes/01-agent-loop.md`，差异 6 条 | 已完成 2026-12-04 |
-| S2 | 会话与规则装配 | `session_manager.py`(1472) `rules_manager.py`(1193) | 会话状态分层（临时/任务/长期），规则按任务类型装配 | 单元测试覆盖分层迁移 | 未开始 |
+| S2 | 会话与规则装配 | `session_manager.py`(1472) `rules_manager.py`(1193) | 会话状态分层（临时/任务/长期），规则按任务类型装配 | 单元测试覆盖分层迁移 | ✅ 2026-12-04（笔记 `docs/jarvis-notes/02-session-rules.md`；分层已进 kernel，见下） |
 | S3 | 记忆检索升级 | `memory_organizer.py`(726) `smart_retrieval.py`(663) | 检索从 2-gram 命中改成排序（时效+命中率+层级），补 G1 的"取" | 检索质量对 20 条真实提问的命中率对比表 | 未开始 |
 | S4 | 改前算影响面 | `code_analyzer/impact_analyzer.py`(859) `context_manager.py`(650) | 改文件前自动算引用面 + 相关测试，输出给模型 | 对 kernel 自身跑一次，报出真实影响文件 | 未开始 |
 | S5 | 符号级查询 | `jarvis_lsp/daemon.py`(1432) `server_manager.py`(554) | 接 pyright LSP：定义/引用查询，替代 grep 猜 | 同一问题 grep 与 LSP 结果对比，LSP 更准的用例 ≥3 | 未开始 |
@@ -80,6 +80,19 @@ A 引入 `LoopAction` 三值收敛裸 break > C 压缩前置（接 G2）> B 补 
 状态 > D 工具调用失败自动修。
 
 ---
+
+### S2 交付（2026-12-04）
+
+- **会话状态分层已进 kernel**：`core/session_state.py`，三层 `Scope.TURN/TASK/DURABLE`，
+  近层覆盖远层；`promote()`、`end_task(promote={...})` 显式升降层；`begin_turn/end_turn`
+  强制清空单轮态且 **snapshot 永不落盘 TURN**；`prune()` + per-scope 条数上限两条淘汰线。
+- **接进持久化**：`core/session.py` 的 `SessionManager.state`，`save()` 并入
+  `metadata["session_state"]`，`resume()` 恢复。冒烟实测 TASK/DURABLE 往返成功、TURN 回来是 None。
+- **测试**：`kernel/tests/test_session_state.py` 18/18 通过（零依赖，`.venv/bin/python` 直跑）。
+- **规则装配**：核对结论——nova 早已对齐（`agent_loop.py:1135` 调
+  `select_rules_for_task(..., max_rules=3)`，无 provider 回退关键词），无需改动。
+- **留尾**：`Scope.TASK` 尚无 `agent_loop.run()` 里的自动 begin/end，需手动开合；
+  自动化留给后续，别当已完成。
 
 ## 五、下一阶段（S2）的第一次具体动作（已定，不要重新想）
 
