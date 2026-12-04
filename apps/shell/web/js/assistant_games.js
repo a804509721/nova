@@ -202,6 +202,9 @@ export function createGames(opt){
   function play(name, dur){
     const g=GAMES[name];
     if(!g) return false;
+    // 人偶隐藏时不演玩法：道具卡/睡觉 zzz 都挂在 body 上，CSS 虽已盖住，
+    // 再新建只会堆 DOM 和定时器，显示回来一起冒出来。
+    if(document.body.classList.contains('assistant-hidden')) return false;
     clearProp();   // 切换玩法先清掉上一个的道具浮层，避免残留
     try{ g(dur); }catch(e){ console.info('[nova] 玩法 '+name+' 出错:',e&&e.message); return false; }
     return true;

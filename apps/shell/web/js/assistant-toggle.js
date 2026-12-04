@@ -18,6 +18,13 @@
   function apply() {
     const off = hidden();
     document.body.classList.toggle('assistant-hidden', off);
+    if (off) {
+      // 人偶本体之外的特效层都直接挂在 body 上，CSS 只能盖住视觉，
+      // 这里顺手清掉现存层，避免定时器跑完前一直占着 DOM。
+      document.querySelectorAll('.na-smash-layer,.na-fake-cursor,.na-ink,.na-painter,.na-prop,.na-zzz')
+        .forEach(el => el.remove());
+      document.body.classList.remove('na-quake', 'na-slow', 'na-stealing');
+    }
     const btn = $('btnAssistantToggle');
     if (btn) {
       btn.title = off ? '显示桌面助手' : '隐藏桌面助手';

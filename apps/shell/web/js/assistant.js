@@ -237,9 +237,14 @@ function sayOf(kind){
   const a = (p.say && p.say[kind]) || [];
   return a.length ? pick(a) : '';
 }
+// 人偶被顶栏眼睛按钮隐藏时，别再新建特效层/跑动作：CSS 虽然已经盖住视觉，
+// 但 DOM 和定时器仍在堆，显示回来会一次性冒出来一堆残留特效。
+function assistantHidden(){
+  return document.body.classList.contains('assistant-hidden');
+}
 function canIdle(){
   // runOn：Nova 在对话里真干活的时候，别在她旁边伸懒腰打瞌睡——那是两套动作在抢注意力
-  return !!root && !chatGhost && !busy && !menuOpen && !runOn && !root.classList.contains('na-away');
+  return !!root && !assistantHidden() && !chatGhost && !busy && !menuOpen && !runOn && !root.classList.contains('na-away');
 }
 /* 素材加载状态：requested=已发起请求，ready=已确认可渲染
    两个分开是因为「发起请求」不等于「能立刻显示」——首帧还没下载完就切 src，
@@ -893,7 +898,7 @@ function shatter(el){
 }
 
 function doSmash(){
-  if(smashBusy || !root) return;
+  if(smashBusy || !root || assistantHidden()) return;
   const t=pickSmashTarget();
   if(!t){ speak('这儿没东西可砸…'); return; }
   smashBusy=true;
@@ -910,7 +915,7 @@ let stealBusy=false, fakeCursor=null;
 const cursorAt={ x: Math.round(innerWidth*0.62), y: Math.round(innerHeight*0.5) };
 
 function doSteal(){
-  if(stealBusy || !root) return;
+  if(stealBusy || !root || assistantHidden()) return;
   stealBusy=true;
   const el=document.createElement('div');
   el.className='na-fake-cursor';
@@ -1096,7 +1101,7 @@ function clearGhost(){
 
 /* 落墨：每动一下就在笔尖喷两颗墨点，画完随层清掉（数量有上限，防 DOM 堆积） */
 function spawnInk(x,y,n){
-  if(!chatGhost) return;
+  if(!chatGhost || assistantHidden()) return;
   if(!inkLayer || !inkLayer.isConnected){
     inkLayer=document.createElement('div');
     inkLayer.className='na-ink';
@@ -1152,7 +1157,7 @@ function onDrawTip(ev){
 function drawEnter(ev){
   const detail=(ev&&ev.detail)||{};
   const msg=detail.msg, box=detail.box;
-  if(!msg || !msg.isConnected || !root) return;
+  if(!msg || !msg.isConnected || !root || assistantHidden()) return;
   clearGhost();
 
   // 本体所在位置 = 起飞点（先让她从右下角"跑"过去，有连续感）

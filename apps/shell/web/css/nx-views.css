@@ -1804,8 +1804,17 @@ body.immersive #btnImmersive .ic-out { display: block; }
   100% { transform: scale(1.5); opacity: 0; }
 }
 
-/* 桌面助手隐藏：顶栏眼睛按钮切 body.assistant-hidden（js/assistant-toggle.js） */
-body.assistant-hidden .na-root { display: none !important; }
+/* 桌面助手隐藏：顶栏眼睛按钮切 body.assistant-hidden（js/assistant-toggle.js）
+   人偶本体在 .na-root，但一堆特效层是直接挂在 body 上的（碎裂/假光标/墨点/
+   替身画家/游戏道具/睡觉 zzz），只藏 .na-root 会让这些特效在人偶隐藏后继续演。
+   这里按精确 class 全盖住；JS 侧另有一道闸阻止隐藏时再新建。 */
+body.assistant-hidden .na-root,
+body.assistant-hidden .na-smash-layer,
+body.assistant-hidden .na-fake-cursor,
+body.assistant-hidden .na-ink,
+body.assistant-hidden .na-painter,
+body.assistant-hidden .na-prop,
+body.assistant-hidden .na-zzz { display: none !important; }
 #btnAssistantToggle[aria-pressed="true"] { color: var(--fg-3); }
 #btnAssistantToggle .eye-off { display: none; }
 #btnAssistantToggle[aria-pressed="true"] .eye-off { display: block; }
