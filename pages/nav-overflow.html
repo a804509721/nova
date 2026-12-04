@@ -61,12 +61,13 @@
   .nav-edge{display:none}
   .nav-edge b{color:#fff;font-weight:600}
   .top-spacer{flex:none;width:0}
-  .searchbtn{
+  .searchbtn{display:none !important}
+  .searchbtn-old{
     display:flex;align-items:center;gap:7px;height:30px;padding:0 10px;border-radius:3px;flex:none;
     border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.08);color:rgba(255,255,255,.9);font-size:12px;
   }
-  .searchbtn:hover{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.5);color:#fff}
-  .searchbtn kbd{font:11px/1 inherit;padding:2px 4px;border-radius:2px;background:rgba(255,255,255,.16);color:#fff;border:0}
+  .searchbtn-old:hover{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.5);color:#fff}
+  .searchbtn-old kbd{font:11px/1 inherit;padding:2px 4px;border-radius:2px;background:rgba(255,255,255,.16);color:#fff;border:0}
   .icon-btn{width:30px;height:30px;border-radius:3px;display:grid;place-items:center;color:rgba(255,255,255,.88);position:relative;margin-left:6px}
   .icon-btn:hover{background:rgba(255,255,255,.14);color:#fff}
   .icon-btn .dot{position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;background:#ff5a4e;border:1.5px solid var(--brand)}
@@ -266,10 +267,6 @@
       </button>
     </div>
     <div class="nav-edge" id="navEdge"></div>
-    <button class="searchbtn" id="openCmdk">
-      <svg class="i" style="width:15px;height:15px"><use href="#i-search"/></svg>
-      <span>搜索页面 / 功能</span><kbd>Ctrl K</kbd>
-    </button>
     <button class="icon-btn" title="通知"><svg class="i"><use href="#i-bell"/></svg><span class="dot"></span></button>
     <div class="avatar" title="赵敏 · 科技部">赵</div>
   </header>
@@ -309,7 +306,7 @@
   <div class="sub">一级导航横向铺开，超出 10 个收进「更多」</div>
   <div class="it"><span class="n">1</span><div><b>常显 10 个，看得见</b><p>一级菜单没有藏起来，前 10 个直接铺在顶部，一眼扫到；当前所在模块高亮带下划线。</p></div></div>
   <div class="it"><span class="n">2</span><div><b>「更多」带数字，悬浮展开</b><p>剩下 2 个收进「更多」，角标显示 2。鼠标移上去立刻展开两列，模块 + 页面一次看全，不用再点一层。</p></div></div>
-  <div class="it"><span class="n">3</span><div><b>只吃 52px 高度</b><p>导航条横着走，横向不占位。一级项只做切换、不弹任何菜单，模块里的页面用下方页签切，Ctrl K 可直达。</p></div></div>
+  <div class="it"><span class="n">3</span><div><b>只吃 52px 高度</b><p>导航条横着走，横向不占位。一级项只做切换、不弹任何菜单，模块里的页面用下方页签切。</p></div></div>
   <div class="stat"><span>模块 <b>12</b></span><span>常显 <b>10</b></span><span>更多 <b>2</b></span><span>导航高 <b>52px</b></span></div>
 </div>
 
@@ -434,7 +431,7 @@ function moreHTML(){
         ${p}<svg class="i arw" style="width:14px;height:14px"><use href="#i-arrow"/></svg></button>`).join('')}
     </div>`;
   }).join('') + `</div>
-  <div class="mega-foot">这 ${rest.length} 个模块不常驻顶部，鼠标悬浮「更多」即可展开 · 也可用 Ctrl K 直接搜</div>`;
+  <div class="mega-foot">这 ${rest.length} 个模块不常驻顶部，鼠标悬浮「更多」即可展开</div>`;
 }
 
 let dropTimer = null;
@@ -565,14 +562,12 @@ function markSel(){
   items.forEach((b,i)=>b.classList.toggle('sel',i===state.ksel));
   if(items[state.ksel]) items[state.ksel].scrollIntoView({block:'nearest'});
 }
-$('#openCmdk').onclick = openCmdk;
 $('#kq').addEventListener('input', e=>paint(e.target.value));
 $('#cmdk').onclick = e=>{ if(e.target.id==='cmdk') closeCmdk(); };
 
 /* ---------- 键盘 ---------- */
 addEventListener('keydown', e=>{
   const k = e.key.toLowerCase();
-  if((e.ctrlKey||e.metaKey) && k==='k'){ e.preventDefault(); state.cmdOpen?closeCmdk():openCmdk(); return; }
   if(e.key==='Escape'){
     if(state.cmdOpen) return closeCmdk();
     if(state.dropFor!==null) return closeDrop();
@@ -601,7 +596,6 @@ const P = new URLSearchParams(location.search);
 const qs = P.get('open');
 if(P.has('d')){ const di=+P.get('d'); if(DOMAINS[di]) go(di, +(P.get('p')||0)); }
 if(qs === 'more') setTimeout(openMore, 120);
-if(qs === 'cmd') setTimeout(openCmdk, 120);
 if(qs === 'note') setTimeout(()=>$('#note').classList.add('on'), 120);
 </script>
 </body>
