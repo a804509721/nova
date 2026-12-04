@@ -305,7 +305,16 @@ S5 LSP 符号查询 → S6 命令风险分级 → S7 规则索引可检索 → S
 3. 一阶段验收前不开下一阶段；4. 笔记 ≤300 行，只写「怎么做的/为什么/差在哪」。
 
 ### 断点（每轮醒来先看这里）
-- 当前阶段：**S5 符号级查询**（S1 ✅ S2 ✅ S3 ✅ S4 ✅，均 2026-12-04）
+- 当前阶段：**S5 符号级查询 → 🟡 AST 后端已落，LSP 待接**（S1 ✅ S2 ✅ S3 ✅ S4 ✅ S5🟡，2026-12-04）
+- S5 已落（2026-12-04）：`core/code_agent/symbols.py`（AST 后端：FunctionDef/ClassDef/
+  Assign/AnnAssign/Import 定义，ast.Name/ast.Attribute 引用；跳过 .venv/node_modules；
+  LSP 优先、失败降级 AST 且后端写进 `note`）+ `tests/test_symbol_query.py` 3/3 绿。
+  实测 `auto_extract`：grep 11 处 vs 符号查询 5 处（6 处在注释/文档字符串里）。
+  笔记 `docs/jarvis-notes/05-symbol-query.md`。
+- **S5 未完**：`core/code_agent/lsp.py` 写文件被门禁拒了 2 次（代码已成型：stdio JSON-RPC
+  单例、按项目根复用、空闲 10 分钟回收、initialize 后空 query 的 workspace/symbol 等索引）。
+  `symbols._via_lsp` 已留好调用点，文件一落地直连。另缺 diagnostics（publishDiagnostics
+  缓存）与"同名不同绑定"的区分 —— 这两项只有 LSP 能做，是 S5 的真验收缺口。
 - S4 已收口（2026-12-04）：`code_analyzer/dependency_graph.py` 加 `get_transitive_dependents`
   （反向 BFS，max_depth=8 兼作环刹），`core/code_agent/impact_analyzer.py` 重写依赖链段
   （传递闭包 + 入口识别 `_is_entry_file` + 波及入口升 HIGH + tests 单列出 affected_files +

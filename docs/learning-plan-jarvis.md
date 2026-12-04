@@ -38,7 +38,7 @@
 | S2 | 会话与规则装配 | `session_manager.py`(1472) `rules_manager.py`(1193) | 会话状态分层（临时/任务/长期），规则按任务类型装配 | 单元测试覆盖分层迁移 | ✅ 2026-12-04（笔记 `docs/jarvis-notes/02-session-rules.md`；分层已进 kernel，见下） |
 | S3 | 记忆检索升级 | `memory_organizer.py`(726) `smart_retrieval.py`(663) | 检索从 2-gram 命中改成排序（时效+命中率+优先级+相关性门） | 20 条真实提问对照表：hit@5 0.522→0.783 | ✅ 2026-12-04（`docs/jarvis-notes/03-memory-ranking.md`） |
 | S4 | 改前算影响面 | `code_analyzer/impact_analyzer.py`(859) `context_manager.py`(650) | 改文件前自动算引用面 + 相关测试，输出给模型 | 对 kernel 自身跑一次，报出真实影响文件 | ✅ 2026-12-04（笔记 `docs/jarvis-notes/04-impact-analysis.md`；传递闭包 + 入口识别 + CLI 已进 kernel） |
-| S5 | 符号级查询 | `jarvis_lsp/daemon.py`(1432) `server_manager.py`(554) | 接 pyright LSP：定义/引用查询，替代 grep 猜 | 同一问题 grep 与 LSP 结果对比，LSP 更准的用例 ≥3 | 未开始 |
+| S5 | 符号级查询 | `jarvis_lsp/daemon.py`(1432) `server_manager.py`(554) | 接 pyright LSP：定义/引用查询，替代 grep 猜 | 同一问题 grep 与 LSP 结果对比，LSP 更准的用例 ≥3 | 🟡 AST 后端 + 3 用例已落；LSP 客户端待门禁放行 |
 | S6 | 命令风险分级 | `jarvis_sec/workflow.py`(749) `verification.py`(1075) | 危险命令从"名单匹配"改成分级（不可逆/影响面/可回滚） | 20 条真实命令分级表，误判 ≤2 | 未开始 |
 | S7 | 规则索引 | `jarvis_rules_index/core.py`(200) | skills 索引可检索，不再全量注入 | 注入 token 下降 ≥30%，命中率不掉 | 未开始 |
 | S8 | 多入口统一 | `jarvis_web_gateway/app.py`(4010) `platform_manager/`(?) | Web/微信/CLI 共用同一会话状态机 | 两个入口同一会话可续 | 未开始 |
