@@ -60,7 +60,7 @@
     height:44px;flex:none;display:flex;align-items:center;gap:2px;padding:0 12px;
     background:#fff;border-bottom:1px solid var(--line);position:relative;z-index:35;
   }
-  .navlist{display:flex;align-items:center;gap:2px;min-width:0;flex:1}
+  .navlist{display:flex;align-items:center;gap:2px;min-width:0;flex:1;overflow:hidden}
   .navitem{
     position:relative;height:32px;padding:0 12px;border-radius:8px;font-size:14px;color:#48596d;
     display:flex;align-items:center;gap:6px;white-space:nowrap;flex:none;transition:background .12s,color .12s;
@@ -78,7 +78,7 @@
   .navitem.on .cnt{background:#dfeaff;color:var(--pri2)}
 
   .more{
-    margin-left:2px;display:none;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:8px;
+    margin-left:8px;display:none;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:8px;
     font-size:14px;color:#48596d;flex:none;
   }
   .more.show{display:flex}
@@ -254,12 +254,13 @@
   </header>
 
   <nav class="navbar">
-    <div class="navlist" id="navlist"></div>
-    <button class="more" id="moreBtn">
-      更多
-      <span class="num" id="moreNum">2</span>
-      <svg class="i chev"><use href="#i-chev"/></svg>
-    </button>
+    <div class="navlist" id="navlist">
+      <button class="more" id="moreBtn">
+        更多
+        <span class="num" id="moreNum">2</span>
+        <svg class="i chev"><use href="#i-chev"/></svg>
+      </button>
+    </div>
     <div class="nav-edge" id="navEdge"></div>
   </nav>
 
@@ -376,10 +377,10 @@ const $ = s => document.querySelector(s);
 
 /* ---------- 一级导航：渲染 + 溢出计算 ---------- */
 function buildNav(){
-  $('#navlist').innerHTML = DOMAINS.map((d,i)=>
+  $('#moreBtn').insertAdjacentHTML('beforebegin', DOMAINS.map((d,i)=>
     `<button class="navitem ${i===state.d?'on':''}" data-d="${i}">
        ${d.name}<span class="cnt">${d.pages.length}</span>
-     </button>`).join('');
+     </button>`).join(''));
   $('#navlist').querySelectorAll('.navitem').forEach(b=>{
     const i = +b.dataset.d;
     b.onclick = ()=> go(i, 0);
@@ -392,17 +393,19 @@ function buildNav(){
 
 /* 按可用宽度决定常显几个（上限 MAX_VISIBLE，装不下就继续往「更多」里挪） */
 function layoutNav(){
-  const items = [...$('#navlist').children];
-  const avail = $('#navlist').clientWidth;
+  const nav = document.querySelector('.navbar');
+  const items = [...$('#navlist').querySelectorAll('.navitem')];
+  items.forEach(el => el.style.display = 'flex');   // 先全显出来才能量到真实宽度
   $('#moreBtn').classList.add('show');
-  const moreW = $('#moreBtn').offsetWidth;
+  const moreW = $('#moreBtn').offsetWidth + 8;
+  const edgeW = $('#navEdge').offsetWidth;
+  const avail = nav.clientWidth - 24 - edgeW - 10;  // 24 = navbar 左右 padding
   let used = 0, n = 0;
-  items.forEach((el,i)=>{
-    if(i >= MAX_VISIBLE) return;
-    const w = el.offsetWidth + 2;
-    const need = i === items.length - 1 ? w : w + moreW;
-    if(used + need <= avail){ used += w; n = i + 1; }
-  });
+  for(let i = 0; i < items.length && i < MAX_VISIBLE; i++){
+    const w = items[i].offsetWidth + 2;
+    const reserve = (i === items.length - 1) ? 0 : moreW;  // 还有剩余项就得给「更多」留位
+    if(used + w + reserve <= avail){ used += w; n = i + 1; } else break;
+  }
   if(n >= items.length) n = items.length;
   state.visible = n;
   items.forEach((el,i)=> el.style.display = i < n ? 'flex' : 'none');
