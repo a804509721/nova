@@ -6,97 +6,74 @@
 <title>导航方案 F · 顶部横排 10 + 更多（悬浮展开）</title>
 <style>
   :root{
-    --ink:#16202e; --ink2:#5b6b80; --ink3:#93a2b4;
-    --line:#e4ebf3; --line2:#eef3f8;
-    --bg:#f5f8fc; --card:#fff;
-    --pri:#0f3d61; --pri2:#2f6fed; --pri-soft:#eaf1ff;
+    --brand:#1d4e9c; --brand-dark:#17407f; --brand-light:#e8f0fb;
+    --ink:#2f3747; --ink2:#5b6577; --ink3:#98a1b0;
+    --line:#d9dee6; --line2:#eceff4;
+    --bg:#f2f4f8; --card:#fff;
+    --pri:#1d4e9c; --pri2:#1d4e9c; --pri-soft:#e8f0fb;
     --ok:#0b7a5b;
-    --shadow:0 14px 36px rgba(16,38,64,.13), 0 2px 6px rgba(16,38,64,.05);
+    --shadow:0 8px 24px rgba(16,38,64,.14);
   }
   *{box-sizing:border-box}
   html,body{height:100%}
   body{
     margin:0; background:var(--bg); color:var(--ink);
-    font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Segoe UI",Roboto,sans-serif;
+    font:13px/1.55 "Microsoft YaHei","PingFang SC","Hiragino Sans GB","Helvetica Neue",Arial,sans-serif;
     -webkit-font-smoothing:antialiased; overflow:hidden;
   }
   button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
   svg.i{width:18px;height:18px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round;flex:none}
   .app{height:100dvh;display:flex;flex-direction:column;min-height:0}
 
-  /* ---------- 顶栏 ---------- */
+  /* ---------- 顶栏（对齐平台原样式：深蓝单行 52px） ---------- */
   .topbar{
-    height:54px;flex:none;display:flex;align-items:center;gap:14px;padding:0 16px 0 14px;
-    background:#fff;position:relative;z-index:40;
+    height:52px;background:var(--brand);color:#fff;padding:0 14px 0 16px;
+    display:flex;align-items:center;flex:none;position:relative;z-index:40;
   }
-  .brand{display:flex;align-items:center;gap:9px;padding-right:14px;border-right:1px solid var(--line2);flex:none}
-  .mark{
-    width:28px;height:28px;border-radius:8px;background:linear-gradient(150deg,#12507f,#0a2d47);
-    color:#fff;display:grid;place-items:center;font-size:13px;font-weight:700;
-  }
-  .brand-text{line-height:1.15}
-  .brand-text b{display:block;font-size:12.5px;letter-spacing:.3px}
-  .brand-text span{display:block;font-size:11px;color:var(--ink3)}
-  .top-spacer{flex:1}
-  .searchbtn{
-    display:flex;align-items:center;gap:8px;height:32px;padding:0 8px 0 10px;border-radius:8px;
-    border:1px solid var(--line);background:#fbfcfe;color:var(--ink3);font-size:12.5px;min-width:184px;
-  }
-  .searchbtn:hover{background:#fff;border-color:#cfdcec;color:var(--ink2)}
-  .searchbtn kbd{
-    margin-left:auto;font:11px/1 ui-monospace,Menlo,monospace;color:var(--ink3);
-    background:#fff;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:3px 5px;
-  }
-  .icon-btn{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--ink2);position:relative}
-  .icon-btn:hover{background:#f4f7fb}
-  .icon-btn .dot{position:absolute;top:6px;right:7px;width:6px;height:6px;border-radius:50%;background:#d64545;border:1.5px solid #fff}
-  .avatar{
-    width:30px;height:30px;border-radius:50%;background:linear-gradient(160deg,#2f6fed,#1b3f9e);color:#fff;
-    display:grid;place-items:center;font-size:12px;font-weight:600;
-  }
-
-  /* ---------- 一级导航（横排） ---------- */
-  .navbar{
-    height:44px;flex:none;display:flex;align-items:center;gap:2px;padding:0 12px;
-    background:#fff;border-bottom:1px solid var(--line);position:relative;z-index:35;
-  }
-  .navlist{display:flex;align-items:center;gap:2px;min-width:0;flex:1;overflow:hidden}
+  .brand{display:flex;align-items:center;gap:10px;padding-right:22px;border-right:1px solid rgba(255,255,255,.18);flex:none}
+  .mark{width:26px;height:26px;border-radius:50%;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.55);
+        display:grid;place-items:center;color:#fff;font-size:12.5px;font-weight:700;flex:none}
+  .brand-text{line-height:1.1}
+  .brand-text b{display:block;font-size:16px;letter-spacing:2px;font-weight:600;color:#fff}
+  .brand-text span{display:block;font-size:7.5px;letter-spacing:.7px;color:rgba(255,255,255,.62);text-transform:uppercase}
+  .navlist{display:flex;align-items:center;gap:0;flex:1 1 auto;min-width:0;overflow:hidden;margin-left:8px}
   .navitem{
-    position:relative;height:32px;padding:0 12px;border-radius:8px;font-size:14px;color:#48596d;
-    display:flex;align-items:center;gap:6px;white-space:nowrap;flex:none;
+    position:relative;height:52px;padding:0 12px;font-size:13px;color:rgba(255,255,255,.86);
+    display:flex;align-items:center;gap:4px;white-space:nowrap;flex:none;
   }
-  .navitem.on{color:var(--pri);font-weight:600;background:#eff4fd}
-  .navitem.on::after{
-    content:"";position:absolute;left:12px;right:12px;bottom:-6px;height:2.5px;border-radius:2px;background:var(--pri);
-  }
-  .navitem .cnt{
-    font-size:10.5px;color:var(--ink3);background:#f1f5fa;border-radius:20px;padding:0 5px;
-    font-variant-numeric:tabular-nums;
-  }
-  .navitem.on .cnt{background:#dfeaff;color:var(--pri2)}
-
+  .navitem.on{color:#fff;font-weight:600;background:rgba(255,255,255,.14)}
+  .navitem.on::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:#fff}
+  .navitem .cnt{display:none}   /* 平台原样式不带页面数，宽度也腾给 10 个模块 */
   .more{
-    margin-left:8px;display:none;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:8px;
-    font-size:14px;color:#48596d;flex:none;
+    height:52px;padding:0 12px 0 14px;font-size:13px;display:none;align-items:center;gap:6px;
+    font-size:13.5px;color:rgba(255,255,255,.86);position:relative;
   }
   .more.show{display:flex}
-  .more:hover,.more.hot{background:#f2f6fb;color:var(--ink)}
+  .more.hot{background:rgba(255,255,255,.14);color:#fff}
   .more .num{
-    min-width:16px;height:16px;padding:0 4px;border-radius:9px;background:#2f6fed;color:#fff;
-    font-size:10.5px;display:grid;place-items:center;font-variant-numeric:tabular-nums;
+    font-size:10.5px;line-height:1;padding:2px 5px;border-radius:2px;background:rgba(255,255,255,.95);
+    color:var(--brand);font-weight:700;font-variant-numeric:tabular-nums;
   }
-  .more .chev{width:14px;height:14px;color:var(--ink3);transition:transform .16s}
-  .more:hover .chev,.more.hot .chev{transform:rotate(180deg)}
-  .more.on{color:var(--pri);font-weight:600;background:#eff4fd}
-  .more.on .num{background:#1b3f9e}
-  .more.on::after{content:"";position:absolute;left:10px;right:34px;bottom:-6px;height:2.5px;border-radius:2px;background:var(--pri)}
-  .nav-edge{
-    flex:none;font-size:11px;color:var(--ink3);margin-left:auto;padding-left:10px;letter-spacing:.2px;
-    font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:5px;
+  .more .chev{width:14px;height:14px;opacity:.75;transition:transform .15s}
+  .more.hot .chev{transform:rotate(180deg)}
+  .more.on{background:rgba(255,255,255,.14);color:#fff}
+  .more.on::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:#fff}
+  .nav-edge{display:none}
+  .nav-edge b{color:#fff;font-weight:600}
+  .top-spacer{flex:none;width:0}
+  .searchbtn{
+    display:flex;align-items:center;gap:7px;height:30px;padding:0 10px;border-radius:3px;flex:none;
+    border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.08);color:rgba(255,255,255,.9);font-size:12px;
   }
-  .nav-edge b{color:var(--ink2);font-weight:600}
-
-  /* ---------- 下拉 ---------- */
+  .searchbtn:hover{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.5);color:#fff}
+  .searchbtn kbd{font:11px/1 inherit;padding:2px 4px;border-radius:2px;background:rgba(255,255,255,.16);color:#fff;border:0}
+  .icon-btn{width:30px;height:30px;border-radius:3px;display:grid;place-items:center;color:rgba(255,255,255,.88);position:relative;margin-left:6px}
+  .icon-btn:hover{background:rgba(255,255,255,.14);color:#fff}
+  .icon-btn .dot{position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;background:#ff5a4e;border:1.5px solid var(--brand)}
+  .avatar{
+    width:28px;height:28px;border-radius:50%;background:rgba(255,255,255,.92);color:var(--brand);
+    display:grid;place-items:center;font-size:12px;font-weight:700;margin-left:10px;flex:none;
+  }
   .drop{
     position:fixed;z-index:60;min-width:236px;background:#fff;border:1px solid var(--line);border-radius:13px;
     box-shadow:var(--shadow);padding:8px;opacity:0;transform:translateY(-5px);pointer-events:none;
@@ -213,6 +190,45 @@
   .note .it p{margin:0;font-size:12px;color:var(--ink2);line-height:1.55}
   .note .stat{display:flex;gap:14px;padding:10px 0;border-top:1px solid var(--line2);font-size:11.5px;color:var(--ink3)}
   .note .stat b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+
+  /* ---------- 内容区：对齐平台原样式（白卡 + 细边 + 3px 圆角） ---------- */
+  .main{background:var(--bg)}
+  .crumbbar{height:38px;background:#fff;border-bottom:1px solid var(--line);padding:0 18px;font-size:12.5px;color:var(--ink2)}
+  .crumbbar b{color:var(--ink);font-weight:600}
+  .crumbbar .badge{background:var(--brand-light);color:var(--brand);border-radius:2px}
+  .tabwrap{background:#fff;border-bottom:1px solid var(--line);padding:0 10px}
+  .tabs{height:40px;gap:0}
+  .tab{position:relative;height:40px;padding:0 16px;border-radius:0;font-size:13px;color:var(--ink2)}
+  .tab:hover{color:var(--brand)}
+  .tab.on{color:var(--brand);font-weight:600;background:none}
+  .tab.on::after{content:"";position:absolute;left:12px;right:12px;bottom:-1px;height:2px;background:var(--brand)}
+  .scroll{padding:16px 18px 60px}
+  .kpis{gap:12px}
+  .kpi,.sect{background:#fff;border:1px solid var(--line);border-radius:3px;box-shadow:none}
+  .kpi .v{font-size:22px;color:var(--ink)}
+  .sect-h{padding:10px 14px;border-bottom:1px solid var(--line2)}
+  .sect-h h3{font-size:13.5px;font-weight:600}
+  .sect-h .n{background:var(--brand-light);color:var(--brand);border-radius:2px}
+  .row{padding:9px 14px;border-top:1px solid var(--line2)}
+  .row:hover{background:#f7f9fc}
+  .row .t{font-size:13px}
+  .tag{border-radius:2px;font-size:11px;padding:1px 6px}
+  .tag.todo{background:var(--brand-light);color:var(--brand)}
+  .drop{border-radius:3px;border:1px solid var(--line);box-shadow:0 8px 24px rgba(16,38,64,.14);font-size:13px}
+  .d-head{background:#f7f9fc;border-bottom:1px solid var(--line2);padding:9px 14px}
+  .d-head .g{background:var(--brand-light);color:var(--brand);border-radius:3px}
+  .d-page{border-radius:0;padding:7px 14px}
+  .d-page:hover{background:var(--brand-light);color:var(--brand)}
+  .d-page.cur{background:var(--brand-light);color:var(--brand);font-weight:600}
+  .mega-foot{background:#f7f9fc;border-top:1px solid var(--line2)}
+  .note{border-radius:3px;border-color:var(--line);box-shadow:none}
+  .note .it .n{background:var(--brand-light);color:var(--brand);border-radius:3px}
+  .note h4{font-size:13.5px}
+  .cmdk .kbox{border-radius:3px}
+  .ki{border-radius:0}
+  .kinput{border-radius:3px}
+  .fab{border-radius:3px;border-color:var(--line)}
+  .fab:hover{background:var(--brand-light);border-color:#c3d4ee;color:var(--brand)}
 </style>
 </head>
 <body>
@@ -242,16 +258,6 @@
       <div class="mark">科</div>
       <div class="brand-text"><b>陕西农信</b><span>科技管理平台</span></div>
     </div>
-    <div class="top-spacer"></div>
-    <button class="searchbtn" id="openCmdk">
-      <svg class="i" style="width:15px;height:15px"><use href="#i-search"/></svg>
-      <span>搜索页面 / 功能</span><kbd>Ctrl K</kbd>
-    </button>
-    <button class="icon-btn" title="通知"><svg class="i"><use href="#i-bell"/></svg><span class="dot"></span></button>
-    <div class="avatar" title="赵敏 · 科技部">赵</div>
-  </header>
-
-  <nav class="navbar">
     <div class="navlist" id="navlist">
       <button class="more" id="moreBtn">
         更多
@@ -260,14 +266,21 @@
       </button>
     </div>
     <div class="nav-edge" id="navEdge"></div>
-  </nav>
+    <button class="searchbtn" id="openCmdk">
+      <svg class="i" style="width:15px;height:15px"><use href="#i-search"/></svg>
+      <span>搜索页面 / 功能</span><kbd>Ctrl K</kbd>
+    </button>
+    <button class="icon-btn" title="通知"><svg class="i"><use href="#i-bell"/></svg><span class="dot"></span></button>
+    <div class="avatar" title="赵敏 · 科技部">赵</div>
+  </header>
+
 
   <div class="main">
     <div class="crumbbar">
       <span>科技管理平台</span><span class="sep">/</span>
       <span id="crDomain">工作台</span><span class="sep">/</span>
       <b id="crPage">我的待办</b>
-      <span class="badge" id="badge">横排 10 + 更多 2 · 高 44px</span>
+      <span class="badge" id="badge">横排 10 + 更多 2 · 高 52px</span>
     </div>
     <div class="tabwrap"><div class="tabs" id="tabs"></div></div>
     <div class="scroll" id="view"></div>
@@ -296,8 +309,8 @@
   <div class="sub">一级导航横向铺开，超出 10 个收进「更多」</div>
   <div class="it"><span class="n">1</span><div><b>常显 10 个，看得见</b><p>一级菜单没有藏起来，前 10 个直接铺在顶部，一眼扫到；当前所在模块高亮带下划线。</p></div></div>
   <div class="it"><span class="n">2</span><div><b>「更多」带数字，悬浮展开</b><p>剩下 2 个收进「更多」，角标显示 2。鼠标移上去立刻展开两列，模块 + 页面一次看全，不用再点一层。</p></div></div>
-  <div class="it"><span class="n">3</span><div><b>只吃 44px 高度</b><p>导航条横着走，横向不占位。一级项只做切换、不弹任何菜单，模块里的页面用下方页签切，Ctrl K 可直达。</p></div></div>
-  <div class="stat"><span>模块 <b>12</b></span><span>常显 <b>10</b></span><span>更多 <b>2</b></span><span>导航高 <b>44px</b></span></div>
+  <div class="it"><span class="n">3</span><div><b>只吃 52px 高度</b><p>导航条横着走，横向不占位。一级项只做切换、不弹任何菜单，模块里的页面用下方页签切，Ctrl K 可直达。</p></div></div>
+  <div class="stat"><span>模块 <b>12</b></span><span>常显 <b>10</b></span><span>更多 <b>2</b></span><span>导航高 <b>52px</b></span></div>
 </div>
 
 <script>
@@ -388,13 +401,12 @@ function buildNav(){
 
 /* 按可用宽度决定常显几个（上限 MAX_VISIBLE，装不下就继续往「更多」里挪） */
 function layoutNav(){
-  const nav = document.querySelector('.navbar');
+  const nav = $('#navlist');
   const items = [...$('#navlist').querySelectorAll('.navitem')];
   items.forEach(el => el.style.display = 'flex');   // 先全显出来才能量到真实宽度
   $('#moreBtn').classList.add('show');
   const moreW = $('#moreBtn').offsetWidth + 8;
-  const edgeW = $('#navEdge').offsetWidth;
-  const avail = nav.clientWidth - 24 - edgeW - 10;  // 24 = navbar 左右 padding
+  const avail = nav.clientWidth - 6;
   let used = 0, n = 0;
   for(let i = 0; i < items.length && i < MAX_VISIBLE; i++){
     const w = items[i].offsetWidth + 2;
