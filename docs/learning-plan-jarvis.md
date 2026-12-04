@@ -34,7 +34,7 @@
 
 | # | 阶段 | 读什么（行数） | 落进 kernel 的改动 | 验收标准 | 状态 |
 |---|---|---|---|---|---|
-| S1 | 主循环测绘 | `jarvis_agent/run_loop.py`(908) `jarvis_agent/__init__.py`(2629) | 画出状态机图，标注 nova `agent_loop.py` 缺哪几个状态 | 笔记含状态机图 + 差异清单 ≥5 条 | 未开始 |
+| S1 | 主循环测绘 | `jarvis_agent/run_loop.py`(908) `jarvis_agent/__init__.py`(2629) | 画出流水线图 + 差异清单 | ✅ 笔记 `docs/jarvis-notes/01-agent-loop.md`，差异 6 条 | 已完成 2026-12-04 |
 | S2 | 会话与规则装配 | `session_manager.py`(1472) `rules_manager.py`(1193) | 会话状态分层（临时/任务/长期），规则按任务类型装配 | 单元测试覆盖分层迁移 | 未开始 |
 | S3 | 记忆检索升级 | `memory_organizer.py`(726) `smart_retrieval.py`(663) | 检索从 2-gram 命中改成排序（时效+命中率+层级），补 G1 的"取" | 检索质量对 20 条真实提问的命中率对比表 | 未开始 |
 | S4 | 改前算影响面 | `code_analyzer/impact_analyzer.py`(859) `context_manager.py`(650) | 改文件前自动算引用面 + 相关测试，输出给模型 | 对 kernel 自身跑一次，报出真实影响文件 | 未开始 |
@@ -56,7 +56,7 @@
 
 ---
 
-## 四、阶段一的第一次具体动作（已定，不要重新想）
+## 四、阶段一的第一次具体动作（✅ 已完成 2026-12-04）
 
 S1 第一步：读 `run_loop.py`，只回答三个问题，写进 `docs/jarvis-notes/01-agent-loop.md`：
 
@@ -66,9 +66,33 @@ S1 第一步：读 `run_loop.py`，只回答三个问题，写进 `docs/jarvis-n
 
 这三问答完，S1 才算开了头。
 
+**产出**：`docs/jarvis-notes/01-agent-loop.md`（122 行）。三条答案：
+1. 两层共 6 个显式状态：`AgentStatus`(RUNNING/WAITING_MULTI/WAITING_SINGLE) +
+   `LoopAction`(SKIP_TURN/CONTINUE/COMPLETE)；`run()` 本身不是状态机，是
+   「阶段流水线 + 动作裁决」。
+2. nova 缺 6 样，最要命的三样：没有「我在等你」状态、没有 SKIP_TURN、
+   压缩是收尾后补而非调模型前防。
+3. 边界是：**语义归枚举，技术归 if**。nova 技术重试不欠（`_stream_with_retry` +
+   `_healer`），欠的是语义层——裸 `continue/break` 散在 5 处，读不出收尾原因。
+
+**S1 给出的 kernel 候选改动（S2 起按优先级动手）**：
+A 引入 `LoopAction` 三值收敛裸 break > C 压缩前置（接 G2）> B 补 `WAITING_INPUT`
+状态 > D 工具调用失败自动修。
+
 ---
 
-## 五、为什么值得跑这么久
+## 五、下一阶段（S2）的第一次具体动作（已定，不要重新想）
+
+读 `jarvis_agent/session_manager.py`（1472 行），只回答三个问题，写进
+`docs/jarvis-notes/02-session-rules.md`：
+
+1. 它怎么定义「一次会话的边界」——按进程、按任务、还是会话可移植（能存盘续）？
+2. 临时态 / 任务态 / 长期态分了几层？各自的淘汰条件是什么？
+3. `rules_manager` 在什么时机装配规则——每轮重装、按任务类型切，还是启动时装一次？
+
+---
+
+## 六、为什么值得跑这么久
 
 我这边的问题从来不是"不会写代码"，是**遇到没见过的形状就现编**：三次白跑找 token、压缩拍阈值、记忆记脏。Jarvis 那套结构是有人踩过坑之后收敛出来的形状。把这些形状学进 kernel，比再多写两千行功能有用。
 

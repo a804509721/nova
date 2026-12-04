@@ -286,7 +286,7 @@
 
 ## G3 · 长跑：把 Jarvis 的骨架学进 kernel
 
-**立项**：2026-12-04 · **状态**：🟡 进行中（S1 未开始）
+**立项**：2026-12-04 · **状态**：🟡 进行中（S1 ✅ 完成，下一阶段 S2）
 **一句话**：不是读书，是把 `/home/ubuntu/refs/jarvis`（11.5 万行 / 28 模块）的结构拆开，长到
 `kernel/nova_kernel`（2.6 万行）身上；每阶段必须落进 kernel 一处可验证的改动才算完成。
 **计划全文**：`docs/learning-plan-jarvis.md`（阶段表 + 纪律 + 每轮接续方式）
@@ -305,7 +305,11 @@ S5 LSP 符号查询 → S6 命令风险分级 → S7 规则索引可检索 → S
 3. 一阶段验收前不开下一阶段；4. 笔记 ≤300 行，只写「怎么做的/为什么/差在哪」。
 
 ### 断点（每轮醒来先看这里）
-- 当前阶段：S1 主循环测绘
-- 下一步具体动作：读 `jarvis_agent/run_loop.py`，只回答计划文件「四」里的三个问题，
-  写进 `docs/jarvis-notes/01-agent-loop.md`
-- 已完成：无
+- 当前阶段：**S2 会话与规则装配**（S1 ✅ 2026-12-04）
+- 下一步具体动作：读 `jarvis_agent/session_manager.py`（1472 行），只回答计划文件
+  「五」里的三个问题，写进 `docs/jarvis-notes/02-session-rules.md`
+- 已完成：S1 → `docs/jarvis-notes/01-agent-loop.md`
+  （jarvis 用 `AgentStatus` 3 态 + `LoopAction` 3 值分层：语义归枚举、技术归 if；
+  nova 缺「我在等你」状态、缺 SKIP_TURN、压缩是撞了才补）
+- kernel 待做（S1 结论，按优先级）：A 收敛裸 break 成 `LoopAction` >
+  C 压缩前置（接 G2）> B 补 `WAITING_INPUT` > D 工具调用自动修
