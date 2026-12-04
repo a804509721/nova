@@ -7,4 +7,5 @@ import sys
 
 from nova_kernel.core.code_agent.impact_analyzer import _main
 
-raise SystemExit(_main(sys.argv[1:]))
+if __name__ == "__main__":
+    raise SystemExit(_main(sys.argv[1:]))

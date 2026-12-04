@@ -23,7 +23,7 @@ class DependencyGraph:
         """Get all files that depend on a target."""
         return self._reverse.get(target, set())
 
-    def get_transitive_dependents(self, target: str, max_depth: int = 8) -> set[str]:
+    def get_transitive_dependents(self, target: str, max_depth: int = 8) -> list[str]:
         """Get every file that depends on target, directly or through a chain.
 
         只返回直接依赖者会让「改底层文件」看起来只波及一个文件，风险被系统性
@@ -31,18 +31,22 @@ class DependencyGraph:
         是三层之外的入口。这里在反向图上做 BFS，max_depth 兼作环与巨型图的刹车。
         """
         seen: set[str] = set()
+        ordered: list[str] = []
         frontier = [target]
         for _ in range(max_depth):
             nxt: list[str] = []
+            # 同层按名字排序：反向图里存的是 set，不排序的话每次运行顺序都不一样，
+            # 报告 diff 会凭空抖动（测试也会 3 次红 2 次绿）。
             for node in frontier:
-                for dependent in self._reverse.get(node, ()):
+                for dependent in sorted(self._reverse.get(node, ())):
                     if dependent != target and dependent not in seen:
                         seen.add(dependent)
+                        ordered.append(dependent)
                         nxt.append(dependent)
             if not nxt:
                 break
             frontier = nxt
-        return seen
+        return ordered
 
     def get_all_files(self) -> set[str]:
         """Get all files in the graph."""

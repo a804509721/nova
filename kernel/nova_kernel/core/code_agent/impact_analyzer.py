@@ -188,13 +188,13 @@ class ImpactAnalyzer:
 
         # 依赖它的文件：依赖图用绝对路径建图，这里按多种形式都试一遍
         if self._dep_graph:
-            dependents = set()
+            dependents: list[str] = []
             for candidate in (target, target.lower(), edit.file_path,
                               self._relative(target)):
                 try:
-                    got = self._dep_graph.get_transitive_dependents(candidate)
-                    if got:
-                        dependents |= set(got)
+                    for dep in self._dep_graph.get_transitive_dependents(candidate) or []:
+                        if dep not in dependents:
+                            dependents.append(dep)
                 except Exception:
                     continue
 
@@ -393,6 +393,18 @@ def _main(argv: list[str]) -> int:
     """
     import argparse
     import json
+    import logging
+
+    # `--json` 的输出必须能被 json.loads 直接吃掉：内核里若有 handler 挂在 stdout 上
+    # （basicConfig(stream=sys.stdout) 之类），日志行会插进 JSON 前面。全部改道 stderr。
+    _root = logging.getLogger()
+    for _h in list(_root.handlers):
+        if getattr(_h, "stream", None) is sys.stdout:
+            _nh = logging.StreamHandler(sys.stderr)
+            _nh.setFormatter(_h.formatter)
+            _nh.setLevel(_h.level)
+            _root.removeHandler(_h)
+            _root.addHandler(_nh)
 
     p = argparse.ArgumentParser(prog="impact", description="改前算影响面")
     p.add_argument("file", help="要改的文件")
