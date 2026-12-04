@@ -481,6 +481,8 @@ export function connect(){
       scroll();
     }else if(m.type==='notify'){
       state.notifs.unshift(m.notif);renderNotifs();
+      // 长跑每轮推通知：任务中心开着就立即刷新进度，别等 5 秒轮询
+      if(m.notif&&m.notif.type==='longrun')loadTasks();
     }else if(m.type==='chat_msg'){
       // 壳主动落库的系统消息（重启中/重启完成）：当前会话实时可见
       if(m.convId&&m.convId!==state.currentConv)return;

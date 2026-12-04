@@ -16,13 +16,67 @@ const ST = {
 
 export async function loadTasks(){
   try{
-    const r=await api.tasks();
+    const [r, runs]=await Promise.all([api.tasks(), api.longruns().catch(()=>[])]);
     state.tasks=await r;
+    state.longruns=await runs||[];
     renderTasks();
   }catch{ addErr('任务列表加载失败'); }
 }
 
+// 任务中心打开时每 5 秒刷新长跑进度；不打开就不轮询，省事
+setInterval(() => {
+  const v = document.getElementById('viewTasks');
+  if (v && v.classList.contains('active')) loadTasks();
+}, 5000);
+
+/* ===== 长跑卡片：进度实时可见，不用去翻会话 ===== */
+function longrunCard(x){
+  const statusMap={running:'进行中',starting:'启动中',waiting:'待人拍板',finished:'已结束'};
+  const st=statusMap[x.state]||x.state||'进行中';
+  const mins=Math.floor((x.elapsedSec||0)/60), secs=(x.elapsedSec||0)%60;
+  const summary=(x.summary||'（本轮还没上报）').slice(0,220);
+  const goal=(x.goal||'').replace(/\s+/g,' ').slice(0,100);
+  return `<div class="taskcard lrcard" data-conv="${esc(x.convId||'')}">
+    <div class="tc-top">
+      <span class="tk-badge st-r">▶ 长跑</span>
+      <span class="tk-model">${esc(x.stage||'')} 第 ${x.round||0}/${x.maxRounds||20} 轮</span>
+      <span class="tk-el">已跑 ${mins}分${secs}秒</span>
+      <span class="tk-time">${esc(st)}</span>
+    </div>
+    <div class="tk-prompt" title="${esc(goal)}">${esc(goal)}</div>
+    ${x.pendingQuestions?`<div class="tk-res" style="color:var(--warn)">❓ ${x.pendingQuestions} 个问题待人拍板——打开会话回答</div>`:''}
+    <div class="tk-res"><b>本轮：</b>${esc(summary)}</div>
+    ${x.next?`<div class="tk-res" style="color:var(--muted)"><b>下一步：</b>${esc(x.next.slice(0,160))}</div>`:''}
+    <div class="tk-actions">
+      <button class="tk-btn" data-act="open">打开会话看详情</button>
+      <button class="tk-btn danger" data-act="stop">⏹ 停止</button>
+    </div>
+  </div>`;
+}
+
+function bindLongruns(){
+  const box=document.getElementById('longrunList');
+  if(!box)return;
+  box.innerHTML=(state.longruns||[]).map(longrunCard).join('');
+  box.querySelectorAll('.lrcard').forEach(card=>{
+    const conv=card.dataset.conv;
+    card.querySelectorAll('[data-act]').forEach(btn=>{
+      btn.onclick=async e=>{
+        e.stopPropagation();
+        if(btn.dataset.act==='open'){ openConv(conv); return; }
+        if(btn.dataset.act==='stop'){
+          if(!confirm('停止这条长跑？当前跑到一半的轮次会被取消。'))return;
+          try{ await api.stopLongrun(conv,'用户在任务中心手动停止'); addPlan('⏹ 长跑已停止'); loadTasks(); }
+          catch(err){ addErr('停止失败：'+err.message); }
+        }
+      };
+    });
+    card.onclick=()=>{ if(conv)openConv(conv); };
+  });
+}
+
 export function renderTasks(){
+  bindLongruns();
   if(!state.tasks||!state.tasks.length){els.taskList.innerHTML='<div class="empty"><span class="eico">📋</span>暂无后台任务，点「新建」提交一个长任务</div>';return}
   els.taskList.innerHTML=state.tasks.map(t=>{
     const st=ST[t.status]||{t:t.status,c:'st-c'};

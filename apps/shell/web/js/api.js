@@ -96,6 +96,8 @@ export const api = {
   files: (path) => getJSON('/api/files?path=' + encodeURIComponent(path || '')),
   fileRead: (path) => getJSON('/api/files/read?path=' + encodeURIComponent(path)),
   tasks: () => getJSON('/api/tasks'),
+  longruns: () => getJSON('/api/longrun/list'),
+  stopLongrun: (convId, reason) => sendJSON('/api/longrun/stop', 'POST', { convId, reason }),
   newTask: (body) => sendJSON('/api/tasks', 'POST', body),
   cancelTask: (id) => sendJSON('/api/tasks/' + id + '/cancel', 'POST'),
   retryTask: (id) => sendJSON('/api/tasks/' + id + '/retry', 'POST'),

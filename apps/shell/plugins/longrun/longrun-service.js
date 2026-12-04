@@ -193,7 +193,9 @@ module.exports = function createLongrunService({ config, store, agents, utils, b
       }
       postReport(run, lines.join('\n'));
       run.summaries.push({ round: run.round, summary });
-      store.addNotification('longrun', `长跑 R${run.round}`, summary.slice(0, 30), run.convId);
+      // 每轮实时推给前端：原来只落库不推送，用户不主动点铃铛就永远不知道长跑在干嘛
+      const notif = store.addNotification('longrun', `长跑 R${run.round} · ${run.state === 'waiting' ? '待人拍板' : '进行中'}`, summary.slice(0, 120), run.convId);
+      if (run.ws && run.ws.readyState === 1) safeSend(run.ws, { type: 'notify', notif });
 
       // ---- 终止判定 ----
       if (status === 'done') { finish(run, '🎯 agent 判定目标已达成，长跑收工。'); break; }
@@ -289,10 +291,19 @@ module.exports = function createLongrunService({ config, store, agents, utils, b
   }
 
   function list() {
-    return [...runs.values()].map(r => ({
-      convId: r.convId, goal: r.goal, round: r.round, maxRounds: r.maxRounds,
-      state: r.state, startedAt: r.startedAt, pendingQuestions: r.pendingQuestions.length,
-    }));
+    return [...runs.values()].map(r => {
+      const rep = readReport(workspaceDir());
+      return {
+        convId: r.convId, goal: r.goal, round: r.round, maxRounds: r.maxRounds,
+        state: r.state, startedAt: r.startedAt, pendingQuestions: r.pendingQuestions.length,
+        // 前端任务中心直接显示，不必翻会话才能看到进度
+        summary: rep && rep.summary ? rep.summary : (r.summaries.length ? r.summaries[r.summaries.length - 1].summary : ''),
+        next: rep && rep.next ? rep.next : '',
+        status: rep && rep.status ? rep.status : '',
+        elapsedSec: Math.round((Date.now() - r.startedAt) / 1000),
+        stage: String(r.goal || '').match(/S\d+/g)?.slice(-1)[0] || '',
+      };
+    });
   }
 
   return { start, stop, answer, list };
