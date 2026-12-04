@@ -121,6 +121,67 @@ def score(entry: Any, query_tokens: set[str], now: float | None = None) -> float
     return total
 
 
+# ── 排序打分（S3）：把「相关 / 标签 / 时效 / 命中率 / 重要性」归一到同一量纲 ──
+#
+# 旧的 score() 是把各项相加再乘时效系数 —— 量纲不统一，一条刚写的短句可以靠
+# 4.0*overlap 压过一条 priority 很高的长期约束，而且 hits 完全没参与排序
+# （只在 prune 里用了）。这里改成每一项各自压到 0..1 再加权求和，
+# 分数可比、可解释，也便于日后调权重。
+
+W_RELEVANCE = 0.55
+W_TAG = 0.08
+W_FRESH = 0.15
+W_USAGE = 0.10
+W_PRIORITY = 0.12
+
+USAGE_SATURATION = 2.0   # hits / (hits + N)：命中 2 次就到 0.5，避免老条目赢者通吃
+PRIORITY_SCALE = 5.0     # priority 常用 0..5
+
+
+def _freshness(created_at: float, now: float) -> float:
+    """时效归一到 0..1：_recency_weight 的输出区间是 [0.6, 1.0]。"""
+    w = _recency_weight(created_at, now)
+    return max(0.0, min(1.0, (w - 0.6) / 0.4))
+
+
+def rank_score(entry: Any, query_tokens: set[str], now: float | None = None) -> float:
+    """加权排序分（0..1）。各维度先归一，再按权重合成。
+
+    pinned 不靠这个分数存活 —— select() 里它走独立槽位，这里只管普通条目。
+    """
+    now = time.time() if now is None else now
+    text = getattr(entry, "text", "") or ""
+    tags = set(getattr(entry, "tags", ()) or ())
+    entry_tokens = tokenize(text) | tags
+
+    if query_tokens:
+        overlap = len(query_tokens & entry_tokens)
+        relevance = overlap / len(query_tokens)          # 查询覆盖率
+        tag_hit = len(query_tokens & tags) / len(query_tokens)
+    else:
+        relevance = tag_hit = 0.0
+
+    hits = float(getattr(entry, "hits", 0) or 0)
+    usage = hits / (hits + USAGE_SATURATION) if hits > 0 else 0.0
+    prio = min(float(getattr(entry, "priority", 0) or 0), PRIORITY_SCALE) / PRIORITY_SCALE
+    fresh = _freshness(float(getattr(entry, "created_at", 0.0) or 0.0), now)
+
+    weighted = (
+        W_RELEVANCE * relevance
+        + W_TAG * tag_hit
+        + W_FRESH * fresh
+        + W_USAGE * usage
+        + W_PRIORITY * prio
+    )
+    # 相关性门：完全没沾上本轮问题的普通条目直接归零。
+    # 否则「priority 高 + 新」能让一条无关条目靠 0.2~0.3 分霸榜 —— 实测里
+    # 前 5 名被 pinned、高 priority 的条目长期占满，真正相关的挤不进去。
+    # pinned 不受影响：select() 里它走独立槽位。
+    if query_tokens and relevance == 0.0:
+        return 0.0
+    return weighted
+
+
 def select(
     entries: Sequence[Any],
     query: str,
@@ -143,7 +204,7 @@ def select(
     pinned = [e for e in all_entries if is_pinned(e)]
     pinned.sort(key=lambda e: (-float(getattr(e, "priority", 0) or 0), -(getattr(e, "created_at", 0.0) or 0.0)))
     others = [e for e in all_entries if not is_pinned(e)]
-    others.sort(key=lambda e: (-score(e, q_tokens, now), -(getattr(e, "created_at", 0.0) or 0.0)))
+    others.sort(key=lambda e: (-rank_score(e, q_tokens, now), -(getattr(e, "created_at", 0.0) or 0.0)))
 
     hard_cap = max(top_k, 1) * 2
     kept: list[Any] = list(pinned[:hard_cap])

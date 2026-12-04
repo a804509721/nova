@@ -305,7 +305,7 @@ S5 LSP 符号查询 → S6 命令风险分级 → S7 规则索引可检索 → S
 3. 一阶段验收前不开下一阶段；4. 笔记 ≤300 行，只写「怎么做的/为什么/差在哪」。
 
 ### 断点（每轮醒来先看这里）
-- 当前阶段：**S3 记忆检索排序**（S1 ✅ S2 ✅ 含尾巴，均 2026-12-04）
+- 当前阶段：**S4 改前算影响面**（S1 ✅ S2 ✅ S3 ✅，均 2026-12-04）
 - S2 尾巴已收口（2026-12-04）：TASK 层跟 `update_plan` 自动开合 ——
   `session_state.sync_plan_to_task_state()`（纯函数，可单测）由
   `agent_loop._sync_plan_to_task_state()` 在 update_plan 钩子里调用：
@@ -326,8 +326,23 @@ S5 LSP 符号查询 → S6 命令风险分级 → S7 规则索引可检索 → S
   nova 缺「我在等你」状态、缺 SKIP_TURN、压缩是撞了才补）
 - kernel 待做（S1 结论，按优先级）：A 收敛裸 break 成 `LoopAction` >
   C 压缩前置（接 G2）> B 补 `WAITING_INPUT` > D 工具调用自动修
-- S3 起点：读 jarvis `memory/` 的检索与排序（打分公式、top-k 截断、去重），
-  对照 nova `memory_retrieval.py` 的 BM25 近似实现，差在哪写进笔记 03。
+- S3 ✅ 完成（2026-12-04）→ `docs/jarvis-notes/03-memory-ranking.md`
+  - jarvis 骨架：四维归一（tag .3 / content .4 / freshness .15 / usage .15，100 分制）
+    + 候选池门槛（`similarity>=0.3 or tag_overlap>=2`）+ 命中回写 usage_count。
+  - nova 落地 `memory_retrieval.rank_score()`：五维归一到 0–1 加权
+    （相关性 .55 / 标签 .08 / 时效 .15 / 使用率 .10 / 优先级 .12），
+    外加**相关性门**（`relevance==0` 的普通条目直接 0 分）。pinned 独立槽位保留。
+  - 实测（20 条真实提问 × 24 条仿真记忆，gold 人工标注）：hit@5 **0.522 → 0.783**，
+    prec@5 0.522 → 0.783。提升主要来自相关性门——改前前 5 名长期被高 priority +
+    新日期的条目霸榜，与问什么无关。
+  - 刻意不照搬：候选两段式粗筛（nova 记忆 20–60 条，全量打分零成本）。
+  - 已知边界：7 条未命中全是词面零交集（"怎么知道它起来了"→process 轮询那条），
+    属语义检索范畴（sklearn 未装，语义索 disabled），**调权重解决不了，别再调**。
+  - 测试 `tests/test_memory_ranking.py` 5 条 + 其余六套件全绿（retrieval 14/14、
+    session_state 22/22、lifecycle/prompt_tiers/identity×2 OK）。
+- S4 起点：读 jarvis `code_analyzer/impact_analyzer.py`(859) + `context_manager.py`(650)，
+  取它「改前算引用面 + 相关测试」的结构；落地目标是对 kernel 自身跑一次，
+  报出改某文件时的真实影响文件集（nova 现状：靠人工 grep，无自动影响面）。
 
 ### 自动推进（2026-12-04 落实）
 
