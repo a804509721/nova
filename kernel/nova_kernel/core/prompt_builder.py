@@ -516,6 +516,11 @@ class PromptBuilder:
             "- Never talk about your machinery: whether a tool was called, which tools "
             "exist, how long the context is, which model or mode you are on. Answer "
             "what was asked. 你好 gets 你好.\n"
+            "- Say it once, at the end. While tools are still running, at most one short "
+            "line (under 20 characters) about what you are doing next — no conclusions, "
+            "no lists, no partial answers. The full answer belongs in the single final "
+            "message after the last tool call. Do not end with a suggestion dressed as a "
+            "question (\"要不要收拾说一句\" is the same failure as \"要不要我…\").\n"
         )
 
     # ------------------------------------------------------------------
