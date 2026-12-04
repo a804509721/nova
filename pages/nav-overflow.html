@@ -63,14 +63,12 @@
   .navlist{display:flex;align-items:center;gap:2px;min-width:0;flex:1;overflow:hidden}
   .navitem{
     position:relative;height:32px;padding:0 12px;border-radius:8px;font-size:14px;color:#48596d;
-    display:flex;align-items:center;gap:6px;white-space:nowrap;flex:none;transition:background .12s,color .12s;
+    display:flex;align-items:center;gap:6px;white-space:nowrap;flex:none;
   }
-  .navitem:hover{background:#f2f6fb;color:var(--ink)}
   .navitem.on{color:var(--pri);font-weight:600;background:#eff4fd}
   .navitem.on::after{
     content:"";position:absolute;left:12px;right:12px;bottom:-6px;height:2.5px;border-radius:2px;background:var(--pri);
   }
-  .navitem.on:hover{background:#e9f0fd}
   .navitem .cnt{
     font-size:10.5px;color:var(--ink3);background:#f1f5fa;border-radius:20px;padding:0 5px;
     font-variant-numeric:tabular-nums;
@@ -298,7 +296,7 @@
   <div class="sub">一级导航横向铺开，超出 10 个收进「更多」</div>
   <div class="it"><span class="n">1</span><div><b>常显 10 个，看得见</b><p>一级菜单没有藏起来，前 10 个直接铺在顶部，一眼扫到；当前所在模块高亮带下划线。</p></div></div>
   <div class="it"><span class="n">2</span><div><b>「更多」带数字，悬浮展开</b><p>剩下 2 个收进「更多」，角标显示 2。鼠标移上去立刻展开两列，模块 + 页面一次看全，不用再点一层。</p></div></div>
-  <div class="it"><span class="n">3</span><div><b>只吃 44px 高度</b><p>导航条横着走，横向不占位；每个模块悬浮都有页面下拉，任选其一直接进。</p></div></div>
+  <div class="it"><span class="n">3</span><div><b>只吃 44px 高度</b><p>导航条横着走，横向不占位。一级项只做切换、不弹任何菜单，模块里的页面用下方页签切，Ctrl K 可直达。</p></div></div>
   <div class="stat"><span>模块 <b>12</b></span><span>常显 <b>10</b></span><span>更多 <b>2</b></span><span>导航高 <b>44px</b></span></div>
 </div>
 
@@ -382,10 +380,7 @@ function buildNav(){
        ${d.name}<span class="cnt">${d.pages.length}</span>
      </button>`).join(''));
   $('#navlist').querySelectorAll('.navitem').forEach(b=>{
-    const i = +b.dataset.d;
-    b.onclick = ()=> go(i, 0);
-    b.onmouseenter = ()=> openDrop(i, b);
-    b.onfocus = ()=> openDrop(i, b);
+    b.onclick = ()=> go(+b.dataset.d, 0);   // 只有点击，不弹菜单
   });
   layoutNav();
   requestAnimationFrame(layoutNav);
@@ -417,12 +412,6 @@ function layoutNav(){
 }
 
 /* ---------- 下拉 ---------- */
-function dropHTML(di){
-  const d = DOMAINS[di];
-  return `<div class="d-head"><span class="g">${icon(d.icon)}</span><b>${d.name}</b><span>${d.pages.length} 个页面</span></div>` +
-    d.pages.map((p,pi)=>`<button class="d-page ${di===state.d&&pi===state.p?'cur':''}" data-d="${di}" data-p="${pi}">
-      ${p}<svg class="i arw" style="width:14px;height:14px"><use href="#i-arrow"/></svg></button>`).join('');
-}
 function moreHTML(){
   const rest = DOMAINS.slice(state.visible);
   return `<div class="mega-grid">` + rest.map(d=>{
@@ -439,24 +428,18 @@ function moreHTML(){
 let dropTimer = null;
 function clearDropTimer(){ clearTimeout(dropTimer); dropTimer = null; }
 
-function openDrop(target, anchor){
+function openMore(){
   clearDropTimer();
   const drop = $('#drop');
-  if(target === 'more'){
-    drop.className = 'drop mega';
-    drop.innerHTML = moreHTML();
-    state.dropFor = 'more';
-  } else {
-    drop.className = 'drop';
-    drop.innerHTML = dropHTML(target);
-    state.dropFor = target;
-  }
+  drop.className = 'drop mega';
+  drop.innerHTML = moreHTML();
   drop.querySelectorAll('.d-page').forEach(b=>{
     b.onclick = ()=>{ go(+b.dataset.d, +b.dataset.p); closeDrop(); };
   });
   drop.classList.add('on');
-  placeDrop(anchor);
-  $('#moreBtn').classList.toggle('hot', target === 'more');
+  state.dropFor = 'more';
+  placeDrop($('#moreBtn'));
+  $('#moreBtn').classList.add('hot');
 }
 
 function placeDrop(anchor){
@@ -479,12 +462,12 @@ function closeDrop(){
   state.dropFor = null;
 }
 
-$('#navlist').addEventListener('mouseleave', ()=>{ dropTimer = setTimeout(closeDrop, 160); });
-$('#moreBtn').addEventListener('mouseenter', ()=> openDrop('more', $('#moreBtn')));
+$('#moreBtn').addEventListener('mouseenter', openMore);
 $('#moreBtn').addEventListener('mouseleave', ()=>{ dropTimer = setTimeout(closeDrop, 160); });
+$('#moreBtn').addEventListener('focus', openMore);
 $('#drop').addEventListener('mouseenter', ()=> clearDropTimer());
 $('#drop').addEventListener('mouseleave', ()=>{ dropTimer = setTimeout(closeDrop, 160); });
-$('#moreBtn').onclick = e=>{ e.stopPropagation(); state.dropFor==='more' ? closeDrop() : openDrop('more', $('#moreBtn')); };
+$('#moreBtn').onclick = e=>{ e.stopPropagation(); state.dropFor==='more' ? closeDrop() : openMore(); };
 
 /* ---------- 页面 ---------- */
 function renderTabs(){
@@ -596,7 +579,7 @@ addEventListener('keydown', e=>{
 $('#fab').onclick = e=>{ e.stopPropagation(); $('#note').classList.toggle('on'); };
 document.addEventListener('click', e=>{
   if(!$('#note').contains(e.target) && e.target!==$('#fab')) $('#note').classList.remove('on');
-  if(state.dropFor!==null && !$('#drop').contains(e.target) && !e.target.closest('.navitem') && !$('#moreBtn').contains(e.target)) closeDrop();
+  if(state.dropFor!==null && !$('#drop').contains(e.target) && !$('#moreBtn').contains(e.target)) closeDrop();
 });
 addEventListener('resize', ()=>{ layoutNav(); if(state.dropFor!==null) closeDrop(); });
 
@@ -605,8 +588,7 @@ renderAll(); buildNav();
 const P = new URLSearchParams(location.search);
 const qs = P.get('open');
 if(P.has('d')){ const di=+P.get('d'); if(DOMAINS[di]) go(di, +(P.get('p')||0)); }
-if(qs === 'more') setTimeout(()=>{ openDrop('more', $('#moreBtn')); }, 120);
-if(qs === 'nav') setTimeout(()=>{ openDrop(2, $('#navlist').children[2]); }, 120);
+if(qs === 'more') setTimeout(openMore, 120);
 if(qs === 'cmd') setTimeout(openCmdk, 120);
 if(qs === 'note') setTimeout(()=>$('#note').classList.add('on'), 120);
 </script>
