@@ -305,10 +305,20 @@ S5 LSP 符号查询 → S6 命令风险分级 → S7 规则索引可检索 → S
 3. 一阶段验收前不开下一阶段；4. 笔记 ≤300 行，只写「怎么做的/为什么/差在哪」。
 
 ### 断点（每轮醒来先看这里）
-- 当前阶段：**S3 下一阶段待定（先补 S2 尾巴：TASK 层自动开合）**（S1 ✅ S2 ✅ 均 2026-12-04）
-- 下一步具体动作：在 `agent_loop.run()` 里接 `state.begin_task/end_task`，
-  让 `Scope.TASK` 跟着一轮任务自动开合；再接 `begin_turn/end_turn` 到每轮边界。
-  改完在 `tests/test_session_state.py` 旁补一条「run 结束 TASK 层已清」的联动测试。
+- 当前阶段：**S3 记忆检索排序**（S1 ✅ S2 ✅ 含尾巴，均 2026-12-04）
+- S2 尾巴已收口（2026-12-04）：TASK 层跟 `update_plan` 自动开合 ——
+  `session_state.sync_plan_to_task_state()`（纯函数，可单测）由
+  `agent_loop._sync_plan_to_task_state()` 在 update_plan 钩子里调用：
+  首份清单 `begin_task`、每份清单刷新 `plan`/`current_step` 断点、全 completed 即
+  `end_task` 清空。TURN 层则挂在 `acp_server` 每次请求边界（`begin_turn`/`end_turn`），
+  且落盘统一走 `SessionManager.save_for()`（原先 `_session_store.save` 绕过 manager，
+  snapshot 根本没进 metadata —— 这个坑本轮一并修掉）。
+- 测试：`tests/test_session_state.py` 22/22 过；端到端冒烟（save_for→resume）实证
+  TASK/DURABLE 往返、TURN 永不出库。其余五套件（retrieval/prompt_tiers/identity×2/lifecycle）全绿。
+- **接线复查（重要教训）**：上一轮的 `save()`/`resume()` 接线在真实链路上**根本没被调用** ——
+  `acp_server` 两处保存、两处恢复都直接走 `_session_store`，绕过 `SessionManager`。
+  已全部改走 `manager.save_for()` / `state.restore()`；迭代检查点保存也带上 `session_state`。
+  结论写进笔记：**能力接进 manager 不等于接进链路，必须 grep 所有 `_session_store.` 调用点**。
 - 已完成：S1 → `docs/jarvis-notes/01-agent-loop.md`；S2 → `docs/jarvis-notes/02-session-rules.md`
   （jarvis 是「主快照 + 4 辅助文件」按文件名分区、留 10 份数量裁剪、无 TTL；
   分层能力已进 nova kernel：`core/session_state.py` + `core/session.py` 接线，18/18 测试过）
@@ -316,6 +326,8 @@ S5 LSP 符号查询 → S6 命令风险分级 → S7 规则索引可检索 → S
   nova 缺「我在等你」状态、缺 SKIP_TURN、压缩是撞了才补）
 - kernel 待做（S1 结论，按优先级）：A 收敛裸 break 成 `LoopAction` >
   C 压缩前置（接 G2）> B 补 `WAITING_INPUT` > D 工具调用自动修
+- S3 起点：读 jarvis `memory/` 的检索与排序（打分公式、top-k 截断、去重），
+  对照 nova `memory_retrieval.py` 的 BM25 近似实现，差在哪写进笔记 03。
 
 ### 自动推进（2026-12-04 落实）
 

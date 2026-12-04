@@ -448,6 +448,18 @@ class SessionManager:
             meta["session_state"] = snap
         await self.store.save(self.current_session_id, messages, meta)
 
+    async def save_for(
+        self, session_id: str, messages: list[Message], metadata: dict | None = None
+    ) -> None:
+        """保存到指定会话（外壳持有 sid 时用，避免再 create 出一份空会话）。
+
+        与 ``save()`` 的唯一差别：先把 current_session_id 对齐到目标会话，
+        这样 ``state.snapshot()`` 也落到同一个 metadata 里。
+        """
+        if session_id:
+            self.current_session_id = session_id
+        await self.save(messages, metadata)
+
     async def resume(self, session_id: str) -> list[Message] | None:
         """Resume a previous session."""
         result = await self.store.load(session_id)

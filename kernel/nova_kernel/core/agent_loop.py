@@ -86,6 +86,7 @@ from nova_kernel.core.self_healer import SelfHealer, get_healer
 from nova_kernel.core.experience_engine import ExperienceEngine
 from nova_kernel.core.task_reflection import TaskReflector
 from nova_kernel.core.rules_manager import RulesManager
+from nova_kernel.core.session_state import Scope, SessionState
 
 logger = logging.getLogger(__name__)
 
@@ -623,6 +624,10 @@ class AgentRunLoop:
         except Exception as e:
             logger.debug("iteration checkpoint failed: %s", e)
 
+    def set_session_state(self, state: SessionState | None) -> None:
+        """注入会话状态。update_plan 会据此维护 task 层：开始记断点，全完成即清。"""
+        self._session_state = state
+
     def set_skills_text(self, text: str | None) -> None:
         """注入内置技能全文（放在系统提示的稳定段，利于前缀缓存）。"""
         self._skills_text = (text or None)
@@ -940,6 +945,20 @@ class AgentRunLoop:
     # 取证与结论（verdict）
     # ------------------------------------------------------------------
 
+    def _sync_plan_to_task_state(self, steps: list[dict]) -> None:
+        """把 update_plan 映射进 TASK 层；逻辑在 session_state 里（可单测）。
+
+        状态维护绝不能打断主循环，所以异常一律吞掉。
+        """
+        if self._session_state is None:
+            return
+        try:
+            from nova_kernel.core.session_state import sync_plan_to_task_state
+
+            sync_plan_to_task_state(self._session_state, steps)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("plan→task 状态同步失败（忽略）：%s", e)
+
     def _record_evidence(self, name: str, args: dict | None, result: Any) -> None:
         """把一次工具调用的真实后果记进账本。
 
@@ -1055,6 +1074,9 @@ class AgentRunLoop:
         self._no_tool_warned_once = False
         # 事中规划纪律（G4-C）：update_plan 用没用、动了多少次工具，run 收尾要对账。
         self._plan_steps: list[dict] | None = None   # 最近一次 update_plan 的全量快照
+        # 会话运行状态（三层：turn/task/durable）。由外壳注入；None 时不启用，
+        # 保持 run() 可独立运行（测试/裸跑）。
+        self._session_state: SessionState | None = None
         self._tool_calls_this_run = 0
         self._plan_reminded_once = False
         # 失败即停：同一 (工具, 参数) 连续失败到阈值就终止本轮。
@@ -1375,6 +1397,7 @@ class AgentRunLoop:
                     _steps = (tc.arguments or {}).get("steps") if isinstance(tc.arguments, dict) else None
                     if isinstance(_steps, list):
                         self._plan_steps = _steps
+                        self._sync_plan_to_task_state(_steps)
 
                 # Emit tool_call event
                 if self._on_event:

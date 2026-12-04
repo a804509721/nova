@@ -98,6 +98,22 @@
 - 测试：`kernel/tests/test_session_state.py` 18 个用例全过（零依赖，`.venv/bin/python` 直跑）；
   接线冒烟实测——TASK/DURABLE 值存取往返成功，TURN 值恢复后为 None。
 
-**还没做的（下一阶段尾巴）**：nova 的 `Scope.TASK` 目前只由调用方手动 `begin_task/end_task`，
-没有在 `agent_loop.run()` 里自动开合。也就是说"分层的能力"有了，"分层的自动化"还没接。
-留给 S2 收尾或 S3 顺手做，别算已成。
+**尾巴已补（2026-12-04，同日收口）**：
+
+- TASK 层的开关不再靠调用方手搓：`session_state.sync_plan_to_task_state(state, steps)`
+  是纯函数（好测），`agent_loop` 在 `update_plan` 钩子里转发调用。契约三条：首份清单
+  `begin_task(首个标题)`；每份清单刷新 `plan` 与 `current_step`（断点就靠这个）；清单
+  全部 completed → `end_task()` 清空，不留跨任务残渣。
+- TURN 层挂在请求边界：`acp_server` 每次请求 `begin_turn()`，收尾 `end_turn()`。
+  TURN 永不出库，异常残留由下一次 `begin_turn` 自然清掉 —— 所以不必为它加 finally。
+- **顺手修掉一个真坑**：`_handle_chat` 原来直接 `self._session_store.save(...)`，
+  绕过了 `SessionManager`，于是上一轮接的 `state.snapshot()` 压根没进 metadata。
+  改成统一的 `SessionManager.save_for(sid, ...)`（新增，先对齐 current_session_id 再 save）。
+  教训：接了新能力要顺着**所有**调用路径查一遍，只改 manager 自己的 save 是假的。
+- **同一个坑踩了第二次，连带修掉**：两条恢复路径（`_handle_chat` 与流式）都直接
+  `_session_store.load(sid)`，同样绕过 manager —— 上一轮接的 `state.restore()` 同样没生效。
+  现已在两处 resume 后显式 `state.restore(metadata.get("session_state"))`，且顺序在
+  `begin_turn()` 之前（先接回 TASK/DURABLE，再开新 turn）。
+- 迭代检查点（`index=False` 那条高频保存）也带了 `session_state`：崩溃重启后任务断点不丢。
+- 测试：`test_session_state.py` 22/22（新增 4 条 plan 联动）；端到端冒烟 save_for→resume
+  实证三层往返、TURN 为 None；identity×2 / retrieval / prompt_tiers / lifecycle 全绿。

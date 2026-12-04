@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from nova_kernel.core.session_state import Scope, SessionState
+from nova_kernel.core.session_state import Scope, SessionState, sync_plan_to_task_state
 
 
 def test_near_layer_overrides_far_and_falls_back_after_turn():
@@ -217,6 +217,52 @@ def test_has_content_ignores_turn_only():
     assert st.has_content() is False
     st.set("y", 2, Scope.TASK)
     assert st.has_content() is True
+
+
+def test_sync_plan_opens_task_and_tracks_current_step():
+    st = SessionState()
+    sync_plan_to_task_state(
+        st,
+        [
+            {"title": "读源码", "status": "completed"},
+            {"title": "写笔记", "status": "in_progress"},
+            {"title": "落 kernel", "status": "pending"},
+        ],
+    )
+    assert st.get("__task_id__") == "读源码"
+    assert st.get("current_step") == "写笔记"
+    assert st.get("plan") == ["读源码", "写笔记", "落 kernel"]
+    assert st.scope_of("current_step") == Scope.TASK
+
+
+def test_sync_plan_keeps_task_across_updates():
+    st = SessionState()
+    sync_plan_to_task_state(st, [{"title": "T1", "status": "in_progress"}])
+    tid = st.get("__task_id__")
+    sync_plan_to_task_state(
+        st, [{"title": "T1", "status": "completed"}, {"title": "T2", "status": "in_progress"}]
+    )
+    assert st.get("__task_id__") == tid
+    assert st.get("current_step") == "T2"
+
+
+def test_sync_plan_all_completed_clears_task_layer():
+    st = SessionState()
+    st.set("durable_keep", "x", Scope.DURABLE)
+    sync_plan_to_task_state(
+        st, [{"title": "A", "status": "completed"}, {"title": "B", "status": "completed"}]
+    )
+    assert st.stats()["task"] == 0
+    assert st.get("current_step") is None
+    assert st.get("durable_keep") == "x"
+
+
+def test_sync_plan_is_noop_on_garbage():
+    st = SessionState()
+    sync_plan_to_task_state(st, [])
+    sync_plan_to_task_state(st, ["not a dict"])
+    sync_plan_to_task_state(None, [{"title": "x", "status": "in_progress"}])
+    assert st.stats() == {"turn": 0, "task": 0, "durable": 0}
 
 
 def main() -> int:

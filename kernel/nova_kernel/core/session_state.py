@@ -249,3 +249,28 @@ class SessionState:
         victims = sorted(layer.items(), key=lambda kv: kv[1].updated_at)[:overflow]
         for k, _ in victims:
             layer.pop(k, None)
+
+
+def sync_plan_to_task_state(state: "SessionState", steps: list[dict]) -> None:
+    """把 update_plan 的快照映射进 TASK 层（agent_loop 与测试共用的纯逻辑）。
+
+    契约：
+    - 首个清单开启任务（``begin_task(首个标题)``），此后沿用同一任务标识；
+    - 每份清单都刷新 ``plan`` 与 ``current_step``（断点就靠它）；
+    - 清单全部 completed → ``end_task()`` 清空 TASK 层，不留跨任务残渣。
+    """
+    if state is None or not steps:
+        return
+    items = [s for s in steps if isinstance(s, dict)]
+    titles = [str(s.get("title") or "") for s in items]
+    statuses = [s.get("status") for s in items]
+    if not titles:
+        return
+    if state.get("__task_id__") is None:
+        state.begin_task(titles[0] or "task")
+    state.set("plan", titles, Scope.TASK)
+    current = next((t for t, s in zip(titles, statuses) if s == "in_progress"), None)
+    if current:
+        state.set("current_step", current, Scope.TASK)
+    if statuses and all(s == "completed" for s in statuses):
+        state.end_task()

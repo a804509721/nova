@@ -578,6 +578,9 @@ class ACPServer:
             # 本次运行内认证失败过的目标：共享可变集合，避免模型换个密码反复问人
             "credential_failures": set(),
         })
+        # 会话状态（turn/task/durable）交给 agent 维护：update_plan 会开合 TASK 层。
+        if self._session_manager is not None:
+            agent.set_session_state(self._session_manager.state)
         return agent
 
     # ── Request dispatch ──────────────────────────────────────────────
@@ -721,6 +724,15 @@ class ACPServer:
             if loaded:
                 self._agent.set_messages(loaded[0])
                 self._active_session_id = session_id
+                # 续聊必须把 TASK/DURABLE 一起接回来，否则"上次干到哪"就断了。
+                if self._session_manager:
+                    self._session_manager.state.restore(
+                        (loaded[1] or {}).get("session_state")
+                    )
+
+        # 每轮请求开一个新 turn。turn 层永不出库，异常残留也会被下一次 begin_turn 清掉。
+        if self._session_manager:
+            self._session_manager.state.begin_turn()
 
         # Collect full response
         response_text = ""
@@ -733,15 +745,15 @@ class ACPServer:
 
         # Save session
         if self._session_manager:
-            if not self._active_session_id:
-                self._active_session_id = await self._session_manager.create(
-                    {"model": model, "workspace": self.workspace}
+            # 只在已有会话时落盘（保持原行为：不因一次 chat 就凭空建会话）。
+            # 走 manager.save_for，才能把 state.snapshot() 一起写进 metadata。
+            if self._active_session_id:
+                await self._session_manager.save_for(
+                    self._active_session_id,
+                    self._agent.get_messages(),
+                    {"model": model, "workspace": self.workspace},
                 )
-            await self._session_store.save(
-                self._active_session_id,
-                self._agent.get_messages(),
-                {"model": model, "workspace": self.workspace},
-            )
+            self._session_manager.state.end_turn()
 
         usage = self._agent.get_usage_summary() if hasattr(self._agent, "get_usage_summary") else {}
 
@@ -858,15 +870,20 @@ class ACPServer:
                     loaded = await self._session_store.load(active_sid)
                     if loaded:
                         agent.set_messages(loaded[0])
+                        if self._session_manager:
+                            self._session_manager.state.restore(
+                                (loaded[1] or {}).get("session_state")
+                            )
 
                 # 每轮迭代做检查点保存（跳过 FTS 索引），崩溃后可从最近一轮续跑
                 if self._session_store and active_sid:
                     async def _save_checkpoint() -> None:
+                        meta = {"model": model, "workspace": self.workspace}
+                        # 断点续跑也要带上任务态：否则崩溃重启后 TASK 断点白丢。
+                        if self._session_manager:
+                            meta["session_state"] = self._session_manager.state.snapshot()
                         await self._session_store.save(
-                            active_sid,
-                            agent.get_messages(),
-                            {"model": model, "workspace": self.workspace},
-                            index=False,
+                            active_sid, agent.get_messages(), meta, index=False
                         )
                     agent.set_iteration_callback(_save_checkpoint)
 
@@ -880,6 +897,9 @@ class ACPServer:
                 if hasattr(agent, "set_thinking_callback"):
                     agent.set_thinking_callback(_thinking)
 
+                if self._session_manager:
+                    self._session_manager.state.begin_turn()
+
                 # Stream chunks as notifications
                 full_text = ""
                 async for chunk in agent.run(message, images=images, conv_id=stream_id):
@@ -890,12 +910,13 @@ class ACPServer:
                     )
 
                 # Save session（正常结束：全量保存并重建 FTS 索引）
-                if self._session_store and active_sid:
-                    await self._session_store.save(
+                if self._session_manager and active_sid and self._session_store:
+                    await self._session_manager.save_for(
                         active_sid,
                         agent.get_messages(),
                         {"model": model, "workspace": self.workspace},
                     )
+                    self._session_manager.state.end_turn()
 
                 usage = agent.get_usage_summary() if hasattr(agent, "get_usage_summary") else {}
                 # 结论随 done 一起带出去：外壳就算漏听 completionVerdict 通知，
