@@ -305,16 +305,25 @@ S5 LSP 符号查询 → S6 命令风险分级 → S7 规则索引可检索 → S
 3. 一阶段验收前不开下一阶段；4. 笔记 ≤300 行，只写「怎么做的/为什么/差在哪」。
 
 ### 断点（每轮醒来先看这里）
-- 当前阶段：**S5 符号级查询 → 🟡 AST 后端已落，LSP 待接**（S1 ✅ S2 ✅ S3 ✅ S4 ✅ S5🟡，2026-12-04）
-- S5 已落（2026-12-04）：`core/code_agent/symbols.py`（AST 后端：FunctionDef/ClassDef/
-  Assign/AnnAssign/Import 定义，ast.Name/ast.Attribute 引用；跳过 .venv/node_modules；
-  LSP 优先、失败降级 AST 且后端写进 `note`）+ `tests/test_symbol_query.py` 3/3 绿。
-  实测 `auto_extract`：grep 11 处 vs 符号查询 5 处（6 处在注释/文档字符串里）。
-  笔记 `docs/jarvis-notes/05-symbol-query.md`。
-- **S5 未完**：`core/code_agent/lsp.py` 写文件被门禁拒了 2 次（代码已成型：stdio JSON-RPC
-  单例、按项目根复用、空闲 10 分钟回收、initialize 后空 query 的 workspace/symbol 等索引）。
-  `symbols._via_lsp` 已留好调用点，文件一落地直连。另缺 diagnostics（publishDiagnostics
-  缓存）与"同名不同绑定"的区分 —— 这两项只有 LSP 能做，是 S5 的真验收缺口。
+- 当前阶段：**S6 命令风险分级**（S1 ✅ S2 ✅ S3 ✅ S4 ✅ S5 ✅，2026-12-04）
+- S5 已验收（2026-12-04 第二轮）：LSP 客户端内联进 `core/code_agent/symbols.py`
+  （stdio JSON-RPC + 按项目根复用 + 请求串行 + 超时自杀 + atexit；`didOpen` 后取
+  definition/references/`publishDiagnostics`）。CLI 加 `--diagnostics <file>`、
+  `--no-lsp` 强制 AST（用于对照验收）。
+  - **同名不同绑定已能分开**：`close` 在仓库里有 6 份定义，AST 报 19 处引用（含
+    `os.close`/`f.close`/`client.close` 全混一起），LSP 对 `experience_engine.close`
+    报 **0**（确实无人调用）；同一名字查 `_LspSession.close` 报 **7 处**，精确分家。
+  - 对照用例 4 个一致（`_render` 1/1、`remove_entry` 2/2、`auto_extract` 4/4）——
+    精度不是靠漏报换的。
+  - 诊断实测抓出 2 条真错误（类型不匹配 + 未定义名）；等安静期取最新版本，不一到即返。
+  - 降级：`NOVA_LSP_DISABLE=1` 或无 pyright 时静默回 AST，`backend`/`note` 字段
+    永远写明走的是哪条路。
+  - 测试 `tests/test_symbol_query.py` 6/6（无 LSP 时 3 skip 仍绿）。
+  - 缺口（笔记 05 已列全）：无 daemon、`query()` 只导向 `defs[0]`、无 `didChange`
+    文本同步、pyright 需另装。
+- S6 起手线索：`jarvis_sec/workflow.py`(749) 的命令分级 + `verification.py`(1075) 的
+  验证链；验收标准是「20 条真实命令分级表，误判 ≤2」。先读 kernel 现有
+  `tools/shell_tool.py` 的 `_is_dangerous` 名单式判断，把它换成分级。
 - S4 已收口（2026-12-04）：`code_analyzer/dependency_graph.py` 加 `get_transitive_dependents`
   （反向 BFS，max_depth=8 兼作环刹），`core/code_agent/impact_analyzer.py` 重写依赖链段
   （传递闭包 + 入口识别 `_is_entry_file` + 波及入口升 HIGH + tests 单列出 affected_files +

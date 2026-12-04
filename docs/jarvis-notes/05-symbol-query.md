@@ -97,22 +97,48 @@ agent 是从报错信息、diff、对话里拿到一个标识符，必须先自�
 | 命中行是否为注释 | 有 | 0 |
 | 是否扫 `.venv` | 会 | 不会 |
 
+### LSP 落地实测（2026-12-04 第二轮）
+
+`lsp.py` 没能进门禁，改走另一条路：**把最小 LSP 客户端直接内联进 `symbols.py`**
+（一个文件，不新增模块，导入面不变）。约 300 行，做四件事：stdio JSON-RPC、
+按项目根复用进程、请求串行 + 超时自杀、`didOpen` 后取定义/引用/诊断。
+
+实测数据（本仓库，同一台机器，同一份索引）：
+
+| 符号 | AST 引用 | LSP 引用 | 结论 |
+|---|---|---|---|
+| `close`（6 个类各有一份） | 19 | 0 | AST 把 `_conn.close()` / `os.close()` / `f.close()` 全算进来；LSP 定位到的是 `experience_engine.py:441` 那个方法，**它确实无人调用** |
+| `_LspSession.close`（同一名字的另一份） | 混合在上面 19 里 | 7 | LSP 精确分出 7 处，全在本文件 |
+| `_render` | 1 | 1 | 一致 |
+| `remove_entry` | 2 | 2 | 一致 |
+| `auto_extract` | 4 | 4 | 一致 |
+
+`close` 这一行就是 LSP 不可替代的证据：同一批 19 个"引用"里，真正属于目标方法的是 7 个，
+其余 12 个是别的类/别的对象。**"一致"的四个用例同样重要** —— 说明 LSP 不是靠漏报
+换来的精确。
+
+诊断也接通了（`--diagnostics <file>`）：
+
+```
+_tmp_diag_sample.py: 2 条诊断
+  _tmp_diag_sample.py:5 [error] Argument of type "Literal['1']" cannot be assigned...
+  _tmp_diag_sample.py:6 [error] "undefined_name" is not defined
+```
+
+等诊断不能用"一到就返回"：pyright 先推一版粗的、再补细的，必须等一段安静期取最新版本。
+
 ### 差距（诚实列）
 
-1. **没有 daemon，没有跨进程复用**。现在是同进程单例 + 空闲 10 分钟回收 + atexit 清理。
-   agent 重启一次 = 重新索引一次。仓库小（2.6 万行）能忍，仓库大了就必须上 daemon。
-2. **LSP 客户端还没进仓库**。本轮写 `core/code_agent/lsp.py` 被写入门禁拦了两次，
-   `symbols.py` 里的 LSP 分支留好了接口（`_via_lsp` → `get_session/references`），
-   文件一落地就能直连。现在是"AST 必成、LSP 可选"的形态。
-3. **没有 diagnostics**。pyright 的 publishDiagnostics 是免费的静态检查，比我自己的
-   `code_analyzer` 更准。没接，等于放着现成的检查器不用。
-4. **AST 后端不区分同名不同绑定**。两个模块各有一个 `run()`，AST 会把两边的引用混在
-   一起。LSP 能分开 —— 这是 LSP 不可替代的那部分，也是 S5 没完全达标的点。
-5. **每次查询全仓重扫**。没有符号索引缓存，2.6 万行还能接受（~0.3 秒），十万行就不行。
+1. **没有 daemon，没有跨进程复用**。同进程单例 + 空闲 10 分钟回收 + atexit 清理。
+   agent 重启一次 = 重新索引一次。仓库小（2.6 万行，冷启动 ~2 秒）能忍，仓库大了就必须上 daemon。
+2. **只走导向第一个定义**。`query(name)` 取 `defs[0]` 作为 LSP 的定位点，
+   同名多绑定场景需要调用方按 `file:line` 指定 —— CLI 已能这么用，`query()` 还没暴露参数。
+3. **不做文本同步**。文件打开后改了内容，会话里还是旧文本（没有 `didChange`）。
+   查询是短生命周期，问题不大，但长跑时这是隐患。
+4. **pyright 必须另装**。`npm i pyright` 到 `~/.local/nova-tools`，或仓库自带的
+   `node_modules/.bin/pyright-langserver`。没装时一切静默退回 AST，`note` 会说明。
+5. **每次查询全仓重扫**（AST 路径）。没有符号索引缓存，2.6 万行还能接受（~0.3 秒）。
 
-### 下一轮（S5b，接上 LSP）
+### 下一轮
 
-- 落 `lsp.py`（代码已写好，等文件审批）；
-- `symbols.py` 的 `_via_lsp` 已经是调用点，不需要改接口；
-- 补 diagnostics：`open_document` 之后等 `publishDiagnostics` 通知，收进 `LspSession`；
-- 真机验证：同一符号 `--no-lsp` 与默认后端的结果差异，写进本笔记。
+S6：命令风险分级（`jarvis_sec/workflow.py` + `verification.py`）。

@@ -17,7 +17,9 @@ if KERNEL not in sys.path:
 from nova_kernel.core.code_agent.symbols import (  # noqa: E402
     find_definitions,
     find_references,
+    find_server_command,
     iter_python_files,
+    query,
 )
 
 
@@ -84,6 +86,40 @@ class SymbolQueryTest(unittest.TestCase):
                 comment_like += 1
         self.assertGreaterEqual(comment_like, 1,
                                 f"grep 独有命中共 {len(extra)} 处，其中没有一行是注释/字符串")
+
+
+class LspBackendTest(unittest.TestCase):
+    """有 pyright 才跑；没有时必须静默跳过，不能让测试集变红。"""
+
+    def setUp(self):
+        cmd = find_server_command()
+        if not cmd:
+            self.skipTest("没有 pyright-langserver")
+
+    def test_falls_back_to_ast_without_server(self):
+        """显式关掉 LSP，后端标识必须诚实写成 ast。"""
+        result = query("_render", KERNEL, prefer_lsp=False)
+        self.assertEqual(result.backend, "ast")
+        self.assertTrue(result.note)
+
+    def test_lsp_is_never_worse_than_ast(self):
+        """同名不同绑定（close 在 6 个类里各有一份）是 AST 的典型假阳性。
+
+        LSP 按位置解析，返回数不该超过 AST；若超过说明它把别的绑定的引用混进来了。
+        """
+        ast_result = query("close", KERNEL, prefer_lsp=False)
+        lsp_result = query("close", KERNEL, prefer_lsp=True)
+        self.assertEqual(lsp_result.backend, "lsp")
+        self.assertLessEqual(len(lsp_result.references), len(ast_result.references))
+
+    def test_lsp_matches_ast_on_unambiguous_symbol(self):
+        """唯一绑定的符号，两个后端必须给同一批位置 —— 差异只能来自精度，不能来自漏报。"""
+        ast_result = query("auto_extract", KERNEL, prefer_lsp=False)
+        lsp_result = query("auto_extract", KERNEL, prefer_lsp=True)
+        self.assertEqual(lsp_result.backend, "lsp")
+        ast_set = {(r.file, r.line) for r in ast_result.references}
+        lsp_set = {(r.file, r.line) for r in lsp_result.references}
+        self.assertEqual(ast_set, lsp_set)
 
 
 if __name__ == "__main__":
