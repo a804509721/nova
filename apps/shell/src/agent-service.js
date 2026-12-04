@@ -705,7 +705,10 @@ function startRun(ws, modelCfg, prompt, convId, images, opts) {
         if (ig.intent !== 'execute') {
           toolMask = toolMaskFor(ig.intent); // [] -> kernel discloses zero schemas
           const hint = ig.intent === 'unclear'
-            ? '\u3010\u672c\u8f6e\u6a21\u5f0f\uff1a\u5148\u6f84\u6e05\u3011\u610f\u56fe\u4e0d\u660e\u786e\uff0c\u8bf7\u5148\u7528\u4e00\u53e5\u8bdd\u95ee\u6e05\u695a\u7528\u6237\u8981\u4ec0\u4e48\uff0c\u4e0d\u8981\u81ea\u4f5c\u4e3b\u5f20\u5f00\u59cb\u5de5\u4f5c\u3002'
+            // 原来这里写的是「先澄清，不要自作主张开始工作」——等于每轮都在教它反问。
+            // 用户的真实反馈是「做一件事他一直问我」：这句注入的优先级高于系统提示，
+            // 提示词里禁多少遍都没用。改成默认自行判断，做完一句话说明假设。
+            ? '【本轮模式：自行判断】意图不够明确时不要反问用户，按最合理的一种理解直接做完，末尾用一句话说明你的理解。'
             : systemHintFor(ig.intent);
           if (hint) basePrompt = hint + '\n\n' + prompt;
           console.log('[intent] convId=' + convId + ' intent=' + ig.intent + ' conf=' + ig.confidence + ' reason=' + ig.reason + ' toolMask=' + JSON.stringify(toolMask));
