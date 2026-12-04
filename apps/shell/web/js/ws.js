@@ -1,7 +1,7 @@
 /* ===== WebSocket 连接 + 消息分发 + 弱网队列 + 审批 ===== */
 import { state, els } from './state.js';
 import { openModal, closeModal } from './modal.js';
-import { addPlan, addAsst, addTool, addToolCall, addErr, showThinking, hideThinking, endRun, renderMarkdown, setStat, scroll, showPlan, resetPlanCard, streamRender } from './views/chat.js';
+import { addPlan, addAsst, addTool, addToolCall, addErr, showThinking, hideThinking, setProgressLabel, endRun, renderMarkdown, setStat, scroll, showPlan, resetPlanCard, streamRender } from './views/chat.js';
 import { dockClearCmds, dockResetPlan, dockDiff } from './views/rundock.js';
 import { renderNotifs } from './views/notif.js';
 import { loadTasks, renderTasks } from './views/tasks.js';
@@ -445,16 +445,18 @@ export function connect(){
     }else if(m.type==='tool'){
       if(m.convId&&m.convId!==state.currentConv)return;
       if(m.taskId)return; // 后台任务的工具消息，不污染当前聊天
-      hideThinking();
-      addTool(m.text);
       state.runToolCount=(state.runToolCount||0)+1;
+      // 工具密集的长任务：进度气泡原地更新步数，不再每次 hideThinking()。
+      // 用户盯着空白正文以为死机——正文区至少得有一行「还在动」。
+      setProgressLabel('执行中 · 已 '+state.runToolCount+' 步');
+      addTool(m.text);
       bus('tool',{text:m.text||''});
     }else if(m.type==='tool_call'){
       if(m.convId&&m.convId!==state.currentConv)return;
       if(m.taskId)return;
-      hideThinking();
-      addToolCall(m);
       state.runToolCount=(state.runToolCount||0)+1;
+      setProgressLabel('执行中 · 已 '+state.runToolCount+' 步');
+      addToolCall(m);
       bus('tool-call',{tool:m.tool||'',status:m.status||'',error:(m.status==='error'||!!m.isError)});
     }else if(m.type==='error'){
       hideThinking();

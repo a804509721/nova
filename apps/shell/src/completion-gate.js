@@ -78,6 +78,7 @@ function classifyTool(name) {
  * @param {number} input.fileWriteCalls  本次成功调用文件写入类工具的次序
  * @param {number} input.shellCalls      本次调用 shell 类工具的次数
  * @param {boolean} input.prevTurnHadChanges 上一轮是否真的改过文件（判据 7b 用）
+ * @param {boolean} input.prevTurnHadShell   上一轮是否真的跑过终端命令（判据 4 用）
  * @returns {{verdict:string, ok:boolean, code:string, reason:string, message:string}}
  */
 function verifyCompletion(input) {
@@ -90,6 +91,7 @@ function verifyCompletion(input) {
   const fileWriteCalls = Number(o.fileWriteCalls || 0);
   const shellCalls = Number(o.shellCalls || 0);
   const prevTurnHadChanges = !!o.prevTurnHadChanges;
+  const prevTurnHadShell = !!o.prevTurnHadShell;
 
   const pass = (verdict, code, reason, message) =>
     ({ verdict, ok: true, code, reason, message: message || '' });
@@ -123,8 +125,11 @@ function verifyCompletion(input) {
       + '（模型可能只读了文件就宣布完成，或编造了修改与测试结果。请重发任务并要求它真正落盘。）');
   }
 
-  // 4. 声称测试通过，但一次命令都没跑
-  if (claimsTest && shellCalls === 0) {
+  // 4. 声称测试通过，但一次命令都没跑。
+  // 跨轮误判修复：测试真在上一轮跑完、用户一句话把「复述结果」切成新一轮时，
+  // 本轮 shellCalls=0，但上一轮有真实终端调用——这时结论有来源，不该拦。
+  // 只认「紧邻的上一轮」跑过命令，避免陈年旧命令给任意空口声称背书。
+  if (claimsTest && shellCalls === 0 && !prevTurnHadShell) {
     return fail('contradiction', 'no-test-run',
       '声称测试通过，但本次未执行任何命令',
       '✗ 未通过完成度校验：回答里声称「测试通过」，但本次运行**没有执行过任何命令**，'

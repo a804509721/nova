@@ -798,6 +798,10 @@ function startRun(ws, modelCfg, prompt, convId, images, opts) {
         // 判据 7b 输入：上一轮是否真的落过盘。在 flushAssistant 之前读会话，
         // 拿到的还是上一轮的历史（本轮 diff 消息要后面才写）。
         let prevTurnHadChanges = false;
+        // 跨轮误判修复：测试在上一轮跑完，用户一句话插进来把「复述结果」切成新一轮，
+        // 本轮 shellCalls=0 就被判「声称测试通过但没执行命令」。和 prevTurnHadChanges
+        // 同一个窗口里顺带看上一轮有没有跑过终端命令，喂给判据 4（no-test-run）。
+        let prevTurnHadShell = false;
         try {
           const hist = store.getConversation(convId);
           const msgs = (hist && hist.messages) || [];
@@ -818,7 +822,11 @@ function startRun(ws, modelCfg, prompt, convId, images, opts) {
               const m = msgs[i];
               if (m && m.mode === 'diff' && (m.diffFiles || []).length > 0) {
                 prevTurnHadChanges = true;
-                break;
+              }
+              // 上一轮真的跑过终端命令（测试/构建等）：role=tool + shell 类工具名，
+              // 或 runLogs 里 kind=shell/tool_call。本轮复述测试结果就不该拦。
+              if (m && m.role === 'tool' && classifyTool(m.tool || '') === 'shell') {
+                prevTurnHadShell = true;
               }
             }
           }
@@ -833,6 +841,7 @@ function startRun(ws, modelCfg, prompt, convId, images, opts) {
           fileWriteCalls,
           shellCalls,
           prevTurnHadChanges,
+          prevTurnHadShell,
         });
         // ===== 成本真值校验：模型报了钱但网关没真值 → 只记事件，不污染正文 =====
         // 以前这里往正文追加「系统提示：本轮网关未提供成本真值…」，效果是负的：

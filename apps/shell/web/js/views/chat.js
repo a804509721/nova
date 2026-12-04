@@ -102,6 +102,16 @@ export function showThinking(label){
 
 export function hideThinking(){if(state.thinkingEl){state.thinkingEl.remove();state.thinkingEl=null;}}
 
+// 工具密集的长任务：进度气泡原地更新步数，别一收到工具消息就删。
+// 原来 tool/tool_call 一到就 hideThinking()，50 次工具调用的气泡刚建就被抹，
+// 用户盯着空白正文 12 分钟以为死机（原话「你煞笔 不回复了」）。
+// 只报步数、不报工具名——既不啰嗦，又能看出还在动。
+export function setProgressLabel(label){
+  if(!state.thinkingEl){showThinking(label);return;}
+  const tl=state.thinkingEl.querySelector('.tl');
+  if(tl)tl.textContent=String(label||'').slice(0,40);
+}
+
 /* ===== 讨论轮数条：输入「讨论：」前缀时显示，否则隐藏 ===== */
 function showDiscussBar(){const b=document.getElementById('discussBar');if(b)b.style.display='flex';}
 function hideDiscussBar(){const b=document.getElementById('discussBar');if(b)b.style.display='none';}

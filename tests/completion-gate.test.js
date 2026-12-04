@@ -150,6 +150,26 @@ test('内部文件：任意层级的 .nova/ 都过滤，正常源码路径不误
   assert.strictEqual(isInternalPath(null), false);
 });
 
+test('跨轮复述：测试在上一轮跑完、本轮零命令 → 不误判（c91fced 现场）', () => {
+  // 线上 c91fced：模型上一轮真跑了 352 个测试，用户一句「你煞笔 不回复了」
+  // 把「复述结果」切成新一轮，本轮 shellCalls=0。上一轮有终端调用就该放行。
+  const r = run({
+    text: '改动已经提交，352 个测试全部通过；只有重启接口的鉴权没有通过。',
+    changedFiles: 0, fileWriteCalls: 0, shellCalls: 0,
+    prevTurnHadShell: true,
+  });
+  assert.strictEqual(r.ok, true);
+});
+
+test('跨轮复述但有前轮命令证据也不能给空口声称背书（隔轮不算）', () => {
+  // 没有 prevTurnHadShell 时仍是原判：本轮零命令 + 声称测试通过 → 拦。
+  const r = run({
+    text: '测试通过。', changedFiles: 0, fileWriteCalls: 0, shellCalls: 0,
+  });
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.code, 'no-test-run');
+});
+
 test('工具分类：写文件 / 跑命令 / 其它', () => {
   assert.strictEqual(classifyTool('write_file'), 'write');
   assert.strictEqual(classifyTool('apply_patch'), 'write');
