@@ -119,9 +119,12 @@ module.exports = function createLongrunService({ config, store, agents, utils, b
       // 并发锁拒绝：显式信号，轮次回退重试（不计失败）
       if (handle && handle.rejected) { resolve({ rc: -2, rejected: true }); return; }
       run.currentHandle = handle;
-      // 单轮兜底超时：内核正常一轮 20~90s，超上限视为卡死，cancel 后计失败
+      // 单轮兜底超时：原来 15 分钟写死，注释还按「正常一轮 20~90s」估的。
+      // 但「读源码→学→改内核→补测试→提交」这类重活一轮干满 15 分钟很正常，
+      // 结果每轮都被当卡死 cancel、计失败，连着两轮直接熔断——是误判不是卡死。
+      // 提到 30 分钟；仍受总时限 maxMinutes 约束（取剩余时间），不会跑飞。
       const remaining = run.deadline - Date.now();
-      const guardMs = Math.max(Math.min(remaining - 1000, 15 * 60000), 60000);
+      const guardMs = Math.max(Math.min(remaining - 1000, 30 * 60000), 60000);
       const guard = setTimeout(() => {
         if (!doneInfo) {
           try { handle.cancel && handle.cancel(); } catch {}
@@ -214,9 +217,23 @@ module.exports = function createLongrunService({ config, store, agents, utils, b
     }
   }
 
+  function fusedFlag(ws) { return path.join(ws, '.nova', 'longrun', 'fused.flag'); }
+
   function finish(run, reason) {
     run.state = 'finished';
     run.finishedAt = Date.now();
+    // 熔断停机要落一个标记：看门狗只查 running，熔断后 run 被移出列表，
+    // 它看到空列表就每 20 分钟重启一次，直到当日上限——熔断等于没熔断。
+    // 写标记让看门狗认得出「这是主动熔断，别再拉起来」。
+    try {
+      const flag = fusedFlag(workspaceDir());
+      fs.mkdirSync(path.dirname(flag), { recursive: true });
+      if (/熔断/.test(reason)) {
+        fs.writeFileSync(flag, JSON.stringify({ at: Date.now(), reason }), 'utf8');
+      } else {
+        fs.rmSync(flag, { force: true }); // 正常收工清标记，下次能重启
+      }
+    } catch (e) { console.warn('[longrun] 熔断标记写入失败:', e.message); }
     postReport(run, `🏁 ${reason}`);
     const n = store.addNotification('longrun', '长跑结束', reason.slice(0, 30), run.convId);
     if (run.ws && run.ws.readyState === 1) safeSend(run.ws, { type: 'notify', notif: n });
@@ -240,6 +257,9 @@ module.exports = function createLongrunService({ config, store, agents, utils, b
       push: !!push, summaries: [], pendingQuestions: [], answers: [],
       stopped: false, state: 'starting', startedAt: Date.now(),
     };
+    // 手动/看门狗重新启动：清掉上一次的熔断标记（正常收工已在 finish 清过，
+    // 这里兜底，保证「熔断后被人有意重启」能干净开始）。
+    try { fs.rmSync(fusedFlag(workspaceDir()), { force: true }); } catch {}
     runs.set(convId, run);
     loop(run).catch(e => {
       console.log('[longrun] loop ERROR:', e.message);

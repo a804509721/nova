@@ -16,6 +16,13 @@ if grep -q '^## G3.*🎉\|^## G3.*✅ 完成\|G3 全部阶段已完成' "$ROOT/d
   say "G3 已收口，看门狗退出"; exit 0
 fi
 
+# 1b) 熔断停机不认熔断，就会每 20 分钟重启一次直到当日上限——熔断等于没熔断。
+# longrun-service 在熔断时写 fused.flag，看门狗看到就停手，等人排查。
+FLAG=$(find "$ROOT" -path '*/.nova/longrun/fused.flag' -type f 2>/dev/null | head -1)
+if [ -n "$FLAG" ]; then
+  say "长跑已熔断停机（$(head -c 200 "$FLAG" 2>/dev/null)），看门狗不再重启"; exit 0
+fi
+
 # 2) 令牌：从正在监听的服务进程环境里取（NOVA_TOKEN 优先于 data/.auth-token）
 TOK=""
 PID=$(ss -lptnH "sport = :${BASE##*:}" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)
