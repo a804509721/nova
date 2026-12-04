@@ -256,7 +256,31 @@ class BrowserTool(Tool):
             pass
 
     @classmethod
+    async def _media_playing(cls) -> bool:
+        """页面里有正在播放的 <video>/<audio> 就别回收——用户让它「播放个东西」，
+        光看着不动也会在 idle 到期时被关掉视频。查询失败一律按非播放处理。"""
+        try:
+            page = cls._page
+            if page is None or page.is_closed():
+                return False
+            return bool(await page.evaluate(
+                "() => [...document.querySelectorAll('video,audio')].some("
+                "m => !m.paused && !m.ended && m.readyState > 2)"
+            ))
+        except Exception:  # noqa: BLE001
+            return False
+
+    @classmethod
     async def _shutdown(cls) -> None:
+        # 视频/音频还在播 → 跳过这次回收，过 IDLE_CLOSE_SECONDS 再看。
+        # 只给媒体页面续命，普通静态页照旧 180s 回收内存。
+        try:
+            if await cls._media_playing():
+                cls._idle_handle = asyncio.get_event_loop().call_later(
+                    IDLE_CLOSE_SECONDS, cls._schedule_shutdown)
+                return
+        except Exception:  # noqa: BLE001
+            pass
         try:
             if cls._browser is not None:
                 await cls._browser.close()

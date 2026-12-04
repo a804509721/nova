@@ -154,5 +154,53 @@ class RealBrowserSmoke(unittest.TestCase):
         self._run(body())
 
 
+@unittest.skipIf(BrowserTool is None, _SKIP_MSG)
+class IdleRecycleTest(unittest.TestCase):
+    """播放中的页面不该被 idle 回收（用户让它播视频，光看着不动不该被关）。"""
+
+    def setUp(self):
+        self._page = BrowserTool._page
+        self._browser = BrowserTool._browser
+        self._handle = BrowserTool._idle_handle
+        self._panel_dir = BrowserTool._panel_dir
+        self._panel_clear = BrowserTool._panel_clear
+
+    def tearDown(self):
+        BrowserTool._page = self._page
+        BrowserTool._browser = self._browser
+        BrowserTool._idle_handle = self._handle
+        BrowserTool._panel_dir = self._panel_dir
+        BrowserTool._panel_clear = self._panel_clear
+
+    def _fake_page(self, playing):
+        class P:
+            def is_closed(self):
+                return False
+
+            async def evaluate(self, _js):
+                return playing
+        return P()
+
+    def test_playing_page_skips_shutdown(self):
+        import asyncio
+        BrowserTool._page = self._fake_page(True)
+        BrowserTool._browser = object()          # 真关掉就把引用清了，此处不该发生
+        calls = []
+        BrowserTool._panel_clear = classmethod(lambda cls: calls.append("clear"))
+        asyncio.run(BrowserTool._shutdown())
+        self.assertIsNotNone(BrowserTool._browser, "视频还在播，浏览器却被关了")
+        self.assertIsNotNone(BrowserTool._idle_handle, "没重新挂上 idle 复查")
+        self.assertFalse(calls, "没关浏览器却清了面板状态")
+
+    def test_idle_page_shuts_down(self):
+        import asyncio
+        BrowserTool._page = self._fake_page(False)
+        BrowserTool._browser = object()
+        BrowserTool._panel_clear = classmethod(lambda cls: None)
+        asyncio.run(BrowserTool._shutdown())
+        self.assertIsNone(BrowserTool._browser)
+        self.assertIsNone(BrowserTool._page)
+
+
 if __name__ == "__main__":
     unittest.main()
