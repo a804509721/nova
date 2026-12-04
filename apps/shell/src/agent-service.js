@@ -708,7 +708,7 @@ function startRun(ws, modelCfg, prompt, convId, images, opts) {
             // 原来这里写的是「先澄清，不要自作主张开始工作」——等于每轮都在教它反问。
             // 用户的真实反馈是「做一件事他一直问我」：这句注入的优先级高于系统提示，
             // 提示词里禁多少遍都没用。改成默认自行判断，做完一句话说明假设。
-            ? '【本轮模式：自行判断】意图不够明确时不要反问用户，按最合理的一种理解直接做完，末尾用一句话说明你的理解。'
+            ? '【本轮模式：自行判断】意图不够明确时不要反问用户，按最合理的一种理解直接做完。做完全部工作立刻结束，不要解释你的理解，不要补「如果你想…说一声/一句话我就改」这类提议。'
             : systemHintFor(ig.intent);
           if (hint) basePrompt = hint + '\n\n' + prompt;
           console.log('[intent] convId=' + convId + ' intent=' + ig.intent + ' conf=' + ig.confidence + ' reason=' + ig.reason + ' toolMask=' + JSON.stringify(toolMask));
@@ -1031,11 +1031,10 @@ function startRun(ws, modelCfg, prompt, convId, images, opts) {
         if (kind === 'write') fileWriteCalls++;
         else if (kind === 'shell') shellCalls++;
       }
-      if (liveText) {
-        store.appendMessage(convId, { role: 'assistant', content: liveText, at: Date.now(), model: modelCfg.id, mode: 'agent' });
-        liveText = '';
-        safeSend(ws, { type: 'assistant_flush', convId });
-      }
+      // 正文不在工具调用处落库：模型常在一句话中间穿插工具，按调用切开会把
+      // 同一句话存成两条 assistant 消息（「…其实是另」/「一件不同的事…」），
+      // 刷新后就是两颗气泡。delta 已实时推给前端，落库统一留到 doneCb 的
+      // flushAssistant 一次完成，正文自然连成一条。
       // 工具"开始"才记一条调用流水；结果回填只更新卡片，不再重复记账
       if (!isEnd) store.appendRunLog(convId, { at: Date.now(), kind: 'tool_call', text: (tc.tool || '') + (tc.args ? ' ' + tc.args : '') });
       if (tc.status === 'error' || tc.isError) lastErr = ((tc.tool || '') + ' ' + String(tc.output || '')).slice(0, 300);

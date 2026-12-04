@@ -628,7 +628,10 @@ select option { background: var(--surface); color: var(--fg); }
 }
 
 .at strong, .at b { font-weight: 600; color: var(--fg); }
-.at em { font-style: italic; }
+/* 正文不渲染斜体：模型用单 * 或 _ 强调时，marked 会把路径里的下划线
+   （agent_kernel/core/agent_loop.py）也当成 <em>，整段中文跟着变斜体。
+   文字本身保留，只把字形拉平；**粗体** 不受影响。 */
+.at em { font-style: normal; }
 .at del { color: var(--fg-3); }
 
 .at ul, .at ol { margin: 0 0 12px; padding-left: 22px; }

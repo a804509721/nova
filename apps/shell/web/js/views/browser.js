@@ -18,6 +18,7 @@ let taken = false;      // 用户是否接管了 AI 的浏览器
 let actBusy = false;    // 手动动作串行，避免连点打乱顺序
 let actQueue = [];      // 连点排队而不是丢弃：快速点两下应该点两次
 let shotCheck = null;   // 点击后等新截图的定时器
+let usedThisRun = false; // 本轮是否真的调用过 browser 工具（面板只认这个，不认残留的 state.active）
 
 export function initBrowser() {
   const t = document.getElementById('btnBrowserToggle');
@@ -34,9 +35,25 @@ export function initBrowser() {
   restoreGeom();
   initResize();
   // 排障钩子：远程看面板时可远距离确认接管/请求状态，和 window.__novaUI 同一定位
-  if (typeof window !== 'undefined') window.__brState = () => ({ taken, actBusy, pinned });
-  // 每 2 秒扫一眼：会话在跑就开轮询（浏览器动作只可能发生在跑的期间），
-  // 没跑且没钉住就停轮询并让小窗自动缩回。
+  if (typeof window !== 'undefined') window.__brState = () => ({ taken, actBusy, pinned, usedThisRun });
+  // 面板只在「本轮真的调过 browser 工具」时浮出。原来是「会话在跑就轮询」，
+  // 而内核浏览器闲置 180s 才关：上一轮开过之后，接下来每一轮纯聊天都会读到残留的
+  // state.active=true，面板次次弹出来。改成本轮实际调用驱动（ws.js 的进度总线打点）。
+  window.addEventListener('nova-assistant-run-start', () => {
+    usedThisRun = false;
+    const v = document.getElementById('viewBrowser');
+    if (v && !pinned) v.classList.remove('active');
+    stopPoll();
+    lastMtime = 0;
+  });
+  window.addEventListener('nova-assistant-tool-call', e => {
+    const tool = String((e.detail && e.detail.tool) || '');
+    if (!/browser/i.test(tool)) return;
+    usedThisRun = true;
+    if (!pollTimer) startPoll();
+  });
+  // 每 2 秒扫一眼：只有「本轮用过浏览器 + 会话还在跑」或「用户钉住」才继续轮询；
+  // 会话结束自动缩回，纯聊天轮次根本不轮询，更不会浮出。
   setInterval(watchRunning, 2000);
 }
 
@@ -52,7 +69,7 @@ function watchRunning() {
     running = !!(dot && dot.classList.contains('busy')) ||
               !!(stat && /思考|等待模型|运行中|进行中/.test(stat.textContent || ''));
   } catch {}
-  if (pinned || running) {
+  if (pinned || (usedThisRun && running)) {
     if (!pollTimer) startPoll();
   } else {
     stopPoll();
@@ -100,7 +117,9 @@ async function tick() {
   let j;
   try { j = await getJSON('/api/browser/panel.json'); } catch { return; }
   if (j.active && j.mtime) {
-    if (!pinned) v.classList.add('active');   // AI 开浏览器 → 自动浮出
+    // 只有本轮真的调过 browser 才自动浮出；否则 state.active 是上一轮的残留，
+    // 别让它把面板弹到正在纯聊天的用户面前（用户已明确抱怨过）。
+    if (!pinned && usedThisRun) v.classList.add('active');
     empty.hidden = true;
     img.hidden = false;
     if (j.mtime !== lastMtime) {
