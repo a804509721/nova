@@ -18,7 +18,11 @@ let taken = false;      // 用户是否接管了 AI 的浏览器
 let actBusy = false;    // 手动动作串行，避免连点打乱顺序
 let actQueue = [];      // 连点排队而不是丢弃：快速点两下应该点两次
 let shotCheck = null;   // 点击后等新截图的定时器
-let usedThisRun = false; // 本轮是否真的调用过 browser 工具（面板只认这个，不认残留的 state.active）
+// 用户是否请求过浏览器（本轮或之前的轮次调用过 browser 工具）。
+// 一旦为真，面板保持可见，跨轮次也不缩回——用户让它打开网页/播视频就是要看着的，
+// 会话结束不代表他不想看了。只有用户主动关面板（closeBrowserPanel）或浏览器真关了才收回。
+// 纯聊天轮次没有任何 browser 调用，这个标志是 false，不会弹面板。
+let browserRequested = false;
 
 export function initBrowser() {
   const t = document.getElementById('btnBrowserToggle');
@@ -35,45 +39,29 @@ export function initBrowser() {
   restoreGeom();
   initResize();
   // 排障钩子：远程看面板时可远距离确认接管/请求状态，和 window.__novaUI 同一定位
-  if (typeof window !== 'undefined') window.__brState = () => ({ taken, actBusy, pinned, usedThisRun });
-  // 面板只在「本轮真的调过 browser 工具」时浮出。原来是「会话在跑就轮询」，
-  // 而内核浏览器闲置 180s 才关：上一轮开过之后，接下来每一轮纯聊天都会读到残留的
-  // state.active=true，面板次次弹出来。改成本轮实际调用驱动（ws.js 的进度总线打点）。
-  window.addEventListener('nova-assistant-run-start', () => {
-    usedThisRun = false;
-    const v = document.getElementById('viewBrowser');
-    if (v && !pinned) v.classList.remove('active');
-    stopPoll();
-    lastMtime = 0;
-  });
+  if (typeof window !== 'undefined') window.__brState = () => ({ taken, actBusy, pinned, browserRequested });
+  // 面板只由「用户请求过浏览器」驱动，不看残留的 state.active。
+  // 原来「会话在跑就轮询」+ 浏览器 idle 180s 才关 → 纯聊天轮次也读到残留 active 次次弹。
+  // 现在只有真的调用了 browser 工具才置位，且置位后保持，跨轮次不缩回。
   window.addEventListener('nova-assistant-tool-call', e => {
     const tool = String((e.detail && e.detail.tool) || '');
     if (!/browser/i.test(tool)) return;
-    usedThisRun = true;
+    browserRequested = true;
     if (!pollTimer) startPoll();
   });
-  // 每 2 秒扫一眼：只有「本轮用过浏览器 + 会话还在跑」或「用户钉住」才继续轮询；
-  // 会话结束自动缩回，纯聊天轮次根本不轮询，更不会浮出。
+  // 每 2 秒扫一眼：请求过浏览器或用户钉住就一直轮询、保持浮出；
+  // 会话结束不再缩回（用户打开视频就是要看的）。只有浏览器真关了才由 tick() 收回。
   setInterval(watchRunning, 2000);
 }
 
 function watchRunning() {
   const v = document.getElementById('viewBrowser');
   if (!v) return;
-  // 读对话区的运行状态：顶部 stat 的 dot 或 Nova 自己的 state 都行，
-  // 这里用 DOM 上现成的标志（ws.js 会切 .busy）。
-  let running = false;
-  try {
-    const dot = document.getElementById('dot');
-    const stat = document.getElementById('stat');
-    running = !!(dot && dot.classList.contains('busy')) ||
-              !!(stat && /思考|等待模型|运行中|进行中/.test(stat.textContent || ''));
-  } catch {}
-  if (pinned || (usedThisRun && running)) {
+  if (pinned || browserRequested) {
     if (!pollTimer) startPoll();
   } else {
     stopPoll();
-    v.classList.remove('active');   // 会话结束 → 自动缩回
+    v.classList.remove('active');
     lastMtime = 0;
   }
 }
@@ -90,6 +78,7 @@ function toggleBrowserPanel() {
 function closeBrowserPanel() {
   const v = document.getElementById('viewBrowser');
   pinned = false;
+  browserRequested = false;   // 用户主动关掉：别让后续轮次又把它弹回来
   if (taken) { act({ action: 'release' }); setTaken(false); }   // 关面板等于交还，别留着门闩
   if (v) {
     v.classList.remove('pinned');
@@ -117,9 +106,9 @@ async function tick() {
   let j;
   try { j = await getJSON('/api/browser/panel.json'); } catch { return; }
   if (j.active && j.mtime) {
-    // 只有本轮真的调过 browser 才自动浮出；否则 state.active 是上一轮的残留，
+    // 只有用户请求过浏览器才自动浮出；否则 state.active 是别的轮次的残留，
     // 别让它把面板弹到正在纯聊天的用户面前（用户已明确抱怨过）。
-    if (!pinned && usedThisRun) v.classList.add('active');
+    if (!pinned && browserRequested) v.classList.add('active');
     empty.hidden = true;
     img.hidden = false;
     if (j.mtime !== lastMtime) {
@@ -129,7 +118,8 @@ async function tick() {
     st.textContent = (j.title || j.url || '浏览中') + (j.action ? ` · ${j.action}` : '');
     if (typeof j.manual === 'boolean' && j.manual !== taken) setTaken(j.manual);
   } else {
-    if (!pinned) v.classList.remove('active'); // 浏览器关闭 → 缩回
+    if (!pinned) v.classList.remove('active'); // 浏览器真的关闭（idle 到期）→ 缩回
+    browserRequested = false;                  // 没画面了就别再空轮询
     img.hidden = true;
     empty.hidden = false;
     lastMtime = 0;
