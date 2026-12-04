@@ -28,7 +28,10 @@ Usage:
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
+import subprocess
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -113,6 +116,12 @@ def prune_old_tool_results(
 
 # Cooldown after summary failure
 _SUMMARY_FAILURE_COOLDOWN_SECONDS = 600
+
+# 事实快照的字符上限：宁可截断，也不要让"防漏"本身撑爆预算。
+_GROUND_TRUTH_CHARS = 1800
+
+# 尾部保护区的 token 地板：低于这个数，压完也不可能降到目标线以下。
+_TAIL_TOKENS_FLOOR = 800
 
 
 # 尾部保护按 token 计（见 _tail_start）。条数既不适配长短消息混合，也不适配
@@ -264,6 +273,22 @@ class ContextCompressor:
             start -= 1
         return start
 
+    def _shrink_tail(self) -> bool:
+        """压完仍超预算时把尾部保护区缩一档（有界，调用方用完会还原）。
+
+        返回 False 表示已经到下限：说明窗口本身不够用，继续压是空转。
+        """
+        floor_tokens = _TAIL_TOKENS_FLOOR
+        floor_messages = 4
+        if (
+            self.tail_token_target <= floor_tokens
+            and self.protect_last_n <= floor_messages
+        ):
+            return False
+        self.tail_token_target = max(floor_tokens, int(self.tail_token_target * 0.6))
+        self.protect_last_n = max(floor_messages, int(self.protect_last_n * 0.6))
+        return True
+
     @staticmethod
     def estimate_tokens(text: str) -> int:
         """Count tokens precisely using tiktoken (CJK-aware)."""
@@ -335,6 +360,7 @@ class ContextCompressor:
         messages: list[Message],
         strategy: CompressionStrategy = CompressionStrategy.SUMMARY,
         focus: str | None = None,
+        target_tokens: int | None = None,
     ) -> tuple[list[Message], CompressionStats]:
         """Compress the conversation context.
 
@@ -342,12 +368,15 @@ class ContextCompressor:
             messages: Current conversation messages.
             strategy: Compression strategy to use.
             focus: Optional focus topic for summary compression.
+            target_tokens: 判定"压够了"的预算线，默认用 threshold_tokens。
+                调用方按本轮真实触发线传入，避免压完仍然高于触发线。
 
         Returns:
             Tuple of (compressed_messages, stats).
         """
         start_time = time.time()
         tokens_before = self.estimate_messages_tokens(messages)
+        target = target_tokens or self.threshold_tokens
 
         stats = CompressionStats(
             messages_before=len(messages),
@@ -357,6 +386,31 @@ class ContextCompressor:
 
         if strategy == CompressionStrategy.SUMMARY:
             compressed = await self._compress_summary(messages, focus)
+            # 压完必须真的降下来。以前压一次就收工，压不够就把"还超"甩给下一轮，
+            # 下一轮立刻再压一次——这正是抖动的成因。这里当轮缩尾重压，有界（最多 2 轮）。
+            saved = (self.tail_token_target, self.protect_last_n)
+            try:
+                for _ in range(2):
+                    if self.estimate_messages_tokens(compressed) < target:
+                        break
+                    # 目标线低于结构下限（尾部地板 + 摘要本身）时再缩是空转，
+                    # 多花的每一次都是真金白银的模型调用，直接收手。
+                    floor = _TAIL_TOKENS_FLOOR + (self._last_summary_tokens or 0)
+                    if target <= floor:
+                        logger.debug(
+                            "目标线 %d 已低于压缩结构下限 %d，不再缩尾重压", target, floor
+                        )
+                        break
+                    if not self._shrink_tail():
+                        logger.warning(
+                            "压缩后仍超预算（%d ≥ %d tokens），尾部保护已到下限，"
+                            "视为窗口本身不够用，不再连压。",
+                            self.estimate_messages_tokens(compressed), target,
+                        )
+                        break
+                    compressed = await self._compress_summary(messages, focus)
+            finally:
+                self.tail_token_target, self.protect_last_n = saved
         elif strategy == CompressionStrategy.SLIDING_WINDOW:
             compressed = self._compress_sliding_window(messages)
         elif strategy == CompressionStrategy.IMPORTANCE:
@@ -551,36 +605,102 @@ Move completed items to "Done". Remove clearly obsolete info.
 FOCUS TOPIC: "{focus}"
 PRIORITIZE preserving all information related to this focus topic."""
 
+        attempts = max(1, int(os.environ.get("NOVA_SUMMARY_ATTEMPTS", "4")))
+        last_error: Any = None
+        for attempt in range(1, attempts + 1):
+            try:
+                # Create a temporary config for summarization
+                summary_config = AgentConfig(
+                    model=self.summary_model or self.provider.models()[0].id if self.provider.models() else "",
+                    max_tokens=min(budget * 2, self.summary_token_cap * 2),
+                    temperature=0.0,
+                )
+
+                summary_msg = await self.provider.chat(
+                    messages=[Message(role=Role.USER, content=prompt)],
+                    config=summary_config,
+                )
+
+                summary = (summary_msg.content or "").strip()
+                if summary:
+                    self._previous_summary = summary
+                    self._last_summary_tokens = self.estimate_tokens(summary)
+                    self._failure_cooldown_until = 0.0
+                    return self._with_ground_truth(f"{SUMMARY_PREFIX}\n{summary}")
+                last_error = "empty summary"
+            except Exception as e:  # noqa: BLE001 - 摘要失败不能打断对话
+                last_error = e
+
+            if attempt < attempts:
+                delay = min(2 ** (attempt - 1), 8)
+                logger.warning(
+                    "Summary attempt %d/%d failed (%s); retrying in %ds",
+                    attempt, attempts, last_error, delay,
+                )
+                await asyncio.sleep(delay)
+
+        # 全部尝试失败才进冷却期。以前一次空返回就放弃：历史留给滑窗硬丢，
+        # 于是下一轮又逼近阈值再压一次 —— 那正是抖动的源头。
+        self._failure_cooldown_until = time.monotonic() + _SUMMARY_FAILURE_COOLDOWN_SECONDS
+        logger.warning(
+            "Failed to generate context summary after %d attempts: %s. "
+            "Further summary attempts paused for %d seconds.",
+            attempts, last_error, _SUMMARY_FAILURE_COOLDOWN_SECONDS,
+        )
+        return None
+
+    # ------------------------------------------------------------------
+    # 压缩边界上的事实快照
+    # ------------------------------------------------------------------
+
+    def _build_ground_truth(self) -> str:
+        """拼一块**不经过模型**的事实快照。
+
+        摘要由模型生成，会漏、会记错；"改过哪些文件、在哪个分支、有哪些
+        未提交改动"这类硬事实一旦被摘要吃掉，压缩后的会话就会重复改同一处、
+        或者以为没改过而重做一遍。这里直接读工作区，原样附在摘要后面。
+        """
+
+        def _git(*args: str, limit: int = 0) -> str:
+            try:
+                out = subprocess.run(
+                    ["git", *args], capture_output=True, text=True, timeout=3,
+                )
+            except Exception:  # noqa: BLE001 - 取不到就当没有，绝不影响压缩
+                return ""
+            if out.returncode != 0:
+                return ""
+            text = (out.stdout or "").strip()
+            if limit and text:
+                text = "\n".join(text.splitlines()[:limit])
+            return text
+
+        parts: list[str] = []
+        root = _git("rev-parse", "--show-toplevel")
+        if root:
+            branch = _git("rev-parse", "--abbrev-ref", "HEAD") or "?"
+            parts.append(f"- 仓库：{root}（分支 {branch}）")
+            status = _git("status", "--porcelain", limit=12)
+            if status:
+                parts.append("- 未提交改动：\n```\n" + status + "\n```")
+            stat = _git("diff", "--stat", limit=15)
+            if stat:
+                parts.append("- 已改动文件：\n```\n" + stat + "\n```")
+        else:
+            parts.append(f"- 工作目录：{os.getcwd()}（非 git 仓库）")
+
+        block = "## 事实快照（系统生成，勿改写、勿推测）\n" + "\n".join(parts)
+        if len(block) > _GROUND_TRUTH_CHARS:
+            block = block[:_GROUND_TRUTH_CHARS] + "\n…（已截断）"
+        return block
+
+    def _with_ground_truth(self, summary_text: str) -> str:
         try:
-            # Create a temporary config for summarization
-            summary_config = AgentConfig(
-                model=self.summary_model or self.provider.models()[0].id if self.provider.models() else "",
-                max_tokens=min(budget * 2, self.summary_token_cap * 2),
-                temperature=0.0,
-            )
-
-            summary_msg = await self.provider.chat(
-                messages=[Message(role=Role.USER, content=prompt)],
-                config=summary_config,
-            )
-
-            summary = (summary_msg.content or "").strip()
-            if not summary:
-                return None
-
-            self._previous_summary = summary
-            self._last_summary_tokens = self.estimate_tokens(summary)
-            self._failure_cooldown_until = 0.0
-            return f"{SUMMARY_PREFIX}\n{summary}"
-
-        except Exception as e:
-            self._failure_cooldown_until = time.monotonic() + _SUMMARY_FAILURE_COOLDOWN_SECONDS
-            logger.warning(
-                "Failed to generate context summary: %s. "
-                "Further summary attempts paused for %d seconds.",
-                e, _SUMMARY_FAILURE_COOLDOWN_SECONDS,
-            )
-            return None
+            gt = self._build_ground_truth()
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Ground-truth snapshot skipped: %s", e)
+            return summary_text
+        return f"{summary_text}\n\n{gt}" if gt else summary_text
 
     # ------------------------------------------------------------------
     # Strategy 2: Sliding Window

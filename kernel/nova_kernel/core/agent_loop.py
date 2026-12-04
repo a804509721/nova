@@ -833,7 +833,7 @@ class AgentRunLoop:
             # 否则超窗自救会用原样 messages 重发，再撞一次窗。
             compressed, stats = await self._context_compressor.compress(
                 self.messages,
-                strategy=CompressionStrategy.SLIDING_WINDOW,
+                strategy=CompressionStrategy.SUMMARY,
                 focus=focus,
             )
             if compressed is not None and stats and stats.tokens_after < stats.tokens_before:
@@ -1704,8 +1704,24 @@ class AgentRunLoop:
             # 不写回 self.messages，等于压了也白压。
             compressed, stats = await self._context_compressor.compress(
                 self.messages,
-                strategy=CompressionStrategy.SLIDING_WINDOW,
+                strategy=CompressionStrategy.SUMMARY,
+                target_tokens=trigger,
             )
+            # 摘要压完还超（超长会话 / 摘要模型不可用）→ 滑窗兜底。
+            # 宁可丢中间段落，也别让下一轮再来一次。
+            if (
+                compressed is not None
+                and self._context_compressor.estimate_messages_tokens(compressed) >= trigger
+            ):
+                logger.warning(
+                    "摘要压缩后仍超预算（%d ≥ %d tokens），改用滑窗兜底",
+                    self._context_compressor.estimate_messages_tokens(compressed),
+                    trigger,
+                )
+                compressed, stats = await self._context_compressor.compress(
+                    self.messages,
+                    strategy=CompressionStrategy.SLIDING_WINDOW,
+                )
             if compressed is not None and stats and stats.tokens_after < stats.tokens_before:
                 self.messages = compressed
                 logger.info(
