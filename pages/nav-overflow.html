@@ -1,0 +1,611 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>导航方案 F · 顶部横排 10 + 更多（悬浮展开）</title>
+<style>
+  :root{
+    --ink:#16202e; --ink2:#5b6b80; --ink3:#93a2b4;
+    --line:#e4ebf3; --line2:#eef3f8;
+    --bg:#f5f8fc; --card:#fff;
+    --pri:#0f3d61; --pri2:#2f6fed; --pri-soft:#eaf1ff;
+    --ok:#0b7a5b;
+    --shadow:0 14px 36px rgba(16,38,64,.13), 0 2px 6px rgba(16,38,64,.05);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Segoe UI",Roboto,sans-serif;
+    -webkit-font-smoothing:antialiased; overflow:hidden;
+  }
+  button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+  svg.i{width:18px;height:18px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round;flex:none}
+  .app{height:100dvh;display:flex;flex-direction:column;min-height:0}
+
+  /* ---------- 顶栏 ---------- */
+  .topbar{
+    height:54px;flex:none;display:flex;align-items:center;gap:14px;padding:0 16px 0 14px;
+    background:#fff;position:relative;z-index:40;
+  }
+  .brand{display:flex;align-items:center;gap:9px;padding-right:14px;border-right:1px solid var(--line2);flex:none}
+  .mark{
+    width:28px;height:28px;border-radius:8px;background:linear-gradient(150deg,#12507f,#0a2d47);
+    color:#fff;display:grid;place-items:center;font-size:13px;font-weight:700;
+  }
+  .brand-text{line-height:1.15}
+  .brand-text b{display:block;font-size:12.5px;letter-spacing:.3px}
+  .brand-text span{display:block;font-size:11px;color:var(--ink3)}
+  .top-spacer{flex:1}
+  .searchbtn{
+    display:flex;align-items:center;gap:8px;height:32px;padding:0 8px 0 10px;border-radius:8px;
+    border:1px solid var(--line);background:#fbfcfe;color:var(--ink3);font-size:12.5px;min-width:184px;
+  }
+  .searchbtn:hover{background:#fff;border-color:#cfdcec;color:var(--ink2)}
+  .searchbtn kbd{
+    margin-left:auto;font:11px/1 ui-monospace,Menlo,monospace;color:var(--ink3);
+    background:#fff;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:3px 5px;
+  }
+  .icon-btn{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--ink2);position:relative}
+  .icon-btn:hover{background:#f4f7fb}
+  .icon-btn .dot{position:absolute;top:6px;right:7px;width:6px;height:6px;border-radius:50%;background:#d64545;border:1.5px solid #fff}
+  .avatar{
+    width:30px;height:30px;border-radius:50%;background:linear-gradient(160deg,#2f6fed,#1b3f9e);color:#fff;
+    display:grid;place-items:center;font-size:12px;font-weight:600;
+  }
+
+  /* ---------- 一级导航（横排） ---------- */
+  .navbar{
+    height:44px;flex:none;display:flex;align-items:center;gap:2px;padding:0 12px;
+    background:#fff;border-bottom:1px solid var(--line);position:relative;z-index:35;
+  }
+  .navlist{display:flex;align-items:center;gap:2px;min-width:0;flex:1}
+  .navitem{
+    position:relative;height:32px;padding:0 12px;border-radius:8px;font-size:14px;color:#48596d;
+    display:flex;align-items:center;gap:6px;white-space:nowrap;flex:none;transition:background .12s,color .12s;
+  }
+  .navitem:hover{background:#f2f6fb;color:var(--ink)}
+  .navitem.on{color:var(--pri);font-weight:600;background:#eff4fd}
+  .navitem.on::after{
+    content:"";position:absolute;left:12px;right:12px;bottom:-6px;height:2.5px;border-radius:2px;background:var(--pri);
+  }
+  .navitem.on:hover{background:#e9f0fd}
+  .navitem .cnt{
+    font-size:10.5px;color:var(--ink3);background:#f1f5fa;border-radius:20px;padding:0 5px;
+    font-variant-numeric:tabular-nums;
+  }
+  .navitem.on .cnt{background:#dfeaff;color:var(--pri2)}
+
+  .more{
+    margin-left:2px;display:none;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:8px;
+    font-size:14px;color:#48596d;flex:none;
+  }
+  .more.show{display:flex}
+  .more:hover,.more.hot{background:#f2f6fb;color:var(--ink)}
+  .more .num{
+    min-width:16px;height:16px;padding:0 4px;border-radius:9px;background:#2f6fed;color:#fff;
+    font-size:10.5px;display:grid;place-items:center;font-variant-numeric:tabular-nums;
+  }
+  .more .chev{width:14px;height:14px;color:var(--ink3);transition:transform .16s}
+  .more:hover .chev,.more.hot .chev{transform:rotate(180deg)}
+  .more.on{color:var(--pri);font-weight:600;background:#eff4fd}
+  .more.on .num{background:#1b3f9e}
+  .more.on::after{content:"";position:absolute;left:10px;right:34px;bottom:-6px;height:2.5px;border-radius:2px;background:var(--pri)}
+  .nav-edge{
+    flex:none;font-size:11px;color:var(--ink3);margin-left:auto;padding-left:10px;letter-spacing:.2px;
+    font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:5px;
+  }
+  .nav-edge b{color:var(--ink2);font-weight:600}
+
+  /* ---------- 下拉 ---------- */
+  .drop{
+    position:fixed;z-index:60;min-width:236px;background:#fff;border:1px solid var(--line);border-radius:13px;
+    box-shadow:var(--shadow);padding:8px;opacity:0;transform:translateY(-5px);pointer-events:none;
+    transition:opacity .14s,transform .14s;
+  }
+  .drop.on{opacity:1;transform:none;pointer-events:auto}
+  .drop::before{
+    content:"";position:absolute;top:-6px;left:calc(var(--ax,22px) - 5px);width:10px;height:10px;background:#fff;
+    border-left:1px solid var(--line);border-top:1px solid var(--line);transform:rotate(45deg);border-radius:2px 0 0 0;
+  }
+  .d-head{display:flex;align-items:center;gap:8px;padding:6px 8px 8px;border-bottom:1px solid var(--line2);margin-bottom:5px}
+  .d-head .g{width:26px;height:26px;border-radius:7px;background:#eef3fa;color:var(--pri);display:grid;place-items:center}
+  .d-head b{font-size:13px}
+  .d-head span{font-size:11px;color:var(--ink3);margin-left:auto}
+  .d-page{
+    display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:7px 9px;border-radius:8px;
+    font-size:13px;color:#465569;
+  }
+  .d-page:hover{background:var(--pri-soft);color:var(--pri)}
+  .d-page .arw{margin-left:auto;color:#b9c7d8;opacity:0;transition:opacity .12s}
+  .d-page:hover .arw{opacity:1}
+  .d-page.cur{color:var(--pri);font-weight:600}
+
+  /* 更多：两列模块 + 页面 */
+  .drop.mega{width:560px;padding:10px}
+  .mega-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .m-col{padding:4px}
+  .m-col .d-head{padding:4px 6px 7px;margin-bottom:4px}
+  .m-col .d-page{padding:6px 8px;font-size:12.5px}
+  .mega-foot{
+    display:flex;align-items:center;gap:8px;margin:8px 2px 0;padding:8px 8px 2px;border-top:1px solid var(--line2);
+    font-size:11.5px;color:var(--ink3);
+  }
+  .mega-foot b{color:var(--ink2);font-weight:600}
+
+  /* ---------- 内容 ---------- */
+  .main{flex:1;min-height:0;display:flex;flex-direction:column}
+  .crumbbar{
+    height:36px;flex:none;display:flex;align-items:center;gap:8px;padding:0 20px;
+    border-bottom:1px solid var(--line2);background:#fff;color:var(--ink3);font-size:12.5px;
+  }
+  .crumbbar .sep{color:#c7d2e0}
+  .crumbbar b{color:var(--ink);font-weight:600}
+  .crumbbar .badge{
+    margin-left:auto;font-size:11px;color:var(--ok);background:#e9f7f1;border:1px solid #cdeadd;
+    border-radius:20px;padding:2px 8px;
+  }
+  .tabwrap{flex:none;display:flex;align-items:center;gap:2px;padding:0 12px;background:#fff;border-bottom:1px solid var(--line)}
+  .tabs{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;flex:1;min-width:0}
+  .tabs::-webkit-scrollbar{display:none}
+  .tab{
+    height:37px;padding:0 13px;font-size:13.5px;color:var(--ink2);white-space:nowrap;
+    border-bottom:2px solid transparent;
+  }
+  .tab:hover{color:var(--ink)}
+  .tab.on{color:var(--pri);font-weight:600;border-bottom-color:var(--pri)}
+
+  .scroll{flex:1;min-height:0;overflow:auto;padding:20px 20px 28px}
+  .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px 15px}
+  .kpi .k{font-size:12px;color:var(--ink2)}
+  .kpi .v{font-size:26px;font-weight:600;letter-spacing:-.5px;margin-top:6px;font-variant-numeric:tabular-nums}
+  .kpi .v small{font-size:12px;font-weight:400;color:var(--ink3);margin-left:4px;letter-spacing:0}
+  .kpi .bar{height:3px;border-radius:3px;background:#eef2f7;margin-top:11px;overflow:hidden}
+  .kpi .bar i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#5b8def,#2f6fed)}
+  .kpi.b2 .bar i{background:linear-gradient(90deg,#3fb894,#0b7a5b)}
+
+  .sect{margin-top:20px;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .sect-h{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line2)}
+  .sect-h h3{margin:0;font-size:13px;font-weight:600}
+  .sect-h .n{font-size:11px;color:var(--ink3)}
+  .sect-h .morelnk{margin-left:auto;font-size:12px;color:var(--pri2)}
+  .row{display:flex;align-items:center;gap:12px;padding:11px 16px;border-bottom:1px solid var(--line2)}
+  .row:last-child{border-bottom:0}
+  .row:hover{background:#fafcfe}
+  .tag{font-size:11px;padding:2px 7px;border-radius:5px;flex:none;font-weight:500}
+  .tag.urgent{color:#a5311f;background:#fdecea}
+  .tag.todo{color:#1c5bb8;background:#eaf1ff}
+  .tag.done{color:#0b7a5b;background:#e9f7f1}
+  .row .t{font-size:13.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .row .who{font-size:12px;color:var(--ink3);margin-left:auto;flex:none}
+
+  /* 命令面板 */
+  .cmdk{position:fixed;inset:0;z-index:70;display:none;align-items:flex-start;justify-content:center;padding-top:14vh;background:rgba(12,26,44,.28)}
+  .cmdk.on{display:flex}
+  .kbox{width:600px;max-width:calc(100vw - 32px);background:#fff;border-radius:14px;box-shadow:0 24px 60px rgba(9,24,44,.3);overflow:hidden;border:1px solid var(--line)}
+  .kinput{display:flex;align-items:center;gap:10px;padding:13px 15px;border-bottom:1px solid var(--line2)}
+  .kinput input{flex:1;border:0;outline:0;font:15px/1.2 inherit;background:none}
+  .klist{max-height:400px;overflow:auto;padding:6px}
+  .kg{font-size:11px;color:var(--ink3);letter-spacing:.6px;padding:8px 10px 4px}
+  .ki{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:9px;font-size:13.5px;width:100%;text-align:left}
+  .ki .g{width:24px;height:24px;border-radius:7px;background:#f2f6fb;color:var(--pri);display:grid;place-items:center;flex:none}
+  .ki .dm{font-size:11.5px;color:var(--ink3);margin-left:auto}
+  .ki.sel{background:var(--pri-soft)}
+  .kfoot{display:flex;gap:14px;padding:9px 14px;border-top:1px solid var(--line2);background:#fbfcfe;font-size:11.5px;color:var(--ink3)}
+  .kfoot kbd{font:11px/1 ui-monospace,Menlo,monospace;background:#fff;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:2px 5px;margin-right:4px}
+
+  .fab{
+    position:fixed;right:18px;bottom:18px;z-index:65;width:38px;height:38px;border-radius:50%;
+    background:#fff;border:1px solid var(--line);color:var(--ink2);box-shadow:0 6px 18px rgba(16,38,64,.10);
+    display:grid;place-items:center;font-weight:600;
+  }
+  .fab:hover{color:var(--pri);border-color:#cbdcff;background:var(--pri-soft)}
+  .note{
+    position:fixed;right:18px;bottom:66px;z-index:65;width:356px;background:#fff;border:1px solid var(--line);
+    border-radius:14px;box-shadow:var(--shadow);padding:14px 16px 6px;display:none;
+  }
+  .note.on{display:block}
+  .note h4{margin:0 0 4px;font-size:13px}
+  .note .sub{font-size:11.5px;color:var(--ink3);margin-bottom:10px}
+  .note .it{display:flex;gap:10px;padding:9px 0;border-top:1px solid var(--line2)}
+  .note .it .n{width:20px;height:20px;border-radius:6px;background:var(--pri-soft);color:var(--pri);flex:none;display:grid;place-items:center;font-size:11px;font-weight:700}
+  .note .it b{display:block;font-size:12.5px;margin-bottom:2px}
+  .note .it p{margin:0;font-size:12px;color:var(--ink2);line-height:1.55}
+  .note .stat{display:flex;gap:14px;padding:10px 0;border-top:1px solid var(--line2);font-size:11.5px;color:var(--ink3)}
+  .note .stat b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.2l1.8 2.2h7.9a2 2 0 0 1 2 2v8.8a2 2 0 0 1-2 2H5.5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8.5 6.5h11M8.5 12h11M8.5 17.5h11"/><circle cx="4.6" cy="6.5" r="1.1"/><circle cx="4.6" cy="12" r="1.1"/><circle cx="4.6" cy="17.5" r="1.1"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 7.5 10.2 17.5 4.5 11.8"/></symbol>
+  <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a3.6 3.6 0 0 0 4.7 4.7l-8.2 8.2a2.4 2.4 0 0 1-3.4-3.4z"/><path d="M6.5 4.5 4 7l2.5 2.5L9 7z"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M4.8 20c.7-3.6 3.6-5.6 7.2-5.6s6.5 2 7.2 5.6"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="6" rx="1.8"/><rect x="3.5" y="14" width="17" height="6" rx="1.8"/><path d="M7 7h.01M7 17h.01"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5 5 6v6c0 4.3 2.9 7.4 7 8.5 4.1-1.1 7-4.2 7-8.5V6z"/><path d="M9.3 12.2 11.4 14l3.4-3.4"/></symbol>
+  <symbol id="i-coins" viewBox="0 0 24 24"><ellipse cx="12" cy="6.6" rx="7" ry="2.8"/><path d="M5 6.6v4.2c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6.6"/><path d="M5 11v4.2c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V11"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21c4-4.4 6-7.6 6-10a6 6 0 1 0-12 0c0 2.4 2 5.6 6 10z"/><circle cx="12" cy="10.6" r="2.2"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M4.9 7.9l1.9 1.1M17.2 15l1.9 1.1M4.9 16.1l1.9-1.1M17.2 9l1.9-1.1"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.2c2.4-.9 5.1-.7 8 .9 2.9-1.6 5.6-1.8 8-.9v12.6c-2.4-.9-5.1-.7-8 .9-2.9-1.6-5.6-1.8-8-.9z"/><path d="M12 6.2v12.4"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.3"/><path d="m16 16 4 4"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 15.5V11a6 6 0 1 0-12 0v4.5L4.5 18h15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h13M13 7l5 5-5 5"/></symbol>
+</defs></svg>
+
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="mark">科</div>
+      <div class="brand-text"><b>陕西农信</b><span>科技管理平台</span></div>
+    </div>
+    <div class="top-spacer"></div>
+    <button class="searchbtn" id="openCmdk">
+      <svg class="i" style="width:15px;height:15px"><use href="#i-search"/></svg>
+      <span>搜索页面 / 功能</span><kbd>Ctrl K</kbd>
+    </button>
+    <button class="icon-btn" title="通知"><svg class="i"><use href="#i-bell"/></svg><span class="dot"></span></button>
+    <div class="avatar" title="赵敏 · 科技部">赵</div>
+  </header>
+
+  <nav class="navbar">
+    <div class="navlist" id="navlist"></div>
+    <button class="more" id="moreBtn">
+      更多
+      <span class="num" id="moreNum">2</span>
+      <svg class="i chev"><use href="#i-chev"/></svg>
+    </button>
+    <div class="nav-edge" id="navEdge"></div>
+  </nav>
+
+  <div class="main">
+    <div class="crumbbar">
+      <span>科技管理平台</span><span class="sep">/</span>
+      <span id="crDomain">工作台</span><span class="sep">/</span>
+      <b id="crPage">我的待办</b>
+      <span class="badge" id="badge">横排 10 + 更多 2 · 高 44px</span>
+    </div>
+    <div class="tabwrap"><div class="tabs" id="tabs"></div></div>
+    <div class="scroll" id="view"></div>
+  </div>
+</div>
+
+<div class="drop" id="drop"></div>
+
+<div class="cmdk" id="cmdk">
+  <div class="kbox">
+    <div class="kinput">
+      <svg class="i" style="color:var(--ink3)"><use href="#i-search"/></svg>
+      <input id="kq" placeholder="输入页面名，如「变更」「立项」「工单」…" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="klist" id="klist"></div>
+    <div class="kfoot">
+      <span><kbd>↑</kbd><kbd>↓</kbd>选择</span><span><kbd>Enter</kbd>打开</span><span><kbd>Esc</kbd>关闭</span>
+      <span style="margin-left:auto">全部页面可搜</span>
+    </div>
+  </div>
+</div>
+
+<button class="fab" id="fab" title="方案说明">?</button>
+<div class="note" id="note">
+  <h4>方案 F · 顶部横排 10 + 更多</h4>
+  <div class="sub">一级导航横向铺开，超出 10 个收进「更多」</div>
+  <div class="it"><span class="n">1</span><div><b>常显 10 个，看得见</b><p>一级菜单没有藏起来，前 10 个直接铺在顶部，一眼扫到；当前所在模块高亮带下划线。</p></div></div>
+  <div class="it"><span class="n">2</span><div><b>「更多」带数字，悬浮展开</b><p>剩下 2 个收进「更多」，角标显示 2。鼠标移上去立刻展开两列，模块 + 页面一次看全，不用再点一层。</p></div></div>
+  <div class="it"><span class="n">3</span><div><b>只吃 44px 高度</b><p>导航条横着走，横向不占位；每个模块悬浮都有页面下拉，任选其一直接进。</p></div></div>
+  <div class="stat"><span>模块 <b>12</b></span><span>常显 <b>10</b></span><span>更多 <b>2</b></span><span>导航高 <b>44px</b></span></div>
+</div>
+
+<script>
+const ICONS={grid:'#i-grid',folder:'#i-folder',list:'#i-list',check:'#i-check',wrench:'#i-wrench',
+  user:'#i-user',server:'#i-server',shield:'#i-shield',coins:'#i-coins',pin:'#i-pin',gear:'#i-gear',book:'#i-book'};
+const icon = k => `<svg class="i"><use href="${ICONS[k]||'#i-grid'}"/></svg>`;
+const MAX_VISIBLE = 10;   // 一级导航最多常显 10 个，其余进「更多」
+
+const DOMAINS = [
+  { id:'workbench', name:'工作台', icon:'grid', pages:['我的待办','我的项目','消息中心','日程安排'],
+    kpi:[['我的待办','6','项待处理',38],['本周完成','14','项',72],['进行中','7','个',46]],
+    tasks:[['urgent','榆林分行 · 核心系统版本升级变更申请待审批','10 分钟前'],
+           ['todo','西安城区 · 需求单 RQ-2024-0837 待评审','2 小时前'],
+           ['todo','外包人员入场申请（张伟 · 驻场 90 天）','昨天']] },
+  { id:'project', name:'项目管理', icon:'folder', pages:['项目概览','立项申请','进度跟踪','结项归档'],
+    kpi:[['在建项目','23','个',64],['本年新增','9','个',41],['超期风险','2','个',12]],
+    tasks:[['urgent','渭南分行 · 新一代信贷项目 里程碑延期 5 天','1 小时前'],
+           ['todo','咸阳分行 · 数据中台二期 结项材料待提交','今天 09:20'],
+           ['done','宝鸡分行 · 柜面系统升级 已归档','前天']] },
+  { id:'req', name:'需求管理', icon:'list', pages:['需求池','需求评审','变更申请','需求台账'],
+    kpi:[['待评审','11','条',52],['本周受理','18','条',70],['变更占比','12','%',12]],
+    tasks:[['urgent','RQ-2024-0837 · 手机银行指纹登录优化 待您终审','2 小时前'],
+           ['todo','RQ-2024-0841 · 反洗钱名单同步频率调整','今天 10:05'],
+           ['todo','CR-2024-0119 · 核心系统字段扩容（变更）','昨天']] },
+  { id:'test', name:'测试管理', icon:'check', pages:['测试计划','用例库','缺陷跟踪'],
+    kpi:[['待执行用例','168','条',58],['未修复缺陷','7','个',22],['本周通过率','96','%',96]],
+    tasks:[['urgent','SIT-07 · 转账限额校验 用例失败（阻断）','35 分钟前'],
+           ['todo','BUG-2291 · 批量代发回单显示错位 待复测','3 小时前'],
+           ['done','SIT-06 回归 全部通过','昨天']] },
+  { id:'ops', name:'运维管理', icon:'wrench', pages:['变更管理','发布管理','值班表','故障工单'],
+    kpi:[['本周变更','12','单',46],['待发布','3','个',28],['当班人力','4','人',80]],
+    tasks:[['urgent','CHG-2024-0512 · 核心数据库补丁 今晚 23:00 窗口','40 分钟前'],
+           ['todo','发布单 REL-338 · 网银前置 灰度 20%','今天 11:00'],
+           ['todo','故障工单 INC-77 · 短信通道延迟 观察中','昨天']] },
+  { id:'vendor', name:'外包管理', icon:'user', pages:['外包人员','外包合同','考勤结算'],
+    kpi:[['在场人员','37','人',74],['合同到期','3','份',30],['本月结算','128','万',55]],
+    tasks:[['urgent','张伟 等 3 人 驻场期满 待续签审批','今天 08:40'],
+           ['todo','普元 · 年度框架合同 附件待补','前天'],
+           ['todo','11 月考勤异常 2 人 待确认','昨天']] },
+  { id:'asset', name:'设备管理', icon:'server', pages:['设备台账','上架下架','报修记录'],
+    kpi:[['在册设备','412','台',88],['空闲机位','16','个',20],['待处理报修','5','单',34]],
+    tasks:[['todo','机房 A 区 · 2 台服务器上架待签收','今天 09:00'],
+           ['todo','报修 R-318 · 存储阵列风扇异响','昨天'],
+           ['done','Q3 设备盘点 已完成','上周']] },
+  { id:'sec', name:'安全管理', icon:'shield', pages:['安全策略','漏洞跟踪','审计日志'],
+    kpi:[['高危漏洞','1','个',10],['待整改项','6','项',36],['策略合规','98','%',98]],
+    tasks:[['urgent','CVE-2024-9312 · 中间件组件 高危 需 48h 内整改','今天 07:30'],
+           ['todo','等级保护测评 材料 待补 2 项','昨天'],
+           ['done','10 月审计日志归档','上周']] },
+  { id:'fin', name:'财务管理', icon:'coins', pages:['预算编制','费用报销','付款审批'],
+    kpi:[['本年预算执行','63','%',63],['待审批单据','9','张',44],['本月支出','286','万',58]],
+    tasks:[['todo','2025 年科技预算 编制 待提交','今天 10:30'],
+           ['todo','报销单 BX-2041 · 差旅（赵敏）待审','昨天'],
+           ['done','11 月付款 已全部完成','前天']] },
+  { id:'city', name:'市县科技', icon:'pin', pages:['机构名录','联络人','报表汇总'],
+    kpi:[['覆盖机构','96','家',92],['本月待报','7','家',26],['联络人齐全','88','家',88]],
+    tasks:[['todo','榆林 · 10 月科技月报 未上报','今天 09:10'],
+           ['todo','汉中 · 联络人变更 待更新名录','昨天'],
+           ['done','延安 · 报表已汇总','前天']] },
+  /* ---- 以下两个：默认收进「更多」 ---- */
+  { id:'train', name:'培训管理', icon:'book', pages:['培训计划','考试成绩','课件库'],
+    kpi:[['进行中培训','3','期',42],['待考人数','46','人',58],['本月通过率','91','%',91]],
+    tasks:[['todo','第 4 期 · 需求管理规范培训 课件待上传','今天 09:40'],
+           ['todo','11 月考试成绩 待汇总发布','昨天'],
+           ['done','第 3 期 · 安全合规培训 已结课','上周']] },
+  { id:'admin', name:'后台管理', icon:'gear', pages:['用户权限','字典维护','系统日志'],
+    kpi:[['在册用户','264','人',90],['待审权限申请','4','条',18],['今日异常日志','0','条',0]],
+    tasks:[['todo','权限申请 · 王磊 申请「需求终审」角色','今天 10:12'],
+           ['todo','字典 D-07 · 机构层级 待维护','昨天'],
+           ['done','系统日志 自动归档 正常','今天 03:00']] }
+];
+
+const state = { d:0, p:0, visible:MAX_VISIBLE, dropFor:null, cmdOpen:false, ksel:0, kres:[] };
+const $ = s => document.querySelector(s);
+
+/* ---------- 一级导航：渲染 + 溢出计算 ---------- */
+function buildNav(){
+  $('#navlist').innerHTML = DOMAINS.map((d,i)=>
+    `<button class="navitem ${i===state.d?'on':''}" data-d="${i}">
+       ${d.name}<span class="cnt">${d.pages.length}</span>
+     </button>`).join('');
+  $('#navlist').querySelectorAll('.navitem').forEach(b=>{
+    const i = +b.dataset.d;
+    b.onclick = ()=> go(i, 0);
+    b.onmouseenter = ()=> openDrop(i, b);
+    b.onfocus = ()=> openDrop(i, b);
+  });
+  layoutNav();
+  requestAnimationFrame(layoutNav);
+}
+
+/* 按可用宽度决定常显几个（上限 MAX_VISIBLE，装不下就继续往「更多」里挪） */
+function layoutNav(){
+  const items = [...$('#navlist').children];
+  const avail = $('#navlist').clientWidth;
+  $('#moreBtn').classList.add('show');
+  const moreW = $('#moreBtn').offsetWidth;
+  let used = 0, n = 0;
+  items.forEach((el,i)=>{
+    if(i >= MAX_VISIBLE) return;
+    const w = el.offsetWidth + 2;
+    const need = i === items.length - 1 ? w : w + moreW;
+    if(used + need <= avail){ used += w; n = i + 1; }
+  });
+  if(n >= items.length) n = items.length;
+  state.visible = n;
+  items.forEach((el,i)=> el.style.display = i < n ? 'flex' : 'none');
+  const rest = items.length - n;
+  $('#moreBtn').style.display = rest > 0 ? 'flex' : 'none';
+  $('#moreNum').textContent = rest;
+  $('#navEdge').innerHTML = `常显 <b>${n}</b> / 共 <b>${items.length}</b> 个模块`;
+  if(state.dropFor === 'more' && rest > 0) placeDrop($('#moreBtn'));
+}
+
+/* ---------- 下拉 ---------- */
+function dropHTML(di){
+  const d = DOMAINS[di];
+  return `<div class="d-head"><span class="g">${icon(d.icon)}</span><b>${d.name}</b><span>${d.pages.length} 个页面</span></div>` +
+    d.pages.map((p,pi)=>`<button class="d-page ${di===state.d&&pi===state.p?'cur':''}" data-d="${di}" data-p="${pi}">
+      ${p}<svg class="i arw" style="width:14px;height:14px"><use href="#i-arrow"/></svg></button>`).join('');
+}
+function moreHTML(){
+  const rest = DOMAINS.slice(state.visible);
+  return `<div class="mega-grid">` + rest.map(d=>{
+    const di = DOMAINS.indexOf(d);
+    return `<div class="m-col">
+      <div class="d-head"><span class="g">${icon(d.icon)}</span><b>${d.name}</b><span>${d.pages.length} 页</span></div>
+      ${d.pages.map((p,pi)=>`<button class="d-page" data-d="${di}" data-p="${pi}">
+        ${p}<svg class="i arw" style="width:14px;height:14px"><use href="#i-arrow"/></svg></button>`).join('')}
+    </div>`;
+  }).join('') + `</div>
+  <div class="mega-foot">这 ${rest.length} 个模块不常驻顶部，鼠标悬浮「更多」即可展开 · 也可用 Ctrl K 直接搜</div>`;
+}
+
+let dropTimer = null;
+function clearDropTimer(){ clearTimeout(dropTimer); dropTimer = null; }
+
+function openDrop(target, anchor){
+  clearDropTimer();
+  const drop = $('#drop');
+  if(target === 'more'){
+    drop.className = 'drop mega';
+    drop.innerHTML = moreHTML();
+    state.dropFor = 'more';
+  } else {
+    drop.className = 'drop';
+    drop.innerHTML = dropHTML(target);
+    state.dropFor = target;
+  }
+  drop.querySelectorAll('.d-page').forEach(b=>{
+    b.onclick = ()=>{ go(+b.dataset.d, +b.dataset.p); closeDrop(); };
+  });
+  drop.classList.add('on');
+  placeDrop(anchor);
+  $('#moreBtn').classList.toggle('hot', target === 'more');
+}
+
+function placeDrop(anchor){
+  const r = anchor.getBoundingClientRect();
+  const drop = $('#drop');
+  const w = drop.offsetWidth;
+  let left = r.left + Math.min(0, 0);
+  left = Math.max(12, Math.min(left, innerWidth - w - 12));
+  drop.style.left = left + 'px';
+  drop.style.top = (r.bottom + 8) + 'px';
+  // 箭头对准锚点中心
+  const ax = Math.max(18, Math.min(r.left - left + r.width/2, w - 18));
+  drop.style.setProperty('--ax', ax + 'px');
+}
+
+function closeDrop(){
+  clearDropTimer();
+  $('#drop').classList.remove('on');
+  $('#moreBtn').classList.remove('hot');
+  state.dropFor = null;
+}
+
+$('#navlist').addEventListener('mouseleave', ()=>{ dropTimer = setTimeout(closeDrop, 160); });
+$('#moreBtn').addEventListener('mouseenter', ()=> openDrop('more', $('#moreBtn')));
+$('#moreBtn').addEventListener('mouseleave', ()=>{ dropTimer = setTimeout(closeDrop, 160); });
+$('#drop').addEventListener('mouseenter', ()=> clearDropTimer());
+$('#drop').addEventListener('mouseleave', ()=>{ dropTimer = setTimeout(closeDrop, 160); });
+$('#moreBtn').onclick = e=>{ e.stopPropagation(); state.dropFor==='more' ? closeDrop() : openDrop('more', $('#moreBtn')); };
+
+/* ---------- 页面 ---------- */
+function renderTabs(){
+  const d = DOMAINS[state.d];
+  $('#tabs').innerHTML = d.pages.map((p,i)=>
+    `<button class="tab ${i===state.p?'on':''}" data-i="${i}">${p}</button>`).join('');
+  $('#tabs').querySelectorAll('.tab').forEach(b=>b.onclick=()=>{ state.p=+b.dataset.i; renderAll(); });
+}
+function renderView(){
+  const d = DOMAINS[state.d];
+  const k = d.kpi.map(([k,v,u,pct],i)=>`
+    <div class="kpi ${i===1?'b2':''}">
+      <div class="k">${k}</div><div class="v">${v}<small>${u}</small></div>
+      <div class="bar"><i style="width:${pct}%"></i></div>
+    </div>`).join('');
+  const rows = d.tasks.map(([t,title,time])=>`
+    <div class="row">
+      <span class="tag ${t}">${t==='urgent'?'紧急':t==='todo'?'待办':'已完成'}</span>
+      <span class="t">${title}</span><span class="who">${time}</span>
+    </div>`).join('');
+  $('#view').innerHTML = `<div class="kpis">${k}</div>
+    <div class="sect">
+      <div class="sect-h"><h3>${d.pages[state.p]} · 待办</h3><span class="n">${d.tasks.length} 条</span><span class="morelnk">查看全部 →</span></div>
+      ${rows}
+    </div>`;
+}
+function renderAll(){
+  const d = DOMAINS[state.d];
+  $('#crDomain').textContent = d.name;
+  $('#crPage').textContent = d.pages[state.p];
+  document.title = `${d.name} · ${d.pages[state.p]} — 科管平台`;
+  renderTabs(); renderView();
+  $('#navlist').querySelectorAll('.navitem').forEach(b=>
+    b.classList.toggle('on', +b.dataset.d === state.d));
+  // 当前模块若在「更多」里，更多按钮高亮
+  const inMore = state.d >= state.visible;
+  $('#moreBtn').classList.toggle('on', inMore);
+  $('#moreBtn').title = inMore ? `当前在「${d.name}」（收在更多里）` : '悬浮展开剩余的模块';
+}
+function go(di, pi){
+  state.d = di; state.p = pi || 0;
+  renderAll(); $('#view').scrollTop = 0; closeDrop();
+}
+
+/* ---------- 命令面板 ---------- */
+const ENTRIES = [];
+DOMAINS.forEach((d,di)=> d.pages.forEach((p,pi)=> ENTRIES.push({di,pi,name:p,domain:d.name,icon:d.icon})));
+function openCmdk(){ closeDrop(); $('#cmdk').classList.add('on'); state.cmdOpen=true; $('#kq').value=''; paint(''); setTimeout(()=>$('#kq').focus(),30); }
+function closeCmdk(){ $('#cmdk').classList.remove('on'); state.cmdOpen=false; }
+function score(e,q){
+  const n=e.name.toLowerCase(), dm=e.domain.toLowerCase();
+  if(n.startsWith(q)) return 100-n.length;
+  if(n.includes(q)) return 70-n.length;
+  if(dm.includes(q)) return 45-n.length;
+  let i=0; for(const ch of n){ if(ch===q[i]) i++; if(i===q.length) return 20; }
+  return 0;
+}
+function paint(raw){
+  const q=(raw||'').trim().toLowerCase(); const flat=[]; let html='';
+  if(!q){
+    html='<div class="kg">全部模块</div>';
+    DOMAINS.forEach((d,i)=>{
+      flat.push({di:i,pi:0});
+      html+=`<button class="ki" data-k="${flat.length-1}"><span class="g">${icon(d.icon)}</span>${d.name}<span class="dm">${d.pages.length} 页</span></button>`;
+    });
+  } else {
+    const hits = ENTRIES.map(e=>({e,s:score(e,q)})).filter(x=>x.s>0)
+      .sort((a,b)=>b.s-a.s||a.e.name.length-b.e.name.length).slice(0,10).map(x=>x.e);
+    if(!hits.length) html='<div class="kg">没有匹配的页面，换个词试试</div>';
+    hits.forEach(e=>{
+      flat.push({di:e.di,pi:e.pi});
+      html+=`<button class="ki" data-k="${flat.length-1}"><span class="g">${icon(e.icon)}</span>${e.name}<span class="dm">${e.domain}</span></button>`;
+    });
+  }
+  $('#klist').innerHTML=html; state.kres=flat; state.ksel=0; markSel();
+  $('#klist').querySelectorAll('.ki').forEach(b=>{
+    b.onclick=()=>{ const r=state.kres[+b.dataset.k]; if(r){ go(r.di,r.pi); closeCmdk(); } };
+    b.onmouseenter=()=>{ state.ksel=+b.dataset.k; markSel(); };
+  });
+}
+function markSel(){
+  const items=$('#klist').querySelectorAll('.ki');
+  items.forEach((b,i)=>b.classList.toggle('sel',i===state.ksel));
+  if(items[state.ksel]) items[state.ksel].scrollIntoView({block:'nearest'});
+}
+$('#openCmdk').onclick = openCmdk;
+$('#kq').addEventListener('input', e=>paint(e.target.value));
+$('#cmdk').onclick = e=>{ if(e.target.id==='cmdk') closeCmdk(); };
+
+/* ---------- 键盘 ---------- */
+addEventListener('keydown', e=>{
+  const k = e.key.toLowerCase();
+  if((e.ctrlKey||e.metaKey) && k==='k'){ e.preventDefault(); state.cmdOpen?closeCmdk():openCmdk(); return; }
+  if(e.key==='Escape'){
+    if(state.cmdOpen) return closeCmdk();
+    if(state.dropFor!==null) return closeDrop();
+    return $('#note').classList.remove('on');
+  }
+  if(state.cmdOpen){
+    if(e.key==='ArrowDown'){ e.preventDefault(); state.ksel=Math.min(state.ksel+1,state.kres.length-1); markSel(); }
+    if(e.key==='ArrowUp'){ e.preventDefault(); state.ksel=Math.max(state.ksel-1,0); markSel(); }
+    if(e.key==='Enter'){ e.preventDefault(); const r=state.kres[state.ksel]; if(r){ go(r.di,r.pi); closeCmdk(); } }
+    return;
+  }
+  if(e.altKey && /^[1-9]$/.test(e.key)){ const i=+e.key-1; if(DOMAINS[i]){ e.preventDefault(); go(i,0); } }
+});
+
+/* ---------- 说明卡 ---------- */
+$('#fab').onclick = e=>{ e.stopPropagation(); $('#note').classList.toggle('on'); };
+document.addEventListener('click', e=>{
+  if(!$('#note').contains(e.target) && e.target!==$('#fab')) $('#note').classList.remove('on');
+  if(state.dropFor!==null && !$('#drop').contains(e.target) && !e.target.closest('.navitem') && !$('#moreBtn').contains(e.target)) closeDrop();
+});
+addEventListener('resize', ()=>{ layoutNav(); if(state.dropFor!==null) closeDrop(); });
+
+/* ---------- 启动 ---------- */
+renderAll(); buildNav();
+const P = new URLSearchParams(location.search);
+const qs = P.get('open');
+if(P.has('d')){ const di=+P.get('d'); if(DOMAINS[di]) go(di, +(P.get('p')||0)); }
+if(qs === 'more') setTimeout(()=>{ openDrop('more', $('#moreBtn')); }, 120);
+if(qs === 'nav') setTimeout(()=>{ openDrop(2, $('#navlist').children[2]); }, 120);
+if(qs === 'cmd') setTimeout(openCmdk, 120);
+if(qs === 'note') setTimeout(()=>$('#note').classList.add('on'), 120);
+</script>
+</body>
+</html>
