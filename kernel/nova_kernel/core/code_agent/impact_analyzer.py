@@ -37,6 +37,7 @@ class ImpactReport:
     affected_symbols: list[dict] = field(default_factory=list)
     affected_tests: list[str] = field(default_factory=list)
     interface_changes: list[dict] = field(default_factory=list)
+    entry_files: list[str] = field(default_factory=list)
     risk_level: RiskLevel = RiskLevel.LOW
     recommendations: list[str] = field(default_factory=list)
     summary: str = ""
@@ -47,6 +48,7 @@ class ImpactReport:
             "affected_symbols": self.affected_symbols,
             "affected_tests": self.affected_tests,
             "interface_changes": self.interface_changes,
+            "entry_files": self.entry_files,
             "risk_level": self.risk_level.value,
             "recommendations": self.recommendations,
             "summary": self.summary
@@ -129,6 +131,10 @@ class ImpactAnalyzer:
             if rel not in test_targets:
                 test_targets.append(rel)
         report.affected_tests = self._find_tests(test_targets)
+        # 测试已经单列，别再混进 affected_files（否则调用方要自己减一遍）
+        report.affected_files = [f for f in report.affected_files
+                                 if f not in report.affected_tests]
+        self._collect_entry_files(report, test_targets)
         report.risk_level = self._assess_risk(report)
         report.recommendations = self._generate_recommendations(report)
         report.summary = self._generate_summary(report)
@@ -151,6 +157,12 @@ class ImpactAnalyzer:
         # 否则会出现"改了函数却报 0 影响"
         if not affected:
             affected = file_symbols
+
+        # import 名不是「定义」：符号表把 `from typing import Iterable` 的
+        # Iterable 也收了进来，直接进报告会让人以为改了它。judge 影响面时
+        # 关心的是 def/class，不是这个文件引入了什么。
+        affected = [s for s in affected
+                    if getattr(getattr(s, "kind", None), "name", "") != "IMPORT"]
 
         for sym in affected:
             report.affected_symbols.append({
@@ -256,17 +268,76 @@ class ImpactAnalyzer:
                 if os.path.exists(c):
                     tests.add(self._relative(os.path.normpath(c)))
 
+            # 跨目录模糊匹配：kernel 的测试集中在 tests/，命名不一定严格
+            # test_<stem>.py（如 test_memory_lifecycle.py 覆盖 memory_manager.py）。
+            # 只认 stem 长度 >= 4 的，避免 "db" "io" 这种短名误抓一堆。
+            if ext == ".py" and len(stem) >= 4:
+                for tdir in ("tests", "test"):
+                    td = os.path.join(root, tdir)
+                    if not os.path.isdir(td):
+                        continue
+                    for name in os.listdir(td):
+                        if (name.startswith("test_") and name.endswith(".py")
+                                and stem in name):
+                            tests.add(self._relative(os.path.normpath(
+                                os.path.join(td, name))))
+
             if "test" in base.lower():
                 tests.add(self._relative(os.path.normpath(abs_path)))
 
         return sorted(tests)
 
+    def _is_entry_file(self, path: str) -> bool:
+        """判断一个文件是不是「入口」——改它等于改整个程序的启动面。
+
+        两类：路径上就是入口名（acp_server / app / main / cli / server），
+        或文件里带 `if __name__ == "__main__"`。入口的反向依赖通常是空的，
+        只看依赖数会把最危险的改动判成低风险，所以必须单独认。
+        """
+        base = os.path.basename(path)
+        norm = path.replace("\\", "/")
+        # 测试文件里常有 `if __name__ == "__main__"` 的手跑片段，不能当入口
+        if "/tests/" in norm or "/test/" in norm or base.startswith("test_"):
+            return False
+        if base in ("__main__.py", "main.py", "app.py", "cli.py",
+                    "server.py", "acp_server.py"):
+            return True
+        try:
+            with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+                head = fh.read(4000)
+        except OSError:
+            return False
+        return '__name__ == "__main__"' in head or "__name__ == '__main__'" in head
+
+    def _collect_entry_files(self, report: ImpactReport, targets: list[str]) -> None:
+        """把被改文件本身、以及受影响文件里的入口点记进报告。
+
+        targets 是「被编辑文件 + 依赖它的文件」的合集（相对路径）。
+        """
+        seen = {_norm_path(p, self.project_root) for p in report.entry_files}
+        for p in targets:
+            abs_p = _norm_path(p, self.project_root)
+            if abs_p in seen:
+                continue
+            if self._is_entry_file(abs_p):
+                seen.add(abs_p)
+                report.entry_files.append(self._relative(abs_p))
+
     def _assess_risk(self, report: ImpactReport) -> RiskLevel:
-        """Assess the risk level of changes."""
+        """Assess the risk level of changes.
+
+        旧逻辑只看符号数量，把「改了 memory/__init__ 这种转出层、5 个 core
+        文件全断」判成 LOW。这里加两条：波及入口文件直接 HIGH；波及 3 个
+        以上文件至少 MEDIUM——接口层的改动靠符号数看不出来。
+        """
         if report.interface_changes:
+            return RiskLevel.HIGH
+        if report.entry_files:
             return RiskLevel.HIGH
         if len(report.affected_files) > 5:
             return RiskLevel.HIGH
+        if len(report.affected_files) >= 3:
+            return RiskLevel.MEDIUM
         if len(report.affected_symbols) > 3:
             return RiskLevel.MEDIUM
         if report.affected_tests:
@@ -278,6 +349,10 @@ class ImpactAnalyzer:
         recs = []
         if report.interface_changes:
             recs.append("Interface changes detected - ensure all callers are updated")
+        if report.entry_files:
+            recs.insert(0, "Touches entry point(s): "
+                        + ", ".join(report.entry_files)
+                        + " - verify the program still starts after the change")
         if report.affected_tests:
             recs.append(f"Run {len(report.affected_tests)} related test file(s)")
         if len(report.affected_files) > 3:
@@ -295,6 +370,8 @@ class ImpactAnalyzer:
             parts.append(f"Interface changes: {len(report.interface_changes)}")
         if report.affected_tests:
             parts.append(f"Related tests: {len(report.affected_tests)}")
+        if report.entry_files:
+            parts.append(f"Entry points: {len(report.entry_files)}")
         return " | ".join(parts)
 
     def get_impact_prompt(self, report: ImpactReport) -> str:
@@ -303,6 +380,62 @@ class ImpactAnalyzer:
             return ""
         return (
             f"Impact analysis: {report.summary}\n"
-            f"Recommendations:\n" +
-            "\n".join(f"- {r}" for r in report.recommendations)
+            f"Recommendations:\n"
+            + "\n".join(f"- {r}" for r in report.recommendations)
         )
+
+
+def _main(argv: list[str]) -> int:
+    """命令行入口 —— 让「改前算影响面」被 shell 直接调用，不用手写脚本。
+
+        python -m nova_kernel.core.code_agent.impact nova_kernel/core/memory.py
+        python -m nova_kernel.core.code_agent.impact <file> --lines 40-80 --json
+    """
+    import argparse
+    import json
+
+    p = argparse.ArgumentParser(prog="impact", description="改前算影响面")
+    p.add_argument("file", help="要改的文件")
+    p.add_argument("--root", default=".", help="项目根（默认当前目录）")
+    p.add_argument("--lines", default=None, help="改动行范围，如 10-40")
+    p.add_argument("--json", action="store_true", help="输出 JSON")
+    args = p.parse_args(argv)
+
+    line_start, line_end = 1, 10 ** 9
+    if args.lines:
+        head, _, tail = args.lines.partition("-")
+        line_start = int(head)
+        line_end = int(tail) if tail else line_start
+
+    report = ImpactAnalyzer(args.root).analyze_edits(
+        [Edit(file_path=args.file, line_start=line_start, line_end=line_end)]
+    )
+    if args.json:
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+        return 0
+
+    print(f"文件: {args.file}")
+    print(f"风险: {report.risk_level.value.upper()}")
+    print(f"受影响文件 ({len(report.affected_files)}):")
+    for f in report.affected_files:
+        print(f"  - {f}")
+    if report.entry_files:
+        print(f"波及入口 ({len(report.entry_files)}):")
+        for f in report.entry_files:
+            print(f"  - {f}")
+    if report.affected_tests:
+        print(f"相关测试 ({len(report.affected_tests)}):")
+        for t in report.affected_tests:
+            print(f"  - {t}")
+    if report.recommendations:
+        print("建议:")
+        for r in report.recommendations:
+            print(f"  - {r}")
+    return 0
+
+
+if __name__ == "__main__":
+    import sys as _sys
+
+    raise SystemExit(_main(_sys.argv[1:]))
+
