@@ -1477,9 +1477,12 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       if (!cand) { json(res, 403, { ok: false, error: '路径不在允许范围内' }); return; }
       const days = Math.min(Math.max(Number(qf.days) || 7, 1), 90);
       const exp = Date.now() + days * 86400 * 1000;
+      // 优先用配置的对外地址：内核和 curl 都从回环地址调接口，按 Host 推会得到
+      // 127.0.0.1:53988，用户那边根本打不开。
       const host = String(req.headers['x-forwarded-host'] || req.headers.host || ('127.0.0.1:' + config.listenPort)).split(',')[0].trim();
       const proto = String(req.headers['x-forwarded-proto'] || (req.socket.encrypted ? 'https' : 'http')).split(',')[0].trim();
-      const url = proto + '://' + host + '/api/files/preview?p=' + encodeURIComponent(cand)
+      const base = config.publicUrl || (proto + '://' + host);
+      const url = base + '/api/files/preview?p=' + encodeURIComponent(cand)
         + '&exp=' + exp + '&sig=' + previewSig(cand, exp);
       json(res, 200, { ok: true, url, expiresAt: exp, name: path.basename(cand), expiresInDays: days });
       return;

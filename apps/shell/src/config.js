@@ -163,4 +163,8 @@ function authTokenFrom(dataDir, explicit) {
 config.agentKey = require('crypto').createHash('sha256')
   .update('nova-agent-link:' + config.authToken).digest('hex').slice(0, 32);
 
+// 对外访问地址（https://nova.corepu.com 这种）。签发预览链接时优先用它：
+// 内核是从本机 127.0.0.1 调的接口，按请求 Host 推出来的地址用户根本打不开。
+config.publicUrl = (process.env.NOVA_PUBLIC_URL || '').replace(/\/+$/, '');
+
 module.exports = config;
