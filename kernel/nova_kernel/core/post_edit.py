@@ -50,6 +50,7 @@ class VerifyResult:
     lang_errors: list[str] = field(default_factory=list)
     affected_files: list[str] = field(default_factory=list)
     affected_tests: list[str] = field(default_factory=list)
+    entry_files: list[str] = field(default_factory=list)
     risk_level: str = "low"
     build: Optional[dict] = None
     skipped_reason: str = ""
@@ -87,6 +88,9 @@ class VerifyResult:
                          + ("…" if len(self.affected_files) > 8 else ""))
         if self.affected_tests:
             parts.append(f"[影响面] 相关测试：{', '.join(self.affected_tests[:5])}")
+        if self.entry_files:
+            parts.append("[影响面] 波及入口（改完必须确认还能启动）："
+                         f"{', '.join(self.entry_files[:5])}")
         if self.risk_level in ("high", "critical"):
             parts.append(f"[影响面] 风险等级：{self.risk_level}")
 
@@ -244,7 +248,7 @@ class EditVerifier:
 
             if self._analyzer is None:
                 self._analyzer = ImpactAnalyzer(self.project_root)
-            edits = [Edit(file_path=p, line_start=1, line_end=1) for p in paths]
+            edits = [Edit(file_path=p, line_start=1, line_end=10 ** 9) for p in paths]
             report = self._analyzer.analyze_edits(edits)
             return report.to_dict()
         except Exception as e:
@@ -314,13 +318,15 @@ class EditVerifier:
                     if f not in rel_paths
                 ]
                 result.affected_tests = info.get("affected_tests", [])
+                result.entry_files = info.get("entry_files", [])
                 result.risk_level = info.get("risk_level", "low")
 
         if run_build:
             result.build = await loop.run_in_executor(None, self._build, abs_paths)
 
         if not (result.syntax_errors or result.lang_errors or result.checked_files
-                or result.affected_files or result.affected_tests or result.build):
+                or result.affected_files or result.affected_tests
+                or result.entry_files or result.build):
             return None
         return result
 

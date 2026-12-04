@@ -85,6 +85,7 @@ class ImpactAnalyzerTest(unittest.TestCase):
         self._write(pkg, "mid.py", MID_PY)
         self._write(pkg, "top.py", TOP_PY)
         self._write(pkg, "app.py", APP_PY)
+        self._write(pkg, "isolated.py", "VALUE = 1\n")
         # 命名故意不完全等于 test_base.py：kernel 里就是 test_memory_lifecycle.py
         self._write(tests, "test_base_lifecycle.py", TEST_PY)
 
@@ -128,10 +129,16 @@ class ImpactAnalyzerTest(unittest.TestCase):
         self.assertFalse([f for f in report.entry_files if "test_" in f])
 
     def test_low_risk_leaf_change(self):
-        """改一个只有一层引用的叶子文件，别整片刷成 HIGH。"""
+        """没有任何人 import 的文件 → 低风险，别整片刷成 HIGH。"""
+        report = self._analyze("pkg/isolated.py")
+        self.assertEqual(report.affected_files, [])
+        self.assertEqual(report.risk_level, RiskLevel.LOW)
+
+    def test_chain_reaches_entry_point(self):
+        """mid→top→app：直接依赖者只有 top，但真正会断的是 app。"""
         report = self._analyze("pkg/mid.py")
-        self.assertEqual(report.affected_files, ["pkg/top.py"])
-        self.assertIn(report.risk_level, (RiskLevel.LOW, RiskLevel.MEDIUM))
+        self.assertEqual(report.affected_files, ["pkg/top.py", "pkg/app.py"])
+        self.assertEqual(report.risk_level, RiskLevel.HIGH)
 
     def test_imported_names_are_not_symbols(self):
         """`from typing import Iterable` 的 Iterable 不是这个文件的定义。

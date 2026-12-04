@@ -192,7 +192,7 @@ class ImpactAnalyzer:
             for candidate in (target, target.lower(), edit.file_path,
                               self._relative(target)):
                 try:
-                    got = self._dep_graph.get_dependents(candidate)
+                    got = self._dep_graph.get_transitive_dependents(candidate)
                     if got:
                         dependents |= set(got)
                 except Exception:

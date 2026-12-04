@@ -23,6 +23,27 @@ class DependencyGraph:
         """Get all files that depend on a target."""
         return self._reverse.get(target, set())
 
+    def get_transitive_dependents(self, target: str, max_depth: int = 8) -> set[str]:
+        """Get every file that depends on target, directly or through a chain.
+
+        只返回直接依赖者会让「改底层文件」看起来只波及一个文件，风险被系统性
+        低估：改 `memory/__init__.py` 时，直接 import 它的只有一层，真正会断的
+        是三层之外的入口。这里在反向图上做 BFS，max_depth 兼作环与巨型图的刹车。
+        """
+        seen: set[str] = set()
+        frontier = [target]
+        for _ in range(max_depth):
+            nxt: list[str] = []
+            for node in frontier:
+                for dependent in self._reverse.get(node, ()):
+                    if dependent != target and dependent not in seen:
+                        seen.add(dependent)
+                        nxt.append(dependent)
+            if not nxt:
+                break
+            frontier = nxt
+        return seen
+
     def get_all_files(self) -> set[str]:
         """Get all files in the graph."""
         return set(self._deps.keys()) | set(self._reverse.keys())

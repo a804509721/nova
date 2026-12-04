@@ -286,7 +286,7 @@
 
 ## G3 · 长跑：把 Jarvis 的骨架学进 kernel
 
-**立项**：2026-12-04 · **状态**：🟡 进行中（S1 ✅ 完成，下一阶段 S2）
+**立项**：2026-12-04 · **状态**：🟡 进行中（S1–S4 ✅ 完成，下一阶段 S5）
 **一句话**：不是读书，是把 `/home/ubuntu/refs/jarvis`（11.5 万行 / 28 模块）的结构拆开，长到
 `kernel/nova_kernel`（2.6 万行）身上；每阶段必须落进 kernel 一处可验证的改动才算完成。
 **计划全文**：`docs/learning-plan-jarvis.md`（阶段表 + 纪律 + 每轮接续方式）
@@ -305,7 +305,13 @@ S5 LSP 符号查询 → S6 命令风险分级 → S7 规则索引可检索 → S
 3. 一阶段验收前不开下一阶段；4. 笔记 ≤300 行，只写「怎么做的/为什么/差在哪」。
 
 ### 断点（每轮醒来先看这里）
-- 当前阶段：**S4 改前算影响面**（S1 ✅ S2 ✅ S3 ✅，均 2026-12-04）
+- 当前阶段：**S5 符号级查询**（S1 ✅ S2 ✅ S3 ✅ S4 ✅，均 2026-12-04）
+- S4 已收口（2026-12-04）：`code_analyzer/dependency_graph.py` 加 `get_transitive_dependents`
+  （反向 BFS，max_depth=8 兼作环刹），`core/code_agent/impact_analyzer.py` 重写依赖链段
+  （传递闭包 + 入口识别 `_is_entry_file` + 波及入口升 HIGH + tests 单列出 affected_files +
+  IMPORT 名剔除）、新增 `code_agent/impact.py` CLI；`core/post_edit.py` 打通行范围 1..∞
+  与 `entry_files` 字段。test_impact_analyzer 9/9、test_post_edit_diag 15/15。
+  笔记 `docs/jarvis-notes/04-impact-analysis.md`。
 - S2 尾巴已收口（2026-12-04）：TASK 层跟 `update_plan` 自动开合 ——
   `session_state.sync_plan_to_task_state()`（纯函数，可单测）由
   `agent_loop._sync_plan_to_task_state()` 在 update_plan 钩子里调用：
