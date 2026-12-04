@@ -313,3 +313,18 @@ S5 LSP 符号查询 → S6 命令风险分级 → S7 规则索引可检索 → S
   nova 缺「我在等你」状态、缺 SKIP_TURN、压缩是撞了才补）
 - kernel 待做（S1 结论，按优先级）：A 收敛裸 break 成 `LoopAction` >
   C 压缩前置（接 G2）> B 补 `WAITING_INPUT` > D 工具调用自动修
+
+### 自动推进（2026-12-04 落实）
+
+长跑不再等陛下驱动：
+
+- **执行器**：shell 内置 longrun 模式已启动，会话 `c91fced16ff4`，模型 `nova-kernel`，
+  `maxRounds=20` / `maxMinutes=480`。每轮按 goal 里写死的五步走：读断点 → 做该阶段
+  具体动作 → 更新台账与计划表 → commit → `task_report`。进度以 assistant 消息落进本会话。
+- **目标文本**：`data/longrun-goal.txt`（改目标就改这个文件，脚本每次重启时读它）。
+- **看门狗**：`scripts/longrun-watch.sh`，crontab `*/20` 跑一次。逻辑：G3 收口即退出 →
+  有 running 不动 → 当日重启 ≥3 次则停手（防跑飞烧钱）→ 否则重启长跑。
+  日志 `data/longrun-watch.log`。
+- **停机不死**：longrun 状态在 `data/` 落盘，服务重启后看门狗 20 分钟内会拉起来。
+- **人工叫停**：`curl -X POST $NOVA_SHELL_URL/api/longrun/stop -H "x-nova-token: $NOVA_TOKEN"`
+  （或 `crontab -l | grep longrun-watch` 删掉那行），之后它不会自己回来。
