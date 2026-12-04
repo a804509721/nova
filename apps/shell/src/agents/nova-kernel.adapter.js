@@ -266,6 +266,9 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
     }
     // 告诉内核壳的重启端点在哪（提示词教它用这个，而不是 taskkill）
     env.NOVA_SHELL_URL = 'http://127.0.0.1:' + (config.listenPort || 53888);
+    // 内核交付产物时要给用户一个能点开的地址。主令牌不该进内核（一旦被写进对话就是
+    // 泄露），换成只能签发预览链接的钥匙，见 config.agentKey / /api/files/link。
+    if (config.agentKey) env.NOVA_AGENT_KEY = config.agentKey;
     // 本机代理会挂死 LLM 流式请求和 npm/pip 等外部网络，模型端点必须直连
     const noProxy = 'api.deepseek.com,ark.cn-beijing.volces.com,.volces.com,127.0.0.1,localhost';
     env.NO_PROXY = noProxy;

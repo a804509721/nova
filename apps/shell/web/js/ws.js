@@ -157,8 +157,23 @@ function showAskUser(m){
   input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();done(input.value.trim()||null)}};
 }
 
+// 句子收尾判定：上一段正文如果停在这些符号上，说明话说完了，可以另起一段；
+// 停在普通文字上说明是被工具事件硬切断的，下一段必须接回同一颗气泡。
+const SENT_END = /[。！？!?…；;：:）)】\]"'”’\n]\s*$/;
+
 function ensureAssistant(model){
   if(state.cur)return;
+  // 续句：上一段 flush 时句子没说完 → 复用它继续写，避免「半句话 + 半句话」两段
+  if(state.flushedEl && state.flushedText && !SENT_END.test(state.flushedText)
+     && Date.now()-(state.runSegAt||0)<=120000){
+    state.cur=state.flushedEl;
+    state.asstBuf=state.flushedText;
+    state.flushedEl=null;state.flushedText='';
+    const c=document.createElement('span');c.className='cursor';
+    state.cur.querySelector('.at').after(c);
+    return;
+  }
+  state.flushedEl=null;state.flushedText='';
   // 续段 = 本轮已画过正文 + 中间只隔少量工具 + 距上一段不到 90 秒（同一段话被过程打断）
   const cont = state.runSeg>0 && (state.runToolCount||0)<=3
                && (Date.now()-(state.runSegAt||0))<=90000;
@@ -177,7 +192,7 @@ function handleOrchestrate(m){
     if(isForeignRun(m,state.currentConv))return;
     if(m.convId)state.currentConv=m.convId;
     state.running=true;state.multiMode=false;state.openBubbles={};
-    state.cur=null;state.asstBuf='';
+    state.cur=null;state.asstBuf='';state.flushedEl=null;state.flushedText='';
     els.send.innerHTML='…';setStat('编排中','busy');
     if(m.text)addPlan(m.text);
     return;
@@ -286,7 +301,7 @@ export function connect(){
     showConnbarSoon(1500);
     // 断线 ≠ 任务失败：等重连补发后再决定。任务在服务端继续跑落库。
     if(state.running)state.reconnecting=true;
-    else{ state.cur=null; state.asstBuf=''; }
+    else{ state.cur=null; state.asstBuf=''; state.flushedEl=null; state.flushedText=''; }
     scheduleReconnect();
   };
   state.ws.onerror=()=>{try{state.ws.close()}catch{}};
@@ -345,6 +360,7 @@ export function connect(){
       state.openBubbles={};
       if(!state.multiMode){
         state.asstBuf='';state.cur=null;state.runSeg=0;state.runSegAt=0;state.runToolCount=0;
+        state.flushedEl=null;state.flushedText='';
       }
       const prevConv=state.currentConv;
       if(m.convId)state.currentConv=m.convId;
@@ -395,6 +411,8 @@ export function connect(){
         state.cur.querySelectorAll('.cursor').forEach(x=>x.remove());
         const at=state.cur.querySelector('.at');
         if(at)renderMarkdown(at);
+        // 记住这颗气泡：下一段如果是同一句话的后半截，要接回这里
+        state.flushedEl=state.cur;state.flushedText=state.asstBuf||'';
       }
       state.cur=null;state.asstBuf='';
     }else if(m.type==='agent_done'){

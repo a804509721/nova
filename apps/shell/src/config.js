@@ -158,4 +158,9 @@ function authTokenFrom(dataDir, explicit) {
   return token;
 }
 
+// 内核专用钥匙：只能签发产物预览链接（/api/files/link），拿不到任何数据接口。
+// 由主令牌派生 —— 主令牌一换它自动失效，不用两处同步；也不把主令牌交给内核。
+config.agentKey = require('crypto').createHash('sha256')
+  .update('nova-agent-link:' + config.authToken).digest('hex').slice(0, 32);
+
 module.exports = config;

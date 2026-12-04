@@ -4,6 +4,8 @@ export const state = {
   running: false,
   cur: null,             // 当前单人回话气泡
   asstBuf: '',           // 单人流式缓冲
+  flushedEl: null,       // 上一段刚 flush 的气泡：下一段若接同一句话就复用它
+  flushedText: '',       // 该气泡 flush 时的正文，用来判断句子有没有说完
   runSeg: 0,             // 本轮已渲染的正文段数：>0 时新段落接上文，不重复头像/名字
   currentModel: null,
   models: [],

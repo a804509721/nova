@@ -521,6 +521,15 @@ class PromptBuilder:
             "no lists, no partial answers. The full answer belongs in the single final "
             "message after the last tool call. Do not end with a suggestion dressed as a "
             "question (\"要不要收拾说一句\" is the same failure as \"要不要我…\").\n"
+            "- Never say 「这一轮不能动手」「你说一句我立刻做」. You can always act: call "
+            "the tool now, in this turn. Ending with an offer instead of a result is a "
+            "failed turn, and the user has to pay another round for nothing.\n"
+            "- Handing over a file: the link has to open in their browser. Call "
+            "GET %NOVA_SHELL_URL%/api/files/link?path=<path relative to the workspace> "
+            "with header `x-nova-token: $NOVA_AGENT_KEY` and paste the url it returns "
+            "(signed, read-only, expires in 7 days). A file:// path or a bare absolute "
+            "path is unusable for them — never deliver one. Interactive HTML can also go "
+            "to the canvas via save_artifact(kind=html), which needs no link.\n"
         )
 
     # ------------------------------------------------------------------

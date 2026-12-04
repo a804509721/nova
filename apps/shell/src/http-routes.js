@@ -5,6 +5,7 @@
 // ============================================================
 const http = require('http');
 const fs = require('fs');
+const crypto = require('crypto');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -18,6 +19,41 @@ const createEmailAuth = require('./email-auth');
 
 module.exports = function createHttpRoutes({ config, store, storeV2, models, skills, utils, agents, commands, integrations, mcp, mcpScaffold, getIndexHtml, indexHtml, tts, nodes, llm, plugins, availability, pairing, artifacts, media, meetings, broadcast, crashGuard, logger, startedAt }) {
   const { readBody, qp, json, readJson, writeJson } = utils;
+
+  // ---- 产物预览链接（签名，不用主令牌）----------------------------------
+  // 产物要能被浏览器直接打开，但顶层导航带不了 x-nova-token 请求头。以前只能把
+  // 主令牌塞进 ?token=，等于每发一次链接就泄露一次主令牌。改成对「绝对路径 + 过期
+  // 时间」签一个签名：链接只能读这一个文件，过期自动失效。
+  function fileRoots() {
+    return [
+      process.env.NOVA_WORKSPACE,
+      path.resolve(__dirname, '../../..'),
+      config.defaultProject,
+      config.dataDir,
+      process.cwd(),
+    ].filter(Boolean).map((p) => path.resolve(p));
+  }
+  function resolveAllowedFile(raw) {
+    if (!raw) return '';
+    const roots = fileRoots();
+    const cand = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(roots[0] || process.cwd(), raw);
+    if (!roots.some((r) => cand === r || cand.startsWith(r + path.sep))) return '';
+    try { if (!fs.statSync(cand).isFile()) return ''; } catch { return ''; }
+    return cand;
+  }
+  function previewSig(abs, exp) {
+    return crypto.createHmac('sha256', String(config.authToken || 'nova'))
+      .update(abs + '|' + exp).digest('hex').slice(0, 32);
+  }
+  const PREVIEW_MIME = {
+    '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8',
+    '.md': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
+    '.json': 'application/json; charset=utf-8', '.csv': 'text/csv; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+    '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
+    '.pdf': 'application/pdf', '.mp4': 'video/mp4',
+  };
   // 首次启动引导：新用户没有 models.json，需要一个不拦路的入口把模型/称呼配上
   const onboarding = createOnboarding({ config, models, llm, saveIdentity, osHomedir: () => os.homedir(), currentProjectRoot });
   // Webhook 入口：外部系统推消息进会话（自带令牌，见 hooks.js 注释）
@@ -54,7 +90,7 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
   const PUBLIC_PAGES = new Set(['/', '/login.html', '/m.html', '/index.html', '/promo.html', '/report.html', '/preview.html', '/chat-layout.html', '/persona-plan.html', '/catchup-plan.html']);
   // 手机端要能不加令牌访问的两个接口：领取配对码、以及配对页本身
   // 登录端点也必须公开：没令牌的人才需要登录，加了鉴权就死锁了。
-  const PUBLIC_API = new Set(['/api/pair/claim', '/api/auth/config', '/api/auth/send-code', '/api/auth/verify']);
+  const PUBLIC_API = new Set(['/api/pair/claim', '/api/auth/config', '/api/auth/send-code', '/api/auth/verify', '/api/files/preview']);
   function isPublicPath(p) {
     return PUBLIC_PAGES.has(p) || PUBLIC_API.has(p) || STATIC_PREFIXES.some(x => p.startsWith(x));
   }
@@ -138,8 +174,10 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       // 主令牌（本机）或已配对设备的令牌（手机）都放行；
       // 设备令牌单独吊销，泄露一个不用换主令牌。
       const okMain = tok && tok === config.authToken;
-      const dev = (!okMain && pairing && tok) ? pairing.verify(tok) : null;
-      if (!okMain && !dev) {
+      // 内核钥匙只够签发预览链接，别的一律不认（最小权限）。
+      const okAgent = tok && config.agentKey && tok === config.agentKey && urlPath === '/api/files/link';
+      const dev = (!okMain && !okAgent && pairing && tok) ? pairing.verify(tok) : null;
+      if (!okMain && !okAgent && !dev) {
         json(res, 401, { error: '未授权：缺少或无效的令牌' });
         return;
       }
@@ -295,6 +333,31 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       });
       return;
     }
+    // ===== 带签名的产物预览（公开端点，必须在鉴权之前）=====
+    // 浏览器顶层打开链接带不了请求头，所以这里靠 URL 里的签名鉴权：
+    // 签名绑定「绝对路径 + 过期时间」，只能读这一个文件，主令牌不出现在链接里。
+    if (urlPath === '/api/files/preview' && method === 'GET') {
+      const qf = qp(req.url);
+      const abs = String(qf.p || '');
+      const exp = Number(qf.exp || 0);
+      const sig = String(qf.sig || '');
+      if (!abs || !exp || !sig) { res.writeHead(400); res.end('bad link'); return; }
+      if (exp < Date.now()) { res.writeHead(410); res.end('link expired'); return; }
+      if (sig !== previewSig(abs, exp)) { res.writeHead(403); res.end('bad signature'); return; }
+      const cand = resolveAllowedFile(abs);
+      if (!cand) { res.writeHead(404); res.end('not found'); return; }
+      const ext = path.extname(cand).toLowerCase();
+      res.writeHead(200, {
+        'Content-Type': PREVIEW_MIME[ext] || 'application/octet-stream',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      const rs = fs.createReadStream(cand);
+      rs.on('error', () => { try { res.destroy(); } catch {} });
+      rs.pipe(res);
+      return;
+    }
+
     // ===== 邮箱验证码登录（公开端点，必须在鉴权之前）=====
     // 没令牌的人才需要登录，这三个端点若走统一鉴权就是死锁。
     // 前端拿 verify 返回的主令牌写 localStorage['nova.token']，之后 api.js 自动带上。
@@ -1402,6 +1465,23 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
         rs.on('error', () => { try { res.destroy(); } catch {} });
         rs.pipe(res);
       });
+      return;
+    }
+
+    // ===== /api/files/link：给产物签一个能直接点开的预览链接 =====
+    // 交付 HTML / 图片时用这个：既不是 file:// 本机路径（用户点不开），
+    // 也不用把主令牌拼进链接（那等于每发一次就泄露一次）。
+    if (urlPath === '/api/files/link' && method === 'GET') {
+      const qf = qp(req.url);
+      const cand = resolveAllowedFile(String(qf.path || '').trim());
+      if (!cand) { json(res, 403, { ok: false, error: '路径不在允许范围内' }); return; }
+      const days = Math.min(Math.max(Number(qf.days) || 7, 1), 90);
+      const exp = Date.now() + days * 86400 * 1000;
+      const host = String(req.headers['x-forwarded-host'] || req.headers.host || ('127.0.0.1:' + config.listenPort)).split(',')[0].trim();
+      const proto = String(req.headers['x-forwarded-proto'] || (req.socket.encrypted ? 'https' : 'http')).split(',')[0].trim();
+      const url = proto + '://' + host + '/api/files/preview?p=' + encodeURIComponent(cand)
+        + '&exp=' + exp + '&sig=' + previewSig(cand, exp);
+      json(res, 200, { ok: true, url, expiresAt: exp, name: path.basename(cand), expiresInDays: days });
       return;
     }
 
