@@ -11,6 +11,8 @@ __pycache__/
 data/
 workspace/
 *.log
+# H3 派单记录：job.json 里有完整提示词，绝不入库
+.h3queue/
 # Playwright MCP 的页面快照/截图产物
 .playwright-mcp/
 
