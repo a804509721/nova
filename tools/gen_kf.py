@@ -12,8 +12,9 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dance_kf import POSES, REF, OUT, NEG, prompt_of
+from _comfy_path import comfy_py
 
-PY = r"D:\Comfy-Desktop\ComfyUI-Installs\ComfyUI\ComfyUI\.venv\Scripts\python.exe"
+PY = comfy_py()
 TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "comfy_char.py")
 
 

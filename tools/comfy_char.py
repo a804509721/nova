@@ -23,8 +23,11 @@ import urllib.request
 import uuid
 
 COMFY = "http://127.0.0.1:8188"
-INPUT_DIR = r"D:\Comfy-Desktop\ComfyUI-Shared\input"
-OUTPUT_DIR = r"D:\Comfy-Desktop\ComfyUI-Shared\output"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _comfy_path import shared as _shared  # noqa: E402
+
+INPUT_DIR = os.path.join(_shared(), "input")
+OUTPUT_DIR = os.path.join(_shared(), "output")
 
 UNET_EDIT = "qwen_image_edit_2511_fp8mixed.safetensors"
 UNET_T2I = "qwen-image-2.1-UC-fp8.safetensors"

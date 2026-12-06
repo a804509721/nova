@@ -1,7 +1,18 @@
 $ErrorActionPreference = "SilentlyContinue"
-$dir = "D:\Comfy-Desktop\ComfyUI-Installs\ComfyUI\ComfyUI"
+# D 盘整理过，Comfy-Desktop 可能在 D:\02_AI应用\ 下；按候选探测，别再写死
+$cands = @(
+    "D:\02_AI应用\Comfy-Desktop\ComfyUI-Installs\ComfyUI\ComfyUI",
+    "D:\Comfy-Desktop\ComfyUI-Installs\ComfyUI\ComfyUI",
+    "C:\Comfy-Desktop\ComfyUI-Installs\ComfyUI\ComfyUI"
+)
+$dir = $cands | Where-Object { Test-Path (Join-Path $_ "main.py") } | Select-Object -First 1
 $py  = Join-Path $dir ".venv\Scripts\python.exe"
 $log = "D:\nova\designs\comfy_watchdog.log"
+
+if (-not $dir) {
+    "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')  找不到 ComfyUI 目录，跳过" | Out-File -Append -Encoding utf8 $log
+    exit 0
+}
 
 $ok = $false
 try {
