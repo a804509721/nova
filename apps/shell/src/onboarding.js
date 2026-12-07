@@ -188,6 +188,11 @@ module.exports = function createOnboarding({ config, models, llm, saveIdentity, 
       if (preset.custom && (!modelCfg.baseUrl || !modelCfg.model)) {
         return { ok: false, error: '中转站需要填接口地址和模型名' };
       }
+      // 兜底：前端曾经因为输入框被重绘销毁而提交空 key，服务端照存不误，
+      // 结果是引导"完成"了、第一句话就报错，比当场拒绝更难查。
+      if (preset.needsKey && !String(modelCfg.apiKey || '').trim()) {
+        return { ok: false, error: '「' + preset.name + '」需要填 API Key' };
+      }
     }
     // 1. 模型：合并写入。已存在 models.json 时只替换 id=nova-kernel 那一条，
     // 其余条目（用户自己配的聊天模型、双 key 容灾渠道）原样保留。

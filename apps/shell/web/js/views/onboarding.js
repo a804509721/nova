@@ -14,6 +14,23 @@ let picked = 'deepseek';
 let busy = false;
 let showMore = false;  // 「其它选项」是否展开（GLM / OpenAI / 自定义）
 
+/* 表单值必须自己存住。render() 是整块 innerHTML 重建，切到下一步时输入框被销毁，
+ * 原来提交时用 val('obKey') 去读 —— 那时元素已不在 DOM，全部读成空串。
+ * 后果：自填接口地址的服务商被判「缺参数」直接 400，用户点了「开始使用」毫无反应；
+ * 普通服务商则会存进一个空 key，引导显示完成但第一句话就报错。 */
+let form = { apiKey: '', baseUrl: '', model: '', callMe: '', itsName: 'Nova', style: '' };
+
+const FIELD_IDS = { obKey: 'apiKey', obBase: 'baseUrl', obModel: 'model', obCall: 'callMe', obName: 'itsName', obStyle: 'style' };
+
+/** 把当前 DOM 里还存在的输入框值收进 form（切步骤前、提交前各调一次）。
+ *  加上 oninput 实时保存后这一层是兜底，防止程序化改值没触发 input 事件。 */
+function collect() {
+  Object.keys(FIELD_IDS).forEach((id) => {
+    const e = document.getElementById(id);
+    if (e) form[FIELD_IDS[id]] = e.value;
+  });
+}
+
 const STEP_TITLES = [
   ['先接一个模型', '选一个服务商，填 API Key，测通了就能开始用。'],
   ['互相认识一下', '这两项会写进 USER.md 和 SOUL.md，以后随时能改。'],
@@ -73,12 +90,12 @@ function stepHTML() {
     return picker
       + '<div class="nx-ob-fields">'
       + (needsKey === false ? '' : '<div class="nx-ob-fld"><label>API Key</label>'
-        + '<div class="nx-ob-key"><input type="password" id="obKey" placeholder="sk-…" autocomplete="off" spellcheck="false">'
+        + '<div class="nx-ob-key"><input type="password" id="obKey" placeholder="sk-…" autocomplete="off" spellcheck="false" value="' + esc(form.apiKey) + '">'
         + '<button type="button" class="nx-ob-eye" id="obEye">显示</button></div>'
         + '<div class="nx-ob-hint">只存本机 data/ 下，不上传、不进仓库' + keyHint + '</div></div>')
       + (custom ? '<div class="nx-ob-row">'
-        + '<div class="nx-ob-fld"><label>接口地址</label><input id="obBase" placeholder="https://…/v1"></div>'
-        + '<div class="nx-ob-fld"><label>模型名</label><input id="obModel" placeholder="' + esc(cur.defaultModel || 'model-id') + '"></div></div>' : '')
+        + '<div class="nx-ob-fld"><label>接口地址</label><input id="obBase" placeholder="https://…/v1" value="' + esc(form.baseUrl) + '"></div>'
+        + '<div class="nx-ob-fld"><label>模型名</label><input id="obModel" placeholder="' + esc(cur.defaultModel || 'model-id') + '" value="' + esc(form.model) + '"></div></div>' : '')
       + '<div class="nx-ob-test"><button type="button" class="nx-ob-btn ghost" id="obTest">测试连接</button>'
       + '<span class="nx-ob-testmsg" id="obTestMsg">' + (connected ? '✓ 连接成功' : '填好后点一下，不通会告诉你原因') + '</span></div>'
       + '</div>';
@@ -86,12 +103,12 @@ function stepHTML() {
   if (step === 1) {
     return '<div class="nx-ob-callout">会写进 <b>USER.md</b>（怎么称呼你）和 <b>SOUL.md</b>（它叫什么、什么风格），每轮对话都带上。</div>'
       + '<div class="nx-ob-two">'
-      + '<div class="nx-ob-fld"><label>你希望 Nova 怎么称呼你？</label><input id="obCall" placeholder="例：刚哥 / 老赵">'
+      + '<div class="nx-ob-fld"><label>你希望 Nova 怎么称呼你？</label><input id="obCall" placeholder="例：刚哥 / 老赵" value="' + esc(form.callMe) + '">'
       + '<div class="nx-ob-hint">写入 USER.md</div></div>'
-      + '<div class="nx-ob-fld"><label>你想叫它什么？</label><input id="obName" value="Nova" placeholder="例：Nova / 小助">'
+      + '<div class="nx-ob-fld"><label>你想叫它什么？</label><input id="obName" value="' + esc(form.itsName || 'Nova') + '" placeholder="例：Nova / 小助">'
       + '<div class="nx-ob-hint">写入 SOUL.md</div></div></div>'
       + '<div class="nx-ob-fld" style="margin-top:8px"><label>再说一句它该怎么做（选填）</label>'
-      + '<input id="obStyle" placeholder="例：说话直接，不确定就说不确定，删东西先问我">'
+      + '<input id="obStyle" placeholder="例：说话直接，不确定就说不确定，删东西先问我" value="' + esc(form.style) + '">'
       + '<div class="nx-ob-hint">追加到 SOUL.md</div></div>';
   }
   return '<div class="nx-ob-mcp"><span class="nx-ob-mico">GH</span><span class="nx-ob-mtx">'
@@ -117,6 +134,9 @@ function render() {
     + steps
     + '<div class="nx-ob-hd"><h2>' + title + '</h2><p>' + sub + '</p></div>'
     + '<div class="nx-ob-body">' + stepHTML() + '</div>'
+    // 错误提示必须落在引导页内部。之前 addErr 写进聊天消息区，而这一步全屏盖着，
+    // 报错被完全遮住 —— 用户看到的就只是「点了没反应」，完全不知道败在哪。
+    + '<div class="nx-ob-err" id="obErr" hidden></div>'
     + '<div class="nx-ob-foot"><span class="nx-ob-prog">'
     + (step === 0 ? '<em>必填</em>没配模型发不出消息' : '') + '</span>'
     + '<span class="nx-ob-actions">'
@@ -130,6 +150,21 @@ function render() {
 
 function val(id) { const e = document.getElementById(id); return e ? e.value.trim() : ''; }
 
+/** 报错显示在引导页内部并滚动到可见处 */
+function showObErr(msg) {
+  const el = document.getElementById('obErr');
+  if (el) {
+    el.hidden = false;
+    el.textContent = msg;
+    try { el.scrollIntoView({ block: 'nearest' }); } catch (_) {}
+  }
+}
+
+function clearObErr() {
+  const el = document.getElementById('obErr');
+  if (el) { el.hidden = true; el.textContent = ''; }
+}
+
 function bind() {
   const skip = document.getElementById('obSkip');
   if (skip) skip.onclick = doSkip;
@@ -137,6 +172,21 @@ function bind() {
   if (back) back.onclick = () => { step--; render(); };
   const next = document.getElementById('obNext');
   if (next) next.onclick = doNext;
+
+  // 每个输入框都实时写回 form：render 会重建 DOM，不这么做切一步就丢一次。
+  Object.keys(FIELD_IDS).forEach((id) => {
+    const e = document.getElementById(id);
+    if (!e) return;
+    e.oninput = () => {
+      form[FIELD_IDS[id]] = e.value;
+      // 改了连接参数就作废「已连通」，逼用户重测，防止拿旧凭证直接下一步
+      if (['obKey', 'obBase', 'obModel'].includes(id) && connected) {
+        connected = false;
+        const n = document.getElementById('obNext'); if (n) n.disabled = true;
+        const m = document.getElementById('obTestMsg'); if (m) { m.className = 'nx-ob-testmsg'; m.textContent = '配置已改，请重新测试'; }
+      }
+    };
+  });
 
   box_presetCards();
   if (step === 0) {
@@ -153,17 +203,6 @@ function bind() {
       k.type = show ? 'text' : 'password';
       eye.textContent = show ? '隐藏' : '显示';
     };
-    // 改了 key / 地址就撤销"已连通"状态，逼用户重新测——防止拿旧凭证直接下一步
-    ['obKey', 'obBase', 'obModel'].forEach(id => {
-      const e = document.getElementById(id);
-      if (e) e.oninput = () => {
-        if (connected) {
-          connected = false;
-          const n = document.getElementById('obNext'); if (n) n.disabled = true;
-          const m = document.getElementById('obTestMsg'); if (m) m.textContent = '配置已改，请重新测试';
-        }
-      };
-    });
   }
 }
 
@@ -179,7 +218,9 @@ async function doTest() {
   if (busy) return;
   const msg = document.getElementById('obTestMsg');
   const btn = document.getElementById('obTest');
-  const key = val('obKey'), baseUrl = val('obBase'), model = val('obModel');
+  clearObErr();
+  collect();
+  const key = form.apiKey, baseUrl = form.baseUrl, model = form.model;
   busy = true;
   if (btn) { btn.disabled = true; btn.textContent = '测试中…'; }
   if (msg) { msg.className = 'nx-ob-testmsg wait'; msg.textContent = '正在连接…'; }
@@ -203,19 +244,22 @@ async function doTest() {
 }
 
 async function doNext() {
-  if (step < 2) { step++; render(); return; }
-  // 最后一步：一次性提交
+  if (step < 2) { collect(); step++; clearObErr(); render(); return; }
+  // 最后一步：一次性提交。取 form 而不是去 DOM 里读 —— 第一步的输入框此刻已被销毁。
   const btn = document.getElementById('obNext');
   if (btn) { btn.disabled = true; btn.textContent = '正在保存…'; }
+  clearObErr();
   try {
     const r = await api.onboardingComplete({
-      model: { key: picked, apiKey: val('obKey'), baseUrl: val('obBase'), model: val('obModel') },
-      identity: { callMe: val('obCall'), itsName: val('obName') || 'Nova', style: val('obStyle') },
+      model: { key: picked, apiKey: form.apiKey, baseUrl: form.baseUrl, model: form.model },
+      identity: { callMe: form.callMe, itsName: form.itsName || 'Nova', style: form.style },
     });
     if (!r.ok) throw new Error(r.error || '保存失败');
     dismiss();
   } catch (e) {
-    addErr('首次配置保存失败：' + ((e && e.message) || e));
+    const m = '保存失败：' + ((e && e.message) || e);
+    showObErr(m);
+    addErr('首次配置' + m); // 留在会话里做记录（引导层关闭后才看得到）
     if (btn) { btn.disabled = false; btn.textContent = '开始使用'; }
   }
 }
@@ -230,6 +274,7 @@ function dismiss() {
   if (box) box.remove();
   document.body.classList.remove('nx-ob-lock');
   state = null; step = 0; connected = false; showMore = false;
+  form = { apiKey: '', baseUrl: '', model: '', callMe: '', itsName: 'Nova', style: '' };
 }
 
 /** 全屏铺引导。挂 body 而不是 welcome：welcome 只在空会话渲染时存在，

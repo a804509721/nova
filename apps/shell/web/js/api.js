@@ -49,7 +49,15 @@ export async function sendJSON(url, method, body) {
   if (body !== undefined) opt.body = JSON.stringify(body);
   if (method && method !== 'POST') opt.method = method;
   const r = await fetch(url, opt);
-  if (!r.ok) throw httpError(r, url);
+  if (!r.ok) {
+    // 后端把真正的失败原因放在响应体的 error 里（「需要填 API Key」这种）。
+    // 原来只抛 "HTTP 400"，调用方拿到的等于没信息，用户只看到「点了没反应」。
+    let detail = '';
+    try { const j = await r.clone().json(); if (j && j.error) detail = String(j.error); } catch (_) {}
+    const err = httpError(r, url);
+    if (detail) err.message = detail + (r.status === 401 ? '' : '');
+    throw err;
+  }
   return r.json();
 }
 
