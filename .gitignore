@@ -57,6 +57,7 @@ apps/shell/web/uploads/
 
 # Electron 桌面端打包产物（71MB 的 exe，不入库；源码在 desktop/）
 desktop/dist/
+desktop/release/
 
 # WorkBuddy 本地会话数据（不入库）
 .workbuddy/

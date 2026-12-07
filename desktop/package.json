@@ -2,7 +2,7 @@
   "name": "nova-desktop",
   "version": "0.2.0",
   "private": true,
-  "description": "Nova 桌面端：Electron 启动器，直接运行本机仓库的最新代码",
+  "description": "Nova 桌面端：Electron 启动器，自带一份代码可直接分发",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -23,8 +23,39 @@
       "main.js",
       "nova-root.json"
     ],
+    "extraResources": [
+      {
+        "from": "..",
+        "to": "nova-root",
+        "filter": [
+          "start.js",
+          "package.json",
+          "apps/shell/**",
+          "kernel/**",
+          "scripts/**",
+          "tools/**",
+          "protocol/**",
+          "pages/**",
+          "deploy/**",
+          "!kernel/.venv/**",
+          "!**/__pycache__/**",
+          "!**/*.pyc",
+          "!**/.git/**",
+          "!**/.pytest_cache/**",
+          "!desktop/**",
+          "!data/**",
+          "!docs/**",
+          "!evals/**",
+          "!tests/**",
+          "!**/*.log"
+        ]
+      }
+    ],
     "win": {
-      "target": "portable",
+      "target": [
+        "zip",
+        "dir"
+      ],
       "signAndEditExecutable": false
     }
   }

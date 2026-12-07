@@ -47,7 +47,15 @@ function findRoot() {
   // 1. 环境变量：脚本和调试用，显式覆盖一切
   if (ok(process.env.NOVA_ROOT)) return process.env.NOVA_ROOT;
 
-  // 2. exe 真正所在的目录。portable 会把它注入成环境变量；
+  // 2. 包里自带的代码（extraResources/nova-root）。
+  //    有这个就说明是自包含发行包：优先用它，保证 exe 和代码是同一版本，
+  //    也不再依赖用户机器上恰好有一份 nova 仓库。
+  try {
+    const bundled = path.join(process.resourcesPath || '', 'nova-root');
+    if (ok(bundled)) return bundled;
+  } catch {}
+
+  // 3. exe 真正所在的目录。portable 会把它注入成环境变量；
   //    非 portable（解压版/开发跑）时退回 execPath 的目录
   const exeDirs = [];
   if (process.env.PORTABLE_EXECUTABLE_DIR) exeDirs.push(process.env.PORTABLE_EXECUTABLE_DIR);
@@ -57,15 +65,15 @@ function findRoot() {
     if (ok(path.join(b, 'nova'))) return path.join(b, 'nova');
   }
 
-  // 3. 用户上一次手动选过的目录
+  // 4. 用户上一次手动选过的目录
   const remembered = fromFile(userRootFile());
   if (remembered) return remembered;
 
-  // 4. 打包时写入的 nova-root.json（开发者本机路径，换机器必然失效）
+  // 5. 打包时写入的 nova-root.json（开发者本机路径，换机器必然失效）
   const packed = fromFile(path.join(__dirname, 'nova-root.json'));
   if (packed) return packed;
 
-  // 5. 往上找：装成 srcdir 形态或从仓库内部启动时能命中
+  // 6. 往上找：装成 srcdir 形态或从仓库内部启动时能命中
   for (const start of [__dirname, process.cwd()]) {
     let d = start;
     for (let i = 0; i < 6; i++) {
