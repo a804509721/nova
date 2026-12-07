@@ -30,6 +30,7 @@ const { explainSpawnError } = require('./spawn-error');
 class AcpClient {
   constructor({ bin, args, cwd, env }) {
     this.bin = bin;
+    this.args = args || [];
     this.cwd = cwd;
     this.alive = true;
     this.nextId = 1;
@@ -85,6 +86,25 @@ class AcpClient {
       this.alive = false;
       const reason = this.stderrTail.trim().split('\n').slice(-3).join(' | ') || `exit ${code}${signal ? ' ' + signal : ''}`;
       this._failAll('nova-acp 已退出: ' + reason);
+      // 崩溃现场必须留档。之前这里什么都不写：用户只看到「内核进程意外退出」，
+      // stderr 是空的、进程也没了，连是"被系统拒绝创建"还是"内核自己 import 崩了"
+      // 都分不出来，只能靠猜。非 0 退出（含被杀的 signal）都落一行。
+      if (code !== 0) {
+        try {
+          const fs = require('fs');
+          const path = require('path');
+          const dir = process.env.APPDATA
+            ? path.join(process.env.APPDATA, 'nova-desktop')
+            : require('os').tmpdir();
+          fs.mkdirSync(dir, { recursive: true });
+          fs.appendFileSync(path.join(dir, 'kernel-exit.log'),
+            new Date().toISOString()
+            + ' code=' + code + ' sig=' + (signal || '-')
+            + ' bin=' + this.bin + ' args=' + JSON.stringify(this.args || [])
+            + ' cwd=' + this.cwd
+            + ' stderr=' + JSON.stringify(this.stderrTail.slice(-1200)) + '\n');
+        } catch {}
+      }
       // 已在跑的 stream 不会因为 pending 请求被拒而收尾（它的 chat/stream 早就返回了），
       // 必须显式把 activeRuns 里的 run 全部 cancelled，否则前端一直显示运行中。
       if (typeof this.onExit === 'function') { try { this.onExit(new Error(reason)); } catch {} }
@@ -288,10 +308,16 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
     return env;
   }
 
+  // 池的键：workspace + 模型三要素。改 models.json 的 contextWindow 后要换新内核
+  // 进程，否则旧进程还拿着旧预算。抽成函数是为了"删掉某一条"时不会漏字段。
+  function keyOf(workspace, mc) {
+    return `${workspace}::${(mc && mc.model) || 'auto'}::${(mc && mc.baseUrl) || ''}::${(mc && mc.contextWindow) || ''}`;
+  }
+
   function getClient(workspace, mc) {
     // 上下文窗口也进键：改 models.json 的 contextWindow 后要换新内核进程，
     // 否则旧进程还拿着旧预算，改了等于没改。
-    const key = `${workspace}::${(mc && mc.model) || 'auto'}::${(mc && mc.baseUrl) || ''}::${(mc && mc.contextWindow) || ''}`;
+    const key = keyOf(workspace, mc);
     let client = clients.get(key);
     if (client && client.alive) { client.lastUsed = Date.now(); return client; }
     if (client) clients.delete(key);
@@ -451,14 +477,26 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
           // 兜底：spawnSync 是同步执行的，不受这条路径影响 —— 用它探一次，
           // 通过就说明环境没问题，丢掉死掉的 client 重拉；还不通过就如实报错。
           let probeOk = false;
+          let probeNote = '';
           try {
             const cp = require('child_process');
-            const r = cp.spawnSync(binPath(), [...binArgs(), '-c', 'print(1)'], {
-              encoding: 'utf8', timeout: 15000, windowsHide: true,
+            // 探的必须是"这台 python 本身能不能起来"，不是内核入口。
+            // 原来写成 [...binArgs(), '-c', 'print(1)'] —— binArgs() 已经是
+            // [run-acp.py]，再拼 -c 等于 `python run-acp.py -c print(1)`，
+            // run-acp.py 不认这个参数，必然非 0 退出，于是 probeOk 永远是 false，
+            // 整个兜底分支形同虚设。这里只跑真正能验证可执行性的最小命令。
+            const r = cp.spawnSync(binPath(), ['-c', 'print(1)'], {
+              encoding: 'utf8', timeout: 20000, windowsHide: true,
+              env: buildEnv(mc, cwd),
             });
             probeOk = !r.error && r.status === 0;
-          } catch {}
-          try { clients.delete(`${cwd}::${(mc && mc.model) || 'auto'}::${(mc && mc.baseUrl) || ''}::${(mc && mc.contextWindow) || ''}`); } catch {}
+            if (!probeOk) {
+              probeNote = (r.error && r.error.code ? r.error.code + ' ' : '')
+                + (r.error ? r.error.message : 'status=' + r.status)
+                + ' ' + String(r.stderr || '').slice(-300);
+            }
+          } catch (e) { probeNote = (e && e.message) || String(e); }
+          try { clients.delete(keyOf(cwd, mc)); } catch {}
           if (probeOk) {
             await new Promise(r => setTimeout(r, 400));
             client = getClient(cwd, mc);
@@ -466,8 +504,8 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
             (client.activeRuns = client.activeRuns || new Set()).add(handle);
             await ensureInit(client);
           } else {
-            throw new Error('内核进程起不来（系统拒绝创建子进程，code=5）。'
-              + '重启一次 Nova 即可恢复；反复出现请检查安全软件的「应用控制」策略');
+            throw new Error('内核进程起不来' + (probeNote ? '（' + probeNote.trim() + '）' : '')
+              + '。请重启一次 Nova；反复出现请看 ' + require('path').join(process.env.APPDATA || '', 'nova-desktop', 'kernel-exit.log'));
           }
         }
       } catch (e) {

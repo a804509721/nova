@@ -123,9 +123,18 @@ function findBundledPython() {
 
 let ROOT = findRoot();
 const BUNDLED_PYTHON = findBundledPython();
-const PORT = Number(process.env.NOVA_PORT || 53888);
+// 端口必须是"实际监听的那个"。
+// 原来这里是 const，写死 53888，而后端 apps/shell/src/index.js 在 EADDRINUSE 时
+// 会自己 +1..+20 避让 —— 于是窗口 loadURL 的还是 53888，连到一个不存在的端口，
+// 表现就是"窗口开着但内核连不上 / 第一句话必失败"。
+// 现在改成运行时填：先抢一个真正空闲的端口再交给后端，它就不用避让了；
+// 万一还是避让了，再从它的 stdout 里纠正过来。
 const HOST = '127.0.0.1';
-const URL = `http://${HOST}:${PORT}`;
+let PORT = Number(process.env.NOVA_PORT || 53888);
+let URL = `http://${HOST}:${PORT}`;
+// 后端是否已经报过自己的真实端口。没报之前不能凭 53888 上"有人守着"就认定
+// 那是我们刚起的后端 —— 那可能是上一个没关掉的 Nova 实例。
+let shellReportedPort = false;
 
 let child = null;
 let mainWindow = null;
@@ -205,6 +214,23 @@ function probe(cb, tries = 0, maxTries = 60) {
 }
 
 // ---- 起后端服务 ------------------------------------------------
+// 端口是"运行期才知道的"：后端遇到 EADDRINUSE 会自己 +1 避让，并把真实端口
+// 打进一行日志。这里解析那行日志把 PORT/URL 纠正过来，窗口才不会连错。//   [nova] Nova 工作台已启动 at http://127.0.0.1:53889
+//   [nova] 端口已避让：53888 → 53889（可用 NOVA_PORT 固定）
+function absorbPortFromLog(text) {
+  const s = String(text || '');
+  // 只认"已启动"那行，避免把避让提示里的旧端口当成结果
+  const m = s.match(/工作台已启动\s+at\s+https?:\/\/[^\s:]+:(\d+)/);
+  if (!m) return;
+  const p = Number(m[1]);
+  shellReportedPort = true;
+  if (!p || p === PORT) return;
+  const prev = PORT;
+  PORT = p;
+  URL = `http://${HOST}:${p}`;
+  log(`后端实际端口 ${p}（原定 ${prev}），窗口地址已同步`);
+}
+
 function startBackend(isRestart) {
   if (starting) return;
   starting = true;
@@ -241,12 +267,21 @@ function startBackend(isRestart) {
       ...(BUNDLED_PYTHON ? { NOVA_PYTHON: BUNDLED_PYTHON } : {}),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
+    // 关键：后端不能留在这个 Electron 进程的 Job Object 里。
+    // 实测（Windows + 智能应用控制机器）：外壳进程里异步 spawn 子进程会偶发
+    // code=5 ACCESS_DENIED、stderr 全空；同一时刻 spawnSync 却完全正常。
+    // 三层链（Electron → node → python）里任何一层被 Job 限制，下一层就起不来，
+    // 表现出来就是"第一句话报内核进程意外退出"。detached 让 node 脱离这个 Job，
+    // 它再 spawn python 时就不会继承限制。
+    // 不影响退出清理：before-quit 里用 taskkill /T 按 pid 树杀，跨 Job 一样有效。
+    detached: process.platform === 'win32',
   });
 
   // 只写日志文件。GUI 双击启动没有控制台，写 process.stdout 会抛 EPIPE，
   // 管道一断子进程跟着 broken pipe 死掉——就是"双击闪一下就没了"。
   const echo = (d) => {
     try { fs.appendFileSync(logFile(), d.toString()); } catch {}
+    try { absorbPortFromLog(d.toString()); } catch {}
     try { if (process.stdout && process.stdout.writable) process.stdout.write(d); } catch {}
   };
   child.stdout.on('data', echo);
@@ -358,6 +393,21 @@ function createWindow() {
 }
 
 // ---- 应用生命周期 ----------------------------------------------
+// 单实例锁：多开是这套东西最隐蔽的坑。
+// 用户机器上实测出现过 5 个 Nova.exe、4 个 python.exe —— 每次双击不关闭就再来一个，
+// 端口一层层避让，旧实例的后端还占着 53888，新窗口连到旧后端或者干脆连不上，
+// 表现就是"一会儿好一会儿又报错"。第二个实例直接把已有窗口叫到前面然后退出。
+app.requestSingleInstanceLock() ? null : app.quit();
+app.on('second-instance', () => {
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  } catch {}
+});
+
 app.whenReady().then(() => {
   // 找不到仓库先让人指路，别带着一个空 ROOT 往下跑
   // （原版直接兜底成 app.getAppPath() 的上级，那是个解压临时目录，
@@ -385,24 +435,45 @@ app.whenReady().then(() => {
   // 5 分钟上限：首次启动要建 venv、装 Python 依赖，30 秒根本不够。
   // 后端进程真死了会由 child 的 exit 事件提前弹错，不用等到这里超时。
   probe((s2) => {
-    if (s2 === 'other') {
+    // 探到 53888 上有个 Nova、但我们自己起的后端一个端口都没报 ——
+    // 说明那是上一个没关掉的实例（或者别的窗口起的），连过去会用旧代码旧配置。
+    // 让它自己关掉，我们换一个端口重来，而不是欢天喜地开个连错地方的窗口。
+    if (!shellReportedPort && child) {
+      log('探测到的 Nova 不是本次启动的后端，换端口重启后端');
+      PORT += Math.floor(Math.random() * 40) + 20;
+      URL = `http://${HOST}:${PORT}`;
+      try { child.kill(); } catch {}
+      child = null;
       starting = false;
-      dialog.showErrorBox('端口被占用', `${HOST}:${PORT} 被其它程序占用，但那个不是 Nova。\n请关掉它后重试，或用 NOVA_PORT 换一个端口。`);
-      app.quit();
+      // 重新走一轮：startBackend 会用新 PORT
+      setTimeout(() => {
+        startBackend();
+        probe((s3) => afterProbe(s3), 0, 600);
+      }, 500);
       return;
     }
-    if (s2 !== 'nova') {
-      starting = false;
-      dialog.showErrorBox('Nova 启动超时',
-        `5 分钟内 ${URL} 未就绪。\n\n请把这行路径下的日志发出来：\n${logFile()}`);
-      app.quit();
-      return;
-    }
-    starting = false;
-    ready = true;
-    createWindow();
+    afterProbe(s2);
   }, 0, 600);
 });
+
+function afterProbe(s2) {
+  if (s2 === 'other') {
+    starting = false;
+    dialog.showErrorBox('端口被占用', `${HOST}:${PORT} 被其它程序占用，但那个不是 Nova。\n请关掉它后重试，或用 NOVA_PORT 换一个端口。`);
+    app.quit();
+    return;
+  }
+  if (s2 !== 'nova') {
+    starting = false;
+    dialog.showErrorBox('Nova 启动超时',
+      `5 分钟内 ${URL} 未就绪。\n\n请把这行路径下的日志发出来：\n${logFile()}`);
+    app.quit();
+    return;
+  }
+  starting = false;
+  ready = true;
+  createWindow();
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
