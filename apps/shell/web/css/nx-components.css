@@ -711,6 +711,56 @@ select option { background: var(--surface); color: var(--fg); }
 .at img { max-width: 100%; border-radius: var(--r3); margin: var(--s2) 0; }
 .at mark { background: var(--mark-bg); color: var(--mark-fg); padding: 0 2px; border-radius: 2px; }
 
+/* 流式尾巴 / 收尾标记 / 失败条
+   这三个类此前只定义在 css/legacy/*（index.html 根本没引），实际页面是裸样式：
+   .md-tail 的换行被 white-space:normal 折叠成空格 → 实时看着挤成一团，
+   刷新后整段渲染换行正常 → 同一句话「两个样子」。统一收口到活跃样式层。 */
+.at .md-tail {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  color: var(--fg-2);
+  font-family: var(--fm);
+  font-size: var(--t-12);
+  line-height: var(--lh-body);
+}
+.at .md-done {
+  margin-top: var(--s3);
+  color: var(--fg-3);
+  font-size: var(--t-12);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .01em;
+}
+.runfail {
+  margin: var(--s3) 0;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 32%, var(--line));
+  border-radius: var(--r3);
+  background: color-mix(in srgb, var(--danger) 6%, var(--surface));
+  color: var(--danger);
+  font-size: var(--t-13);
+  line-height: 1.6;
+}
+.runfail .rf-reason {
+  display: block;
+  margin-top: var(--s2);
+  color: var(--fg-2);
+  font-size: var(--t-12);
+  word-break: break-word;
+}
+.runfail .rf-retry {
+  margin-top: var(--s3);
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r2);
+  background: var(--surface-2);
+  color: var(--fg);
+  font-size: var(--t-12);
+  cursor: pointer;
+}
+.runfail .rf-retry:hover { border-color: var(--danger); color: var(--danger); }
+
 /* 改动消息折叠态 */
 .msg.diffmsg.folded .at { max-height: 260px; overflow: hidden; position: relative; cursor: pointer; }
 .msg.diffmsg.folded .at::after {

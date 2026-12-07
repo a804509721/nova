@@ -720,7 +720,7 @@ function paintStream(el){
     const head = tail.slice(0, fence.index).trim();
     if (head) {
       const t = document.createElement('span');
-      t.style.cssText = 'white-space:pre-wrap';
+      t.className = 'md-tail';
       t.textContent = head + '\n';
       el.appendChild(t);
     }
@@ -1276,13 +1276,16 @@ export function renderMarkdown(el, srcOpt){
   let html = "";
   try{ html = window.marked.parse(body, { breaks: true, gfm: true }); }
   catch(e){ console.error("marked parse failed", e); return; }
-  // 防御：再次整体转义残留的 <script> / on* 事件（marked + renderer.html 已拦截原始 HTML，双保险）
-  const wrap = document.createElement("div");
-  wrap.innerHTML = html;
+  // 直接落在 el 上，不套 wrap：流式 paintStream 也是 el.innerHTML=html，
+  // 两条路径必须产出同一层结构（.at > p/h1/table）。多一层 div 会让
+  // `.at > :first-child / :last-child` 的间距规则命中不同元素，表现就是
+  // 「输出时紧凑、刷新后多出一截空白」。marked 的 renderer.html 已转义原始
+  // HTML，不需要再用 wrap 做第二遍消毒。
   const alreadyPainted = _liveRoots.has(el);   // 流式期间边画边建过 → 收尾不重播动画
-  enhanceMdDom(wrap, alreadyPainted);   // ```svg 围栏 → 真图（必须在 hljs 之前，替换掉就不再是 code）
+  el.innerHTML = html;
+  enhanceMdDom(el, alreadyPainted);   // ```svg 围栏 → 真图（必须在 hljs 之前，替换掉就不再是 code）
   // 视频链接 → 原生播放器（mp4/webm/ogg/mov）
-  wrap.querySelectorAll("a").forEach(a => {
+  el.querySelectorAll("a").forEach(a => {
     const href = (a.getAttribute("href") || "").trim();
     if (/\.(mp4|webm|ogg|mov)([?#].*)?$/i.test(href)) {
       const v = document.createElement("video");
@@ -1291,18 +1294,16 @@ export function renderMarkdown(el, srcOpt){
     }
   });
   // 图片点击放大
-  wrap.querySelectorAll("img").forEach(im => {
+  el.querySelectorAll("img").forEach(im => {
     const src = im.getAttribute("src") || "";
     if (src) { im.style.cursor = "zoom-in"; im.onclick = (ev)=>{ ev.stopPropagation(); zoomMedia(src); }; }
   });
   // 代码高亮
   if(window.hljs){
-    wrap.querySelectorAll("pre code").forEach(c => {
+    el.querySelectorAll("pre code").forEach(c => {
       try{ window.hljs.highlightElement(c); }catch{}
     });
   }
-  el.innerHTML = "";
-  el.appendChild(wrap);
   // 必须是 normal：.msg 的 white-space:pre-wrap 是给流式纯文本用的，
   // 渲染成 HTML 后它会把标签之间的换行当成真空行（卡片被撑高的老问题同源）
   el.style.whiteSpace = "normal";
@@ -1351,58 +1352,6 @@ function flashCopied(btn){
    - retry=true（实时）：state.lastAgentPrompt 还在内存，重试按钮可用；
    - retry=false（历史回放）：刷新后 lastAgentPrompt 已丢，绝不渲染一个点了没反应的假按钮，
      只保留失败标记 + 原因。用户要重跑，直接把当时那条 user 消息再发一次即可。 */
-/* ===== 收尾徽标 + 记忆候选卡 =====
-   必须画在 renderMarkdown 之后：正文每次重渲染都会重建 DOM，
-   先追加的节点会被冲掉。所以调用点在渲染行之后，而不是流式过程中。 */
-function decorateRunDone(m){
-  const at=state.cur&&state.cur.querySelector('.at');
-  if(!at) return;
-  const bar=document.createElement('div');
-  bar.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;font-size:11px;color:#64748b';
-  const chip=(txt,bg,fg)=>{
-    const s=document.createElement('span');
-    s.textContent=txt;
-    s.style.cssText='background:'+bg+';color:'+fg+';border-radius:10px;padding:1px 8px';
-    return s;
-  };
-  bar.appendChild(chip('耗时 '+(m.elapsed||0)+'s','#eef2f8','#33507d'));
-  const u=m.usage||{};
-  const tk=u.total_tokens||u.totalTokens||0;
-  if(tk) bar.appendChild(chip('上下文 '+(tk>1000?(tk/1000).toFixed(1)+'k':tk)+' tok','#f5f3ff','#5b21b6'));
-  const cost=chip('本轮 ¥…','#f1f5f9','#64748b');
-  bar.appendChild(cost);
-  at.appendChild(bar);
-  // 成本取网关回报，按本轮时长窗口累加，不按单价估算
-  fetch('/api/gateway/usage').then(r=>r.json()).then(g=>{
-    const from=Date.now()-((m.elapsed||0)*1000)-3000;
-    const rows=(g.recent||[]).filter(r=>+r.ts>=from);
-    // 成本统一取网关回报的人民币字段（costCny），美元字段只作兜底
-    const c=rows.reduce((a,r)=>a+(+(r.costCny!=null?r.costCny:r.cost)||0),0);
-    cost.textContent='本轮 ¥'+((rows.length&&c)?c.toFixed(4):'—');
-  }).catch(()=>{cost.textContent='本轮 ¥—';});
-  const cands=m.memoryCandidates||[];
-  if(cands.length){
-    const card=document.createElement('div');
-    card.style.cssText='margin-top:8px;border:1px solid #e3e8ef;border-radius:8px;padding:10px 12px;background:#fbfcfe';
-    const head=document.createElement('div');
-    head.textContent='本轮抽到 '+cands.length+' 条候选记忆';
-    head.style.cssText='font-size:11px;color:#64748b;margin-bottom:6px';
-    card.appendChild(head);
-    cands.forEach(c=>{
-      const row=document.createElement('div');
-      row.textContent='• '+(c.text||'');
-      row.style.cssText='font-size:12px;color:#1f2937;margin:3px 0';
-      card.appendChild(row);
-    });
-    const a=document.createElement('a');
-    a.href='#/settings';
-    a.textContent='去记忆页查看 / 撤销';
-    a.style.cssText='font-size:11px;color:#2f6fd0;text-decoration:none';
-    card.appendChild(a);
-    at.appendChild(card);
-  }
-}
-
 export function renderRunFail({reason='',elapsed=null,retry=false}={}){
   const line=document.createElement('div');line.className='runfail';
   const r=reason?String(reason).slice(0,160):'';
@@ -1438,14 +1387,18 @@ export function endRun(ok,m){
   if(ok&&m.elapsed){
     const at=state.cur&&state.cur.querySelector('.at');
     if(at&&at.textContent){
-      const tail=`\n─ 完成 (${m.elapsed}s${m.mode==='agent'?(m.rc===0?'':'，失败'):''}) ─`;
+      // 格式必须与 addAsst（历史回放）完全一致：以前实时是「(12s) / (12s，失败)」、
+      // 刷新后是「(12s,成功) / (12s,失败)」，同一轮结果两个文案。
+      const tail=`\n─ 完成 (${m.elapsed}s,${(m.mode==='agent'&&m.rc!==0)?'失败':'成功'}) ─`;
       at.textContent+=tail;
       appendStreamSource(at,tail); // 收尾渲染走 WeakMap 源码，尾巴也得进源码，否则会被丢掉
     }
   }
   if(state.cur){const at=state.cur.querySelector('.at');if(at)renderMarkdown(at);}
-  // 渲染完再追加徽标/候选卡，否则会被上面这行的重渲染冲掉
-  try{decorateRunDone(m);}catch(_e){}
+  // 不再追加「耗时/上下文/本轮成本」chips 和「候选记忆」卡：
+  // usage / memoryCandidates 从来没落进消息表，刷新后整块消失——实时有、刷新无
+  // 是「两个样子」最扎眼的来源。耗时已以「─ 完成 (Ns,成功) ─」写进正文（两边都有），
+  // 成本和候选记忆去「用量」「记忆」页看，那里的数据是持久的。
   // 失败收尾条：成败一眼可见，失败原因直接给出，一键重试
   if(failBar){
     // 实时结束：state.lastAgentPrompt 还在内存里，重试按钮可用。

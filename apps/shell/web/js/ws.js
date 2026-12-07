@@ -1,7 +1,7 @@
 /* ===== WebSocket 连接 + 消息分发 + 弱网队列 + 审批 ===== */
 import { state, els } from './state.js';
 import { openModal, closeModal } from './modal.js';
-import { addPlan, addAsst, addTool, addToolCall, addErr, showThinking, hideThinking, setProgressLabel, endRun, renderMarkdown, setStat, scroll, showPlan, resetPlanCard, streamRender } from './views/chat.js';
+import { addPlan, addAsst, addTool, addToolCall, addErr, showThinking, hideThinking, setProgressLabel, endRun, renderMarkdown, setStat, scroll, showPlan, resetPlanCard, streamRender, appendStreamSource } from './views/chat.js';
 import { dockClearCmds, dockResetPlan, dockDiff } from './views/rundock.js';
 import { renderNotifs } from './views/notif.js';
 import { loadTasks, renderTasks } from './views/tasks.js';
@@ -422,7 +422,14 @@ export function connect(){
           if(m.silentSkip&&m.skipped){b.el.remove();} // 补充轮的 skip（无补充）不显示占位气泡；有内容则保留
           else if(m.skipped){b.at.textContent='（该 agent 选择不参与）';b.el.classList.add('skipb');}
           else if(m.rc!==0&&!b.buf){b.at.textContent='（节点离线，未参与）';b.el.classList.add('skipb');}
-          else{b.at.textContent+=(b.buf?'\n':'')+'─ 完成 ('+m.elapsed+'s,'+(m.rc===0?'成功':'失败')+') ─';}
+          else{
+            // 以前直接改 textContent：DOM 上是纯文本、SRC WeakMap 里还是旧源码，
+            // 之后再 renderMarkdown（切会话回来等）完成标记就被冲掉。
+            // 现在把尾巴同步进源码并整段重绘，和历史回放走同一条路径。
+            const tail=(b.buf?'\n':'')+'─ 完成 ('+m.elapsed+'s,'+(m.rc===0?'成功':'失败')+') ─';
+            appendStreamSource(b.at, tail);
+            renderMarkdown(b.at, (b.buf||'')+tail);
+          }
         }catch{}
         delete state.openBubbles[m.model];
       }
