@@ -20,10 +20,30 @@ const STEP_TITLES = [
   ['还能做这些', '已装的工具都在这里，跳过不影响使用。'],
 ];
 
+const STEP_LABELS = ['接模型', '认识', '工具'];
+
+/** 左侧品牌面：整页引导的另一半，纯展示，不参与交互 */
+const HERO = '<div class="nx-ob-hero">'
+  + '<div class="nx-ob-brand"><b>N</b><span>Nova<small>编码 agent 工作台</small></span></div>'
+  + '<div class="nx-ob-hero-mid">'
+  + '<p class="nx-ob-kicker">首次启动</p>'
+  + '<h1>把一句话，<br><em>变成一个交付。</em></h1>'
+  + '<p class="nx-ob-lead">内核跑在你自己的机器上，代码、文档、终端、浏览器一套到底。'
+  + '配置只有三步，两分钟。</p>'
+  + '<ul class="nx-ob-feat">'
+  + '<li><i>01</i><span><b>本地内核</b><span>agent 循环在本机执行，密钥不出门</span></span></li>'
+  + '<li><i>02</i><span><b>模型自由换</b><span>DeepSeek / 火山方舟 / 本地 Ollama 都能接</span></span></li>'
+  + '<li><i>03</i><span><b>工具已就绪</b><span>GitHub、文件读写、联网搜索开箱可用</span></span></li>'
+  + '</ul></div>'
+  + '<div class="nx-ob-hero-foot"><span>v0.2.0</span><s>·</s><span>本地优先 · 数据不出机</span></div>'
+  + '</div>';
+
 function presetCard(p) {
   return '<button type="button" class="nx-ob-opt' + (p.key === picked ? ' sel' : '') + '" data-p="' + esc(p.key) + '">'
-    + '<span class="nx-ob-nm"><i></i>' + esc(p.name) + (p.recommended ? '<em>推荐</em>' : '') + '</span>'
-    + '<span class="nx-ob-ds">' + esc(p.desc) + '</span></button>';
+    + '<span class="nx-ob-radio"></span>'
+    + '<span class="nx-ob-optx">'
+    + '<span class="nx-ob-nm">' + esc(p.name) + (p.recommended ? '<em>推荐</em>' : '') + '</span>'
+    + '<span class="nx-ob-ds">' + esc(p.desc) + '</span></span></button>';
 }
 
 function stepHTML() {
@@ -53,7 +73,8 @@ function stepHTML() {
     return picker
       + '<div class="nx-ob-fields">'
       + (needsKey === false ? '' : '<div class="nx-ob-fld"><label>API Key</label>'
-        + '<input type="password" id="obKey" placeholder="sk-…" autocomplete="off">'
+        + '<div class="nx-ob-key"><input type="password" id="obKey" placeholder="sk-…" autocomplete="off" spellcheck="false">'
+        + '<button type="button" class="nx-ob-eye" id="obEye">显示</button></div>'
         + '<div class="nx-ob-hint">只存本机 data/ 下，不上传、不进仓库' + keyHint + '</div></div>')
       + (custom ? '<div class="nx-ob-row">'
         + '<div class="nx-ob-fld"><label>接口地址</label><input id="obBase" placeholder="https://…/v1"></div>'
@@ -73,11 +94,11 @@ function stepHTML() {
       + '<input id="obStyle" placeholder="例：说话直接，不确定就说不确定，删东西先问我">'
       + '<div class="nx-ob-hint">追加到 SOUL.md</div></div>';
   }
-  return '<div class="nx-ob-mcp"><span class="nx-ob-mico">🐙</span><span class="nx-ob-mtx">'
+  return '<div class="nx-ob-mcp"><span class="nx-ob-mico">GH</span><span class="nx-ob-mtx">'
     + '<b>GitHub <em>已装</em></b><small>搜代码、建 Issue、提 PR、管仓库</small></span><span class="nx-ob-check">✓</span></div>'
-    + '<div class="nx-ob-mcp"><span class="nx-ob-mico">📁</span><span class="nx-ob-mtx">'
+    + '<div class="nx-ob-mcp"><span class="nx-ob-mico">FS</span><span class="nx-ob-mtx">'
     + '<b>Filesystem <em>已装</em></b><small>读写指定目录的文件</small></span><span class="nx-ob-check">✓</span></div>'
-    + '<div class="nx-ob-mcp"><span class="nx-ob-mico">🔍</span><span class="nx-ob-mtx">'
+    + '<div class="nx-ob-mcp"><span class="nx-ob-mico">BS</span><span class="nx-ob-mtx">'
     + '<b>Brave Search <em class="off">需单独 Key</em></b><small>联网搜索</small></span><span class="nx-ob-check off">—</span></div>'
     + '<div class="nx-ob-hint" style="margin-top:12px">这些以后都能在「MCP」页签里开关，跳过不影响使用。</div>';
 }
@@ -86,22 +107,24 @@ function render() {
   const box = document.getElementById('nxOnboard');
   if (!box || !state) return;
   const [title, sub] = STEP_TITLES[step];
-  // 全屏层，内容装在 .nx-ob-card 里。原来这张卡直接塞进聊天空态，
-  // 右上角一个「暂时跳过」——点了之后人进到一个发不出消息的界面，
-  // 等于白引导。现在跳过被降级成底部一行灰字，而且跳过后会挂常驻提示条。
-  box.innerHTML = '<div class="nx-ob-card">'
-    + '<div class="nx-ob-top">'
-    + '<span class="nx-ob-brand"><b>N</b> Nova <i>· 首次启动</i></span>'
-    + '<div class="nx-ob-steps">' + [0, 1, 2].map(i => '<span class="' + (i < step ? 'done' : (i === step ? 'on' : '')) + '"></span>').join('') + '</div></div>'
+  // 整页布局：左边品牌面（HERO），右边三步表单。不是浮在遮罩上的卡片——
+  // 那样第一眼看像推广弹层。跳过入口留在底部一行灰字；跳过后会挂常驻提示条。
+  const steps = '<ol class="nx-ob-steps">' + STEP_LABELS.map((t, i) =>
+    '<li class="' + (i < step ? 'done' : (i === step ? 'on' : '')) + '">'
+    + '<i>' + (i < step ? '✓' : (i + 1)) + '</i><span>' + t + '</span></li>').join('') + '</ol>';
+  box.innerHTML = HERO
+    + '<main class="nx-ob-main"><div class="nx-ob-form">'
+    + steps
     + '<div class="nx-ob-hd"><h2>' + title + '</h2><p>' + sub + '</p></div>'
     + '<div class="nx-ob-body">' + stepHTML() + '</div>'
-    + '<div class="nx-ob-foot"><span class="nx-ob-prog">第 ' + (step + 1) + ' / 3 步' + (step === 0 ? ' <em>必填</em>' : '') + '</span>'
+    + '<div class="nx-ob-foot"><span class="nx-ob-prog">'
+    + (step === 0 ? '<em>必填</em>没配模型发不出消息' : '') + '</span>'
     + '<span class="nx-ob-actions">'
     + (step > 0 ? '<button type="button" class="nx-ob-btn ghost" id="obBack">上一步</button>' : '')
     + '<button type="button" class="nx-ob-btn primary" id="obNext"' + (step === 0 && !connected ? ' disabled' : '') + '>'
     + (step === 2 ? '开始使用' : '下一步') + '</button></span></div>'
     + (step === 0 ? '<div class="nx-ob-note">暂时没有 key？<a id="obSkip">先看看界面</a>（之后在设置里补，不配无法对话）</div>' : '')
-    + '</div>';
+    + '</div></main>';
   bind();
 }
 
@@ -121,6 +144,15 @@ function bind() {
     if (more) more.onclick = () => { showMore = true; render(); };
     const test = document.getElementById('obTest');
     if (test) test.onclick = doTest;
+    // 长 key 只看星号容易粘错，给一个明暗切换
+    const eye = document.getElementById('obEye');
+    if (eye) eye.onclick = () => {
+      const k = document.getElementById('obKey');
+      if (!k) return;
+      const show = k.type === 'password';
+      k.type = show ? 'text' : 'password';
+      eye.textContent = show ? '隐藏' : '显示';
+    };
     // 改了 key / 地址就撤销"已连通"状态，逼用户重新测——防止拿旧凭证直接下一步
     ['obKey', 'obBase', 'obModel'].forEach(id => {
       const e = document.getElementById(id);
