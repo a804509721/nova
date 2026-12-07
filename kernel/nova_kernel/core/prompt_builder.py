@@ -161,16 +161,18 @@ class PromptBuilder:
             stable_parts.append(inactive_block)
 
         context_parts: list[str] = []
-        # Task anchor first: fixed byte position, immediately after the stable zone.
+        # Task anchor 不再放进 system：它每轮都带着"当前提问前 300 字"和轮次号，
+        # 一旦写进 system，整条系统提示每轮都不一样——而服务端的前缀缓存检查点
+        # 就在 system 末尾（Basalt prompt-cache-root），system 差一个字节，前面
+        # 一万多字符的 KV 全废，每轮白读 9000 token（实测 2.3~3.2 秒）。
+        # 挪到消息尾部（见 _with_system）后，system 恒定，前缀能命中。
         anchor_block = self._build_anchor_block()
-        if anchor_block:
-            context_parts.append(anchor_block)
         profile_block = self._build_profile_block()
         if profile_block:
             context_parts.append(profile_block)
+        # 短期记忆每轮都在长（本轮对话会写进去），放进 system 等于每轮把前缀缓存打掉，
+        # 所以它和任务锚点一起走尾部（见 _with_system）。
         memory_block = self._build_memory_block()
-        if memory_block:
-            context_parts.append(memory_block)
         rules_block = self._build_rules_block()
         if rules_block:
             context_parts.append(rules_block)
@@ -193,6 +195,8 @@ class PromptBuilder:
             "stable": "\n\n".join(p for p in stable_parts if p),
             "context": "\n\n".join(p for p in context_parts if p),
             "volatile": "\n\n".join(p for p in volatile_parts if p),
+            # 会随轮次变的内容（任务锚点 + 短期记忆）走尾部，绝不进 system
+            "tail": "\n\n".join(p for p in (anchor_block, memory_block) if p),
         }
         self._record_stable(parts["stable"], {
             "identity": identity,
@@ -202,15 +206,30 @@ class PromptBuilder:
         return parts
 
     def _with_system(self, messages: list[Message], parts: dict[str, str]) -> list[Message]:
-        """把三档按 stable → context → volatile 顺序拼成一条 system 消息。"""
+        """把三档按 stable → context → volatile 顺序拼成一条 system 消息。
+
+        会随轮次变的内容（parts["tail"]，任务锚点）**追加到最后一条非 system 消息的尾部**，
+        不进 system：system 一旦每轮不同，服务端的前缀缓存就从 system 末尾的检查点全部失效。
+        放在消息尾部时，system 与历史逐字节不变，缓存能把前面整段 KV 直接复用。
+        """
         system_prompt = "\n\n".join(
             p for p in (parts.get("stable", ""), parts.get("context", ""), parts.get("volatile", "")) if p
         )
         _log_assembly(parts, system_prompt, messages)
+        tail = (parts.get("tail") or "").strip()
         result = [Message(role=Role.SYSTEM, content=system_prompt)]
         for msg in messages:
             if msg.role != Role.SYSTEM:
                 result.append(msg)
+        if tail and len(result) > 1:
+            from dataclasses import replace as _dc_replace
+            last = result[-1]
+            content = last.content
+            if isinstance(content, str):
+                # 复制一份再改：result 里的消息对象与 agent 历史共用，直接改会污染已存会话
+                result[-1] = _dc_replace(last, content=(content + "\n\n" + tail).strip())
+            elif isinstance(content, list):
+                result[-1] = _dc_replace(last, content=list(content) + [{"type": "text", "text": tail}])
         return result
 
     def _record_stable(self, stable: str, segments: dict[str, str]) -> None:

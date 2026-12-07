@@ -20,7 +20,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from nova_kernel.core.interfaces import AgentConfig, Tool, ToolResult
+from nova_kernel.core.interfaces import AgentConfig, Message, Role, Tool, ToolResult
 from nova_kernel.core.memory_manager import MemoryManager
 from nova_kernel.core.prompt_builder import PromptBuilder
 from nova_kernel.core.prompt_fingerprint import (
@@ -161,6 +161,32 @@ class TestStablePrefixIsStable(TempHome):
         self.assertIn("现在 17:30", after["volatile"])
         system = b.build([], tools=tools)[0].content
         self.assertTrue(system.endswith(after["volatile"]), "volatile 必须在最后——先被丢的就是它")
+
+    def test_turn_varying_blocks_never_enter_system(self):
+        """任务锚点/短期记忆每轮都变，必须走尾部。
+
+        服务端的 KV 前缀缓存（Basalt 的 prompt-cache-root）以 system 末尾为检查点：
+        system 里只要有一个字节随轮次变化，前面上万字符的缓存就全废——每轮白读
+        9000 token、多花 2~3 秒。所以这条不变量必须钉住。
+        """
+        self.write_identity("你是 Nova。")
+        b = make_builder(self.workspace)
+        tools = [FakeTool("read_file")]
+
+        first = b.build_parts(tools=tools)
+        b.set_task_anchor("把登录页改成深蓝色", 1)
+        b.memory.short_term.add("用户刚说过：按钮要圆角")  # 短期记忆每轮都会长
+        second = b.build_parts(tools=tools)
+
+        self.assertEqual(first["context"], second["context"],
+                         "锚点与记忆都不许进 context/system，否则前缀缓存每轮报废")
+        self.assertIn("把登录页改成深蓝色", second["tail"])
+        self.assertIn("按钮要圆角", second["tail"])
+
+        msgs = b.build([Message(role=Role.USER, content="帮我改登录页")], tools=tools)
+        self.assertNotIn("CURRENT TASK", msgs[0].content, "system 里不许出现任务锚点")
+        self.assertIn("CURRENT TASK", msgs[-1].content, "锚点仍然要进 prompt，只是位置在尾部")
+        self.assertIn("按钮要圆角", msgs[-1].content, "短期记忆也走尾部")
 
 
 class TestToolsMoveStable(TempHome):
