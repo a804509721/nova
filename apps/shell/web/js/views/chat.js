@@ -324,10 +324,40 @@ async function deleteMsg(d,btn){
   }catch(e){btn.disabled=false;d.classList.remove('deleting');addErr('删除失败');}
 }
 
+/* 判断一个链接指向的是不是视频。
+   两种形式都要认：
+   1) 普通直链：.../xxx.mp4（可带 ?query）
+   2) 签名预览链：/api/files/preview?p=<编码后的路径>&exp=..&sig=..
+      —— 这种 URL 结尾是 &sig=..., 扩展名藏在 p 参数里，只按结尾判断会漏，
+      表现就是"模型给了视频链接，聊天里却只显示一行字"。 */
+function _isVideoHref(href){
+  const h = String(href || '').trim();
+  if (!h) return false;
+  if (/\.(mp4|webm|ogg|mov|m4v)([?#].*)?$/i.test(h)) return true;
+  const RE = /\.(mp4|webm|ogg|mov|m4v)$/i;
+  if (/\/api\/files\/preview\b/i.test(h)) {
+    try {
+      const u = new URL(h, location.origin);
+      const p = u.searchParams.get('p') || u.searchParams.get('path') || '';
+      let dec = p;
+      try { dec = decodeURIComponent(p); } catch {}
+      if (RE.test(dec)) return true;
+    } catch {}
+    // URL 解析失败也兜一层：直接把 p=... 到下一个 & 之间抠出来看扩展名
+    const m = h.match(/[?&](?:p|path)=([^&]*)/i);
+    if (m) {
+      let dec = m[1];
+      try { dec = decodeURIComponent(dec); } catch {}
+      if (RE.test(dec)) return true;
+    }
+  }
+  return false;
+}
+
 /* 点击图片/视频放大查看 */
 function zoomMedia(src){
   const safe=esc(src||'');
-  if(/\.(mp4|webm|ogg|mov)([?#].*)?$/i.test(safe)){
+  if(_isVideoHref(safe)){
     openModal('视频', `<video src="${safe}" controls autoplay style="max-width:100%;max-height:70vh;border-radius:10px"></video>`);
   }else{
     openModal('图片', `<img src="${safe}" style="max-width:100%;max-height:70vh;border-radius:8px;object-fit:contain">`);
@@ -1284,10 +1314,10 @@ export function renderMarkdown(el, srcOpt){
   const alreadyPainted = _liveRoots.has(el);   // 流式期间边画边建过 → 收尾不重播动画
   el.innerHTML = html;
   enhanceMdDom(el, alreadyPainted);   // ```svg 围栏 → 真图（必须在 hljs 之前，替换掉就不再是 code）
-  // 视频链接 → 原生播放器（mp4/webm/ogg/mov）
+  // 视频链接 → 原生播放器（mp4/webm/ogg/mov，含签名预览链 ?p=xxx.mp4&sig=..）
   el.querySelectorAll("a").forEach(a => {
     const href = (a.getAttribute("href") || "").trim();
-    if (/\.(mp4|webm|ogg|mov)([?#].*)?$/i.test(href)) {
+    if (_isVideoHref(href)) {
       const v = document.createElement("video");
       v.controls = true; v.preload = "metadata"; v.src = href; v.className = "msgvideo";
       a.replaceWith(v);
