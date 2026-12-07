@@ -1485,17 +1485,38 @@ body.ins-open .nx-inspector { display: flex; }
    首次启动引导卡片（onboarding.js 生成）
    塞在空态里、不弹窗、不拦路；风格沿用空态变量，缺变量时给 fallback。
    ═══════════════════════════════════════════════════════════════════════════ */
+/* 全屏引导层：没配模型就发不了消息，所以第一次启动直接盖住整个界面，
+   不给"X 掉"的机会——之前是塞在聊天空态里的小卡片，跳过之后人面对一个
+   发不出消息的空屏，等于白引导一场。 */
 .nx-ob {
+  position: fixed; inset: 0; z-index: 900;
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: 48px 16px 32px; overflow: auto;
+  background: rgba(6, 10, 18, .78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: nx-ob-fade .2s ease both;
+}
+@keyframes nx-ob-fade { from { opacity: 0 } to { opacity: 1 } }
+.nx-ob-card {
   width: min(640px, 100%);
-  margin-bottom: var(--s5);
+  margin: auto 0;
   text-align: left;
   border: 1px solid var(--line, rgba(255,255,255,.1));
   border-radius: var(--r4, 12px);
-  background: linear-gradient(180deg, var(--surface-2, rgba(255,255,255,.04)), var(--surface-1, transparent));
-  box-shadow: 0 12px 40px rgba(0,0,0,.28);
+  /* 必须不透明：原来铺在页面里的卡片用 --surface-2 渐变（半透明）没问题，
+     现在叠在压暗的遮罩上，半透明会把背景文字透上来，糊成一团。 */
+  background: var(--surface, #fff);
+  box-shadow: 0 24px 64px rgba(0,0,0,.5);
   overflow: hidden;
   animation: nx-ob-in .28s ease both;
 }
+.nx-ob-note {
+  margin-top: var(--s3); text-align: center;
+  color: var(--fg-3); font-size: 11px;
+}
+.nx-ob-note a { color: var(--fg-3); text-decoration: none; border-bottom: 1px dotted currentColor; cursor: pointer; }
+.nx-ob-note a:hover { color: var(--fg-1); }
 @keyframes nx-ob-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 .nx-ob-top { position: relative; padding: var(--s4) var(--s4) 0; }
 .nx-ob-brand { display: inline-flex; align-items: center; gap: 7px; font-weight: 700; font-size: var(--t-14, 14px); }
@@ -1505,11 +1526,6 @@ body.ins-open .nx-inspector { display: flex; }
   background: linear-gradient(135deg, var(--brand, #3b82f6), #2563eb);
 }
 .nx-ob-brand i { font-style: normal; font-weight: 400; color: var(--fg-3); }
-.nx-ob-skip {
-  position: absolute; right: var(--s4); top: var(--s4);
-  border: 0; background: none; color: var(--fg-3); font-size: var(--t-12, 12px); cursor: pointer;
-}
-.nx-ob-skip:hover { color: var(--fg-1); }
 .nx-ob-steps { display: flex; gap: 7px; margin-top: var(--s3); }
 .nx-ob-steps span { flex: 1; height: 4px; border-radius: 4px; background: var(--surface-3, #22385a); transition: background .3s; }
 .nx-ob-steps span.on { background: linear-gradient(90deg, var(--brand, #3b82f6), #60a5fa); }
@@ -1532,6 +1548,11 @@ body.ins-open .nx-inspector { display: flex; }
 .nx-ob-opt.sel .nx-ob-nm i { background: var(--brand, #3b82f6); }
 .nx-ob-nm em { font-style: normal; font-size: 10px; color: var(--brand, #3b82f6); border: 1px solid currentColor; border-radius: 4px; padding: 0 5px; }
 .nx-ob-ds { color: var(--fg-3); font-size: 11px; padding-left: 14px; }
+.nx-ob-more {
+  margin-top: 9px; padding: 2px 0; background: none; border: 0; cursor: pointer;
+  color: var(--fg-3); font-size: 11px; text-align: left; transition: .15s;
+}
+.nx-ob-more:hover { color: var(--brand, #3b82f6); }
 .nx-ob-fields { margin-top: var(--s3); }
 .nx-ob-row { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
 .nx-ob-fld { display: flex; flex-direction: column; gap: 5px; margin-bottom: var(--s3); }
@@ -1583,10 +1604,35 @@ body.ins-open .nx-inspector { display: flex; }
   border-top: 1px solid var(--line, rgba(255,255,255,.07));
 }
 .nx-ob-prog { color: var(--fg-3); font-size: 11px; }
-.nx-ob-prog em { font-style: normal; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; margin-left: 5px; }
+.nx-ob-prog em {
+  font-style: normal; margin-left: 5px; padding: 1px 5px;
+  border: 1px solid var(--brand, #3b82f6); border-radius: 4px;
+  color: var(--brand, #3b82f6); /* 原来用 --line 描边 + 灰字，浅色下糊成一个灰块 */
+}
 .nx-ob-actions { display: flex; gap: 8px; }
+
+/* 引导盖住全屏时锁住底下的滚动，否则滚轮会把背景页面滚走 */
+body.nx-ob-lock { overflow: hidden; }
+/* 跳过后仍无模型：主界面顶部常驻提示。用暖色边条提示，不用红色报错——
+   这不是错误，是还没配。 */
+.nx-ob-missing {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin: 0 0 var(--s4); padding: 10px 13px;
+  border: 1px solid rgba(245, 158, 11, .35); border-left: 3px solid #f59e0b;
+  border-radius: var(--r3, 9px);
+  background: rgba(245, 158, 11, .08);
+  color: var(--fg-2); font-size: var(--t-12, 12px);
+}
+.nx-ob-missing b { color: var(--fg-1); font-weight: 600; }
+.nx-ob-missing a {
+  margin-left: auto; color: var(--brand, #3b82f6);
+  cursor: pointer; font-weight: 600; white-space: nowrap;
+}
+.nx-ob-missing a:hover { text-decoration: underline; }
+
 @media (max-width: 520px) {
   .nx-ob-presets, .nx-ob-two, .nx-ob-row { grid-template-columns: 1fr; }
+  .nx-ob { padding: 16px 10px; }
 }
 
 /* ===== 过程胶片（Replay）=====

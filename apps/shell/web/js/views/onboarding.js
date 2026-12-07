@@ -12,6 +12,7 @@ let step = 0;
 let connected = false;
 let picked = 'deepseek';
 let busy = false;
+let showMore = false;  // 「其它选项」是否展开（GLM / OpenAI / 自定义）
 
 const STEP_TITLES = [
   ['先接一个模型', '选一个服务商，填 API Key，测通了就能开始用。'],
@@ -35,7 +36,21 @@ function stepHTML() {
     const keyHint = cur.keyUrl
       ? ' · <a href="' + esc(cur.keyUrl) + '" target="_blank" rel="noopener">还没 key？去申请</a>'
       : '';
-    return '<div class="nx-ob-presets">' + st.presets.map(presetCard).join('') + '</div>'
+    // 默认只露三张（DeepSeek / 火山方舟 / 本地 Ollama），其余折进「其它选项」。
+    // 一上来摆六张卡片的后果是新人挑不动——这跟"选项多显得强大"是反的。
+    const all = st.presets || [];
+    const main = all.filter(p => (p.tier || 'main') === 'main');
+    const more = all.filter(p => p.tier === 'more');
+    const expanded = showMore || more.some(p => p.key === picked);
+    let picker = '<div class="nx-ob-presets">'
+      + main.map(presetCard).join('')
+      + (expanded ? more.map(presetCard).join('') : '')
+      + '</div>';
+    if (more.length && !expanded) {
+      picker += '<button type="button" class="nx-ob-more" id="obMore">其它选项（'
+        + more.map(p => esc(p.name)).join('、') + '）</button>';
+    }
+    return picker
       + '<div class="nx-ob-fields">'
       + (needsKey === false ? '' : '<div class="nx-ob-fld"><label>API Key</label>'
         + '<input type="password" id="obKey" placeholder="sk-…" autocomplete="off">'
@@ -71,9 +86,12 @@ function render() {
   const box = document.getElementById('nxOnboard');
   if (!box || !state) return;
   const [title, sub] = STEP_TITLES[step];
-  box.innerHTML = '<div class="nx-ob-top">'
+  // 全屏层，内容装在 .nx-ob-card 里。原来这张卡直接塞进聊天空态，
+  // 右上角一个「暂时跳过」——点了之后人进到一个发不出消息的界面，
+  // 等于白引导。现在跳过被降级成底部一行灰字，而且跳过后会挂常驻提示条。
+  box.innerHTML = '<div class="nx-ob-card">'
+    + '<div class="nx-ob-top">'
     + '<span class="nx-ob-brand"><b>N</b> Nova <i>· 首次启动</i></span>'
-    + '<button type="button" class="nx-ob-skip" id="obSkip">暂时跳过</button>'
     + '<div class="nx-ob-steps">' + [0, 1, 2].map(i => '<span class="' + (i < step ? 'done' : (i === step ? 'on' : '')) + '"></span>').join('') + '</div></div>'
     + '<div class="nx-ob-hd"><h2>' + title + '</h2><p>' + sub + '</p></div>'
     + '<div class="nx-ob-body">' + stepHTML() + '</div>'
@@ -81,7 +99,9 @@ function render() {
     + '<span class="nx-ob-actions">'
     + (step > 0 ? '<button type="button" class="nx-ob-btn ghost" id="obBack">上一步</button>' : '')
     + '<button type="button" class="nx-ob-btn primary" id="obNext"' + (step === 0 && !connected ? ' disabled' : '') + '>'
-    + (step === 2 ? '开始使用' : '下一步') + '</button></span></div>';
+    + (step === 2 ? '开始使用' : '下一步') + '</button></span></div>'
+    + (step === 0 ? '<div class="nx-ob-note">暂时没有 key？<a id="obSkip">先看看界面</a>（之后在设置里补，不配无法对话）</div>' : '')
+    + '</div>';
   bind();
 }
 
@@ -97,6 +117,8 @@ function bind() {
 
   box_presetCards();
   if (step === 0) {
+    const more = document.getElementById('obMore');
+    if (more) more.onclick = () => { showMore = true; render(); };
     const test = document.getElementById('obTest');
     if (test) test.onclick = doTest;
     // 改了 key / 地址就撤销"已连通"状态，逼用户重新测——防止拿旧凭证直接下一步
@@ -174,18 +196,46 @@ async function doSkip() {
 function dismiss() {
   const box = document.getElementById('nxOnboard');
   if (box) box.remove();
-  state = null; step = 0; connected = false;
+  document.body.classList.remove('nx-ob-lock');
+  state = null; step = 0; connected = false; showMore = false;
 }
 
-/** 空态渲染后调用：异步查状态，未跳过且没模型才插入卡片。 */
-export async function maybeShowOnboarding() {
-  try { state = await api.onboarding(); } catch { return; }
-  if (!state || state.done) return;
-  const host = document.getElementById('welcome');
-  if (!host || document.getElementById('nxOnboard')) return;
+/** 全屏铺引导。挂 body 而不是 welcome：welcome 只在空会话渲染时存在，
+ *  挂在那儿会导致"进了有消息的会话就再也看不到引导"。 */
+function openFull() {
+  if (document.getElementById('nxOnboard')) return;
   const el = document.createElement('div');
   el.id = 'nxOnboard';
   el.className = 'nx-ob';
-  host.insertBefore(el, host.firstChild);
+  document.body.appendChild(el);
+  document.body.classList.add('nx-ob-lock');
   render();
+}
+
+/** 跳过/完成后仍然没有可用模型：在主界面顶部挂一条常驻提示。
+ *  跳过的意义是"先看界面"，不是"假装配好了"——不提示的话，
+ *  用户发的第一句话会直接报错，然后开始怀疑软件坏了。 */
+function showMissingModelNote() {
+  if (document.getElementById('nxMissingModel')) return;
+  const host = document.getElementById('welcome') || document.body;
+  const el = document.createElement('div');
+  el.id = 'nxMissingModel';
+  el.className = 'nx-ob-missing';
+  el.innerHTML = '<b>还没有可用模型</b>现在发消息会失败。'
+    + '<a id="nxMissingFix">现在配置</a>';
+  host.insertBefore(el, host.firstChild);
+  const fix = document.getElementById('nxMissingFix');
+  if (fix) fix.onclick = () => { el.remove(); state = null; step = 0; connected = false; showMore = false; openFull(); };
+}
+
+/** 空态渲染后调用：异步查状态，未跳过且没模型才铺引导。 */
+export async function maybeShowOnboarding() {
+  try { state = await api.onboarding(); } catch { return; }
+  if (!state) return;
+  if (state.done) {
+    // 走过引导（完成或跳过）但仍没有可用模型 → 提示，而不是静默
+    if (!state.hasModel) showMissingModelNote();
+    return;
+  }
+  openFull();
 }

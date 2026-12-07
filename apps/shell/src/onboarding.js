@@ -18,46 +18,52 @@ const path = require('path');
 
 // 预设只暴露必要字段：普通用户不该理解 baseUrl / contextWindow 这些概念。
 // 选中"中转站"才展开那两个框。
+// name 是纯展示字段，只写供应商名。之前每个都叫「Nova 内核 (XXX)」，
+// 是因为 id 必须是 nova-kernel（ws-handler 派单时 findModel('nova-kernel')
+// 按 id 精确匹配），写的人顺手把内部实现名带进了界面。
+// 但新人根本不需要知道执行器叫什么——他选的是「用哪家模型」。
+// 同理 desc 只说这家的特点，不说内核能力（自动校验是内核的，选哪家都有）。
+// tier: 'main' 默认露出，'more' 折进「其它选项」，避免一上来六张卡压人。
 const PRESETS = {
   deepseek: {
-    id: 'nova-kernel', name: 'Nova 内核 (DeepSeek)', type: 'nova-kernel',
+    id: 'nova-kernel', name: 'DeepSeek', type: 'nova-kernel',
     baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat',
     group: '本地', canChat: false, canAgent: true, contextWindow: 131072,
-    desc: '仓库自带 Python 内核，支持编辑后自动校验', needsKey: true, recommended: true,
+    desc: '国内直连，注册就能用，价格低', needsKey: true, recommended: true, tier: 'main',
     keyUrl: 'https://platform.deepseek.com/api_keys',
   },
   huoshan: {
-    id: 'nova-kernel', name: 'Nova 内核 (火山方舟)', type: 'nova-kernel',
+    id: 'nova-kernel', name: '火山方舟', type: 'nova-kernel',
     baseUrl: 'https://ark.cn-beijing.volces.com/api/coding/v3', model: 'ark-code-latest',
     group: '本地', canChat: false, canAgent: true, contextWindow: 131072,
-    desc: '火山 coding 端点，国内直连稳定', needsKey: true,
+    desc: '字节 coding 专用端点，长上下文', needsKey: true, tier: 'main',
     keyUrl: 'https://console.volcengine.com/ark',
   },
+  ollama: {
+    id: 'nova-kernel', name: '本地 Ollama', type: 'nova-kernel',
+    baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5-coder:7b',
+    group: '本地', canChat: false, canAgent: true, contextWindow: 32768,
+    desc: '跑在自己电脑上，不用 key、不联网', needsKey: false, tier: 'main',
+    keyUrl: 'https://ollama.com/download',
+  },
   glm: {
-    id: 'nova-kernel', name: 'Nova 内核 (智谱 GLM)', type: 'nova-kernel',
+    id: 'nova-kernel', name: '智谱 GLM', type: 'nova-kernel',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.6',
     group: '本地', canChat: false, canAgent: true, contextWindow: 131072,
-    desc: '智谱开放平台，国内直连', needsKey: true,
+    desc: '国内直连，有免费额度', needsKey: true, tier: 'more',
     keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys',
   },
   proxy: {
-    id: 'nova-kernel', name: 'Nova 内核 (中转站)', type: 'nova-kernel',
+    id: 'nova-kernel', name: '自定义接口', type: 'nova-kernel',
     baseUrl: '', model: '', group: '本地', canChat: false, canAgent: true,
-    contextWindow: 131072, desc: '自定义接口地址与模型名', needsKey: true, custom: true,
+    contextWindow: 131072, desc: '自己的中转站、私有网关或内网模型', needsKey: true, custom: true, tier: 'more',
   },
   openai: {
-    id: 'nova-kernel', name: 'Nova 内核 (OpenAI)', type: 'nova-kernel',
+    id: 'nova-kernel', name: 'OpenAI', type: 'nova-kernel',
     baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini',
     group: '本地', canChat: false, canAgent: true, contextWindow: 128000,
-    desc: 'OpenAI 官方接口（需能访问外网）', needsKey: true,
+    desc: '官方接口，需要能访问外网', needsKey: true, tier: 'more',
     keyUrl: 'https://platform.openai.com/api-keys',
-  },
-  ollama: {
-    id: 'nova-kernel', name: 'Nova 内核 (本地 Ollama)', type: 'nova-kernel',
-    baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5-coder:7b',
-    group: '本地', canChat: false, canAgent: true, contextWindow: 32768,
-    desc: '本机 Ollama，不用 API Key', needsKey: false,
-    keyUrl: 'https://ollama.com/download',
   },
 };
 
@@ -124,6 +130,7 @@ module.exports = function createOnboarding({ config, models, llm, saveIdentity, 
           key: k, name: p.name, desc: p.desc, needsKey: p.needsKey,
           custom: !!p.custom, recommended: !!p.recommended, keyUrl: p.keyUrl || '',
           defaultModel: p.model || '',
+          tier: p.tier || 'main', // main 默认露出，more 折进「其它选项」
         };
       }),
     };
@@ -157,7 +164,9 @@ module.exports = function createOnboarding({ config, models, llm, saveIdentity, 
 
   // POST：一次性完成 —— 写模型 + 身份 + 标记
   function complete(body) {
-    if (readMarker().done) return { ok: true, written: [], already: true }; // 幂等
+    // 幂等只对「真的已经配好」成立。跳过的人从主界面点「现在配置」回来补，
+    // 标记里 done 已经是 true，如果无条件返回 already，走完引导什么都没写进去。
+    if (readMarker().done && hasUsableModel()) return { ok: true, written: [], already: true };
     const written = [];
     // 先校验模型参数（即使已有模型也要校验，避免异常状态下静默跳过）
     let modelCfg = null;
