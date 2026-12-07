@@ -24,6 +24,21 @@ const PRESETS = {
     baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat',
     group: '本地', canChat: false, canAgent: true, contextWindow: 131072,
     desc: '仓库自带 Python 内核，支持编辑后自动校验', needsKey: true, recommended: true,
+    keyUrl: 'https://platform.deepseek.com/api_keys',
+  },
+  huoshan: {
+    id: 'nova-kernel', name: 'Nova 内核 (火山方舟)', type: 'nova-kernel',
+    baseUrl: 'https://ark.cn-beijing.volces.com/api/coding/v3', model: 'ark-code-latest',
+    group: '本地', canChat: false, canAgent: true, contextWindow: 131072,
+    desc: '火山 coding 端点，国内直连稳定', needsKey: true,
+    keyUrl: 'https://console.volcengine.com/ark',
+  },
+  glm: {
+    id: 'nova-kernel', name: 'Nova 内核 (智谱 GLM)', type: 'nova-kernel',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.6',
+    group: '本地', canChat: false, canAgent: true, contextWindow: 131072,
+    desc: '智谱开放平台，国内直连', needsKey: true,
+    keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys',
   },
   proxy: {
     id: 'nova-kernel', name: 'Nova 内核 (中转站)', type: 'nova-kernel',
@@ -34,13 +49,15 @@ const PRESETS = {
     id: 'nova-kernel', name: 'Nova 内核 (OpenAI)', type: 'nova-kernel',
     baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini',
     group: '本地', canChat: false, canAgent: true, contextWindow: 128000,
-    desc: 'OpenAI 官方接口', needsKey: true,
+    desc: 'OpenAI 官方接口（需能访问外网）', needsKey: true,
+    keyUrl: 'https://platform.openai.com/api-keys',
   },
   ollama: {
     id: 'nova-kernel', name: 'Nova 内核 (本地 Ollama)', type: 'nova-kernel',
     baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5-coder:7b',
     group: '本地', canChat: false, canAgent: true, contextWindow: 32768,
     desc: '本机 Ollama，不用 API Key', needsKey: false,
+    keyUrl: 'https://ollama.com/download',
   },
 };
 
@@ -59,12 +76,35 @@ module.exports = function createOnboarding({ config, models, llm, saveIdentity, 
     fs.writeFileSync(markerFile, JSON.stringify({ done: true, at: new Date().toISOString(), how }, null, 2));
   }
 
-  // 是否已有可用模型：看磁盘原始配置（models.listConfig 返回所有条目，含打码 key）
+  // 不用「baseUrl 是本地地址就算可用」来放宽：models.example.json 里
+  // minimax 指向 127.0.0.1:8765、ollama 指向 11434，都是没有真服务在跑的占位条目，
+  // 一放宽就会把引导永久挡住。判定只认「有没有真 key」——Ollama 用户在引导里
+  // 选 ollama（不需要 key）测通后写 marker，同样不会反复弹。
+
+  function hasRealKey(v) {
+    const s = String(v || '').trim();
+    return !!s && !s.startsWith('••••'); // 打码值不算真 key
+  }
+
+  // 环境变量里已经给了 key 也算可用（~/.hermes/.env 的 DEEPSEEK_API_KEY 等）。
+  // 否则这类用户每次启动都被引导弹一次 —— marker 只有走完/跳过才写。
+  function envKeyOf(m) {
+    const name = m && (m.envKey || (m.id ? String(m.id).toUpperCase() + '_API_KEY' : ''));
+    if (!name) return '';
+    return process.env[name] || (config.envSecrets && config.envSecrets[name]) || '';
+  }
+
+  // 是否已有可用模型：看磁盘原始配置（含打码 key，打码值不算真 key）
   function hasUsableModel() {
     try {
       const raw = JSON.parse(fs.readFileSync(config.modelsFile, 'utf8'));
       const list = Array.isArray(raw.models) ? raw.models : [];
-      return list.some(m => m && (m.canChat || m.canAgent) && (m.apiKey || m.type === 'ollama' || m.type === 'nova-kernel' && m.baseUrl));
+      return list.some(m => {
+        if (!m || !(m.canChat || m.canAgent)) return false;
+        if (hasRealKey(m.apiKey) || hasRealKey(envKeyOf(m))) return true;
+        const chans = Array.isArray(m.channels) ? m.channels : [];
+        return chans.some(ch => ch && hasRealKey(ch.apiKey));
+      });
     } catch { return false; }
   }
 
@@ -76,17 +116,23 @@ module.exports = function createOnboarding({ config, models, llm, saveIdentity, 
       done: marker.done || hasModel, // 已经能用就别再弹（比如老用户升级上来）
       skipped: marker.how === 'skip',
       hasModel,
+      hasConfigFile: fs.existsSync(config.modelsFile),
       marker: marker.done ? { at: marker.at, how: marker.how } : null,
       presets: Object.keys(PRESETS).map(k => {
         const p = PRESETS[k];
-        return { key: k, name: p.name, desc: p.desc, needsKey: p.needsKey, custom: !!p.custom, recommended: !!p.recommended };
+        return {
+          key: k, name: p.name, desc: p.desc, needsKey: p.needsKey,
+          custom: !!p.custom, recommended: !!p.recommended, keyUrl: p.keyUrl || '',
+          defaultModel: p.model || '',
+        };
       }),
     };
   }
 
   // POST：测临时配置（不落盘）——引导第 1 步必填的"测通才能下一步"
   async function test(body) {
-    if (readMarker().done) return { ok: false, error: '引导已完成' };
+    // 不再因为"引导已完成"就拒绝：设置页里想复测同一份配置是正当操作，
+    // 报「引导已完成」只会让人以为测不了。
     const preset = PRESETS[body.preset] || PRESETS.proxy;
     const cfg = {
       ...preset,
@@ -134,11 +180,20 @@ module.exports = function createOnboarding({ config, models, llm, saveIdentity, 
         return { ok: false, error: '中转站需要填接口地址和模型名' };
       }
     }
-    // 1. 模型：只有当前没有可用模型时才写，避免覆盖已有配置
-    if (modelCfg && !hasUsableModel()) {
-      // saveModels 走全量替换；这里磁盘本来就没有模型，直接写单条清单
+    // 1. 模型：合并写入。已存在 models.json 时只替换 id=nova-kernel 那一条，
+    // 其余条目（用户自己配的聊天模型、双 key 容灾渠道）原样保留。
+    // 之前是全量覆盖成单条，走完引导等于把 example 里的模型全删了。
+    if (modelCfg) {
+      let list = [];
+      try {
+        const raw = JSON.parse(fs.readFileSync(config.modelsFile, 'utf8'));
+        if (Array.isArray(raw.models)) list = raw.models;
+      } catch { /* 文件不存在或坏了：从空清单开始 */ }
+      const idx = list.findIndex(m => m && m.id === modelCfg.id);
+      if (idx >= 0) list[idx] = { ...list[idx], ...modelCfg }; // 保留原条目里的其它字段
+      else list = [modelCfg, ...list];
       fs.mkdirSync(path.dirname(config.modelsFile), { recursive: true });
-      fs.writeFileSync(config.modelsFile, JSON.stringify({ models: [modelCfg] }, null, 2));
+      fs.writeFileSync(config.modelsFile, JSON.stringify({ models: list }, null, 2));
       if (models && models.loadModels) models.loadModels();
       written.push(config.modelsFile);
     }

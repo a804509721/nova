@@ -28,16 +28,21 @@ function presetCard(p) {
 function stepHTML() {
   const st = state || { presets: [] };
   if (step === 0) {
-    const custom = (st.presets.find(p => p.key === picked) || {}).custom;
-    const needsKey = (st.presets.find(p => p.key === picked) || {}).needsKey;
+    const cur = st.presets.find(p => p.key === picked) || {};
+    const custom = cur.custom;
+    const needsKey = cur.needsKey;
+    // 「去哪拿 key」必须给入口：新人卡在这一步的概率比卡在地址/模型名高得多
+    const keyHint = cur.keyUrl
+      ? ' · <a href="' + esc(cur.keyUrl) + '" target="_blank" rel="noopener">还没 key？去申请</a>'
+      : '';
     return '<div class="nx-ob-presets">' + st.presets.map(presetCard).join('') + '</div>'
       + '<div class="nx-ob-fields">'
       + (needsKey === false ? '' : '<div class="nx-ob-fld"><label>API Key</label>'
         + '<input type="password" id="obKey" placeholder="sk-…" autocomplete="off">'
-        + '<div class="nx-ob-hint">只存本机 data/ 下，不上传、不进仓库</div></div>')
+        + '<div class="nx-ob-hint">只存本机 data/ 下，不上传、不进仓库' + keyHint + '</div></div>')
       + (custom ? '<div class="nx-ob-row">'
         + '<div class="nx-ob-fld"><label>接口地址</label><input id="obBase" placeholder="https://…/v1"></div>'
-        + '<div class="nx-ob-fld"><label>模型名</label><input id="obModel" placeholder="model-id"></div></div>' : '')
+        + '<div class="nx-ob-fld"><label>模型名</label><input id="obModel" placeholder="' + esc(cur.defaultModel || 'model-id') + '"></div></div>' : '')
       + '<div class="nx-ob-test"><button type="button" class="nx-ob-btn ghost" id="obTest">测试连接</button>'
       + '<span class="nx-ob-testmsg" id="obTestMsg">' + (connected ? '✓ 连接成功' : '填好后点一下，不通会告诉你原因') + '</span></div>'
       + '</div>';

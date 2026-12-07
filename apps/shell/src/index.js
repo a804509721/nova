@@ -194,7 +194,17 @@ wsHandler.setPlugins && wsHandler.setPlugins(pluginsHub);
 wsHandler.attachWss(httpServer);
 nodes.attach(httpServer);
 
-httpServer.listen(config.listenPort, config.listenHost, () => {
+// ===== 监听（端口被占用自动避让）=====
+// 之前端口被占就直接抛 EADDRINUSE 退出：新人机器上 53888 被别的服务占了，
+// 他只看到一段英文堆栈，不知道该改哪个环境变量。
+// 现在依次试 +1…+20，成功后把真实端口写回 config.listenPort ——
+// CORS 白名单、/api/health、host 推导都读这个字段，不回写就会拼出错误的地址。
+const MAX_PORT_TRIES = 20;
+const basePort = config.listenPort; // 基准端口，避让只在它之上加偏移
+let portOffset = 0;
+let readyFired = false;
+
+function onReady() {
   console.log(`[nova] Nova 工作台已启动 at http://${config.listenHost}:${config.listenPort}`);
   console.log(`[nova] 模型池: ${models.listPublic().map(m => m.id).join(', ')}`);
   // 只报真实存在的两条路。原来这里打印 codex=/hermes= 的 bin 路径，
@@ -213,7 +223,37 @@ httpServer.listen(config.listenPort, config.listenHost, () => {
     const e = require('./kernel-entry').kernelEntry();
     console.log(`[nova] kernel: ${e.bin} ${e.args.join(' ')}  (via ${e.how})`);
   } catch {}
-});
+}
+
+function startListen() {
+  const port = basePort + portOffset;
+  const onError = err => {
+    httpServer.removeListener('error', onError);
+    if (err && err.code === 'EADDRINUSE' && portOffset < MAX_PORT_TRIES) {
+      portOffset++;
+      console.log(`[nova] 端口 ${port} 已被占用，试 ${basePort + portOffset} …`);
+      setTimeout(startListen, 0);
+      return;
+    }
+    console.error('[nova] 启动失败:', (err && err.message) || err);
+    process.exit(1);
+  };
+  httpServer.once('error', onError);
+  httpServer.listen(port, config.listenHost, () => {
+    httpServer.removeListener('error', onError);
+    // 同一个 server 对象连续 listen 时，Node 会把上一次失败的 listening 回调
+    // 留在 _listeningCallbacks 里一起执行 —— 不管的话 onReady 会跑两遍、
+    // 而且第一遍印的还是旧端口（开始那版就踩了这一下）。
+    if (readyFired) return;
+    readyFired = true;
+    // 真实端口从 address() 取，别信传进去的参数
+    const actual = (httpServer.address() || {}).port || port;
+    if (actual !== basePort) console.log(`[nova] 端口已避让：${basePort} → ${actual}（可用 NOVA_PORT 固定）`);
+    config.listenPort = actual; // 回写，后续拼地址/健康检查/CORS 都读它
+    onReady();
+  });
+}
+startListen();
 
 // ===== 重启完成报备 + 自动续跑排队 =====
 // 交接文件是一个小状态机：

@@ -109,9 +109,29 @@ function ensureKernel(py) {
 
   const vp = venvPython();
   log(c.dim('  安装内核依赖（首次约 30 秒）…'));
-  const pip = spawnSync(vp, ['-m', 'pip', 'install', '-q', '-e', '.'],
-    { stdio: 'inherit', cwd: KERNEL_DIR });
-  if (pip.status !== 0) {
+  // 国内直连 pypi 十次有九次超时，新人看到的就是"装不上、项目坏了"。
+  // 默认先走清华源，失败自动回退官方源；用户自己设了 PIP_INDEX_URL 就不插手。
+  const userIndex = process.env.PIP_INDEX_URL;
+  const sources = userIndex
+    ? [{ index: '', label: '沿用环境里的 PIP_INDEX_URL' }]
+    : [
+      { index: 'https://pypi.tuna.tsinghua.edu.cn/simple', label: '清华镜像' },
+      { index: '', label: '官方源' },
+    ];
+  let installed = false;
+  for (const src of sources) {
+    const args = ['-m', 'pip', 'install', '-q', '--disable-pip-version-check'];
+    if (src.index) args.push('-i', src.index);
+    args.push('-e', '.');
+    log(c.dim(`  依赖源：${src.label}`));
+    const r = spawnSync(vp, args, {
+      stdio: 'inherit', cwd: KERNEL_DIR,
+      env: { ...process.env, PIP_DISABLE_PIP_VERSION_CHECK: '1' },
+    });
+    if (r.status === 0) { installed = true; break; }
+    if (sources.length > 1) log(c.warn('  这个源没装上，换下一个'));
+  }
+  if (!installed) {
     log(c.warn('  依赖安装失败。手动执行：'));
     log(c.dim(`    cd kernel && ${IS_WIN ? '.venv\\Scripts\\pip' : '.venv/bin/pip'} install -e .`));
     return false;
@@ -173,12 +193,14 @@ function main() {
   process.env.NOVA_ROOT = ROOT;
   require(SHELL_ENTRY);
 
-  const config = require(path.join(ROOT, 'apps', 'shell', 'src', 'config.js'));
-  const url = `http://${config.listenHost}:${config.listenPort}`;
   setTimeout(() => {
+    // 端口要在这一刻才读：外壳启动时可能因为 53888 被占用而避让到别的端口，
+    // 提前算好的 url 会和真实监听端口不一致（新人照着旧地址打不开）。
+    const cfg = require(path.join(ROOT, 'apps', 'shell', 'src', 'config.js'));
+    const url = `http://${cfg.listenHost}:${cfg.listenPort}`;
     log('');
     log('  ' + c.ok('就绪') + '  ' + c.bold(url));
-    log(c.dim('  数据目录  ' + path.relative(ROOT, config.dataDir)));
+    log(c.dim('  数据目录  ' + path.relative(ROOT, cfg.dataDir)));
     log(c.dim('  内核      ' + (kernelOk ? '已接入' : '未接入')));
     log(c.dim('  Ctrl+C 退出'));
     log('');
