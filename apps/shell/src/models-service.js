@@ -4,6 +4,7 @@
 // 依赖注入：factory(config) → modelsService
 // ============================================================
 const fs = require('fs');
+const path = require('path');
 
 // 当前阶段：所有任务只交给 Nova 内核执行（集中打磨内核能力）。
 // 其余执行器条目仍完整保留在 models.json 里，只是运行时不再被当作
@@ -66,6 +67,17 @@ module.exports = function createModelsService(config) {
     }
   }
   loadModels();
+
+  // 首次启动时 models.json 还不存在（引导页写完才有）。fs.watch 对不存在的文件
+  // 会直接抛 ENOENT，那时只剩"监听失败(不影响启动)"一行日志，之后再也不会监听 ——
+  // 于是引导页刚填完 key，内存里的模型池还是空的，用户发的第一句话必然失败：
+  // 「内核进程意外退出」，必须关掉重开才好。这里先落一个空配置把文件建出来。
+  try {
+    if (!fs.existsSync(config.modelsFile)) {
+      fs.mkdirSync(path.dirname(config.modelsFile), { recursive: true });
+      fs.writeFileSync(config.modelsFile, JSON.stringify({ models: [] }, null, 2), 'utf8');
+    }
+  } catch (e) { console.log('[nova] models.json 预建失败:', e.message); }
 
   // 热加载：models.json 变更自动生效，agent 改配置无需重启工作台
   let reloadTimer = null;

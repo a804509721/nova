@@ -52,6 +52,11 @@ class AcpClient {
         env,
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
+        // Windows 上实测：外壳进程内 spawn 子进程偶发 code=5（ACCESS_DENIED，
+        // stderr 全空，连 print 都没输出），而同一时刻 spawnSync 完全正常。
+        // 这是子进程继承了外壳所在的 Job Object、被限制创建进程的典型现象。
+        // detached 让子进程不再被这个 Job 约束（不分配到新控制台，windowsHide 照旧）。
+        detached: process.platform === 'win32',
       });
     } catch (e) {
       this.alive = false;
@@ -437,7 +442,34 @@ module.exports = function createNovaKernelAdapter({ config, utils, getApprovals,
         client = getClient(cwd, mc);
         handle._client = client;
         (client.activeRuns = client.activeRuns || new Set()).add(handle);
-        await ensureInit(client);
+        try {
+          await ensureInit(client);
+        } catch (e1) {
+          // 实测（Windows + 智能应用控制机器）：外壳进程内的异步 spawn 偶尔会
+          // 对任何子进程返回 code=5（ACCESS_DENIED）、stderr 全空、连 print 都没输出；
+          // 同一时刻 spawnSync 却完全正常。内核因此起不来，用户看到「第一句话必失败」。
+          // 兜底：spawnSync 是同步执行的，不受这条路径影响 —— 用它探一次，
+          // 通过就说明环境没问题，丢掉死掉的 client 重拉；还不通过就如实报错。
+          let probeOk = false;
+          try {
+            const cp = require('child_process');
+            const r = cp.spawnSync(binPath(), [...binArgs(), '-c', 'print(1)'], {
+              encoding: 'utf8', timeout: 15000, windowsHide: true,
+            });
+            probeOk = !r.error && r.status === 0;
+          } catch {}
+          try { clients.delete(`${cwd}::${(mc && mc.model) || 'auto'}::${(mc && mc.baseUrl) || ''}::${(mc && mc.contextWindow) || ''}`); } catch {}
+          if (probeOk) {
+            await new Promise(r => setTimeout(r, 400));
+            client = getClient(cwd, mc);
+            handle._client = client;
+            (client.activeRuns = client.activeRuns || new Set()).add(handle);
+            await ensureInit(client);
+          } else {
+            throw new Error('内核进程起不来（系统拒绝创建子进程，code=5）。'
+              + '重启一次 Nova 即可恢复；反复出现请检查安全软件的「应用控制」策略');
+          }
+        }
       } catch (e) {
         finish(-1, '✗ ' + (e.message || e));
         return;
