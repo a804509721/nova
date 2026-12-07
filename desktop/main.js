@@ -23,28 +23,84 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
+const net = require('net');
 
 // ---- 定位本机仓库根 --------------------------------------------
-// 优先级：环境变量 NOVA_ROOT > 打包时写入的 nova-root.json > 从目录往上找
-function findRoot() {
-  const ok = (p) => p && fs.existsSync(path.join(p, 'start.js'));
-  if (ok(process.env.NOVA_ROOT)) return process.env.NOVA_ROOT;
-  try {
-    const cfg = path.join(__dirname, 'nova-root.json');
-    if (fs.existsSync(cfg)) {
-      const root = JSON.parse(fs.readFileSync(cfg, 'utf8')).root;
-      if (ok(root)) return root;
-    }
-  } catch {}
-  let d = __dirname;
-  for (let i = 0; i < 6; i++) {
-    if (ok(d)) return d;
-    d = path.dirname(d);
-  }
-  try { return path.dirname(app.getAppPath()); } catch { return __dirname; }
+// 这里踩过一个 portable 的坑：electron-builder 的 portable target 双击时
+// 会先把程序解压到 %TEMP%\<随机目录>，process.execPath 指向的是临时目录里
+// 那份 exe，不是用户双击的原文件。所以"exe 同目录"必须读
+// PORTABLE_EXECUTABLE_DIR（builder 注入的原始位置），不能靠 execPath 推。
+//
+// 优先级：NOVA_ROOT > portable/可执行文件同目录（及同级 nova/ 子目录）
+//        > 用户上次选的目录 > 打包写入的 nova-root.json > 往上找 > 弹窗让选
+function userRootFile() {
+  try { return path.join(app.getPath('userData'), 'nova-root.json'); } catch { return ''; }
 }
 
-const ROOT = findRoot();
+function findRoot() {
+  const ok = (p) => { try { return !!p && fs.existsSync(path.join(p, 'start.js')); } catch { return false; } };
+  const fromFile = (f) => {
+    if (!f) return null;
+    try { const r = JSON.parse(fs.readFileSync(f, 'utf8')).root; return ok(r) ? r : null; } catch { return null; }
+  };
+
+  // 1. 环境变量：脚本和调试用，显式覆盖一切
+  if (ok(process.env.NOVA_ROOT)) return process.env.NOVA_ROOT;
+
+  // 2. exe 真正所在的目录。portable 会把它注入成环境变量；
+  //    非 portable（解压版/开发跑）时退回 execPath 的目录
+  const exeDirs = [];
+  if (process.env.PORTABLE_EXECUTABLE_DIR) exeDirs.push(process.env.PORTABLE_EXECUTABLE_DIR);
+  try { exeDirs.push(path.dirname(process.execPath)); } catch {}
+  for (const b of exeDirs) {
+    if (ok(b)) return b;
+    if (ok(path.join(b, 'nova'))) return path.join(b, 'nova');
+  }
+
+  // 3. 用户上一次手动选过的目录
+  const remembered = fromFile(userRootFile());
+  if (remembered) return remembered;
+
+  // 4. 打包时写入的 nova-root.json（开发者本机路径，换机器必然失效）
+  const packed = fromFile(path.join(__dirname, 'nova-root.json'));
+  if (packed) return packed;
+
+  // 5. 往上找：装成 srcdir 形态或从仓库内部启动时能命中
+  for (const start of [__dirname, process.cwd()]) {
+    let d = start;
+    for (let i = 0; i < 6; i++) {
+      if (ok(d)) return d;
+      const up = path.dirname(d);
+      if (up === d) break;
+      d = up;
+    }
+  }
+  return null; // 交给 pickRoot() 弹窗
+}
+
+/** 找不到仓库就让人指一下，选完记进 userData，下次不用再选。 */
+function pickRoot() {
+  const r = dialog.showOpenDialogSync({
+    title: '选择 Nova 目录',
+    message: '选你 clone 下来的 nova 文件夹（里面应该有 start.js 和 apps 文件夹）',
+    buttonLabel: '用这个目录',
+    properties: ['openDirectory'],
+  });
+  const dir = r && r[0];
+  if (!dir) return null;
+  if (!fs.existsSync(path.join(dir, 'start.js'))) {
+    dialog.showErrorBox('这个目录不像 Nova 仓库', `在 ${dir} 里没找到 start.js。\n请选仓库根目录（能看到 apps、kernel 的那一层）。`);
+    return null;
+  }
+  try {
+    const f = userRootFile();
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, JSON.stringify({ root: dir }, null, 2));
+  } catch {}
+  return dir;
+}
+
+let ROOT = findRoot();
 const PORT = Number(process.env.NOVA_PORT || 53888);
 const HOST = '127.0.0.1';
 const URL = `http://${HOST}:${PORT}`;
@@ -60,26 +116,70 @@ const RESTART_MAX = 5;              // 5 分钟内最多重启 5 次
 const RESTART_WINDOW_MS = 5 * 60 * 1000;
 let restartTimer = null;
 
-function log(...a) { console.log('[nova-desktop]', ...a); }
+function log(...a) {
+  const line = '[nova-desktop] ' + a.map(x => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ');
+  console.log(line);
+  // 打包成 exe 后 stdout 是黑洞：双击启动没有控制台，出问题时用户只会看到
+  // 一个「Error」框，谁也没法排查。所以每条日志同时落盘到 userData。
+  try {
+    const d = app.getPath('userData');
+    fs.mkdirSync(d, { recursive: true });
+    fs.appendFileSync(path.join(d, 'desktop.log'), new Date().toISOString() + ' ' + line + '\n');
+  } catch {}
+}
+
+// GUI 双击启动时任何未捕获异常都会让窗口直接消失，用户只看到"闪一下就没了"。
+// 记下来继续活着，比什么都强。
+process.on('uncaughtException', (e) => {
+  try { log('未捕获异常（已拦下，应用继续运行）:', (e && e.stack) || e); } catch {}
+});
+process.on('unhandledRejection', (e) => {
+  try { log('未处理的 Promise 拒绝:', (e && e.message) || e); } catch {}
+});
+
+function logFile() {
+  try { return path.join(app.getPath('userData'), 'desktop.log'); } catch { return '(不可用)'; }
+}
 
 // ---- 探测端口上跑的是什么 --------------------------------------
 // 返回 'nova' | 'other' | 'none'
-function probe(cb, tries = 0) {
-  const req = http.get(URL, (res) => {
-    let body = '';
-    res.on('data', (d) => { if (body.length < 4096) body += d; });
-    res.on('end', () => {
-      // Nova 页面里带 <meta name="nova-build">，据此确认不是别的服务占了端口
-      cb(/nova-build|<title>Nova/i.test(body) ? 'nova' : 'other');
-    });
-  });
-  req.on('error', () => retry());
-  req.setTimeout(1500, () => { req.destroy(); retry(); });
+//
+// 这里改过一版：原来直接用 http.get，结果连 127.0.0.1 时 socket 卡在 SYN_SENT，
+// Windows 的 SYN 重试要 21 秒才失败，而 req.setTimeout 只对已建立的连接生效，
+// 管不到挂起的握手 —— 于是每次双击都要干等半分钟才见窗口，像死机。
+// 现在先用 net 短超时探端口，端口通不通 800ms 内就有答案。
+function probePort(cb, tries = 0, maxTries = 60) {
+  const sock = new net.Socket();
+  let done = false;
+  const finish = (open) => {
+    if (done) return;
+    done = true;
+    try { sock.destroy(); } catch {}
+    cb(open);
+  };
+  sock.setTimeout(800);
+  sock.once('connect', () => finish(true));
+  sock.once('timeout', () => finish(false));
+  sock.once('error', () => finish(false));
+  try { sock.connect(PORT, HOST); } catch { finish(false); }
+  return;
+}
 
-  function retry() {
-    if (tries >= 60) return cb('none'); // 60 × 500ms = 30s
-    setTimeout(() => probe(cb, tries + 1), 500);
-  }
+function probe(cb, tries = 0, maxTries = 60) {
+  probePort((open) => {
+    if (!open) {
+      if (tries >= maxTries) return cb('none');
+      return setTimeout(() => probe(cb, tries + 1, maxTries), 400);
+    }
+    // 端口有人守着，再确认是不是 Nova（别的程序占了要报错，不能瞎起）
+    const req = http.get(URL, (res) => {
+      let body = '';
+      res.on('data', (d) => { if (body.length < 4096) body += d; });
+      res.on('end', () => cb(/nova-build|<title>Nova/i.test(body) ? 'nova' : 'other'));
+    });
+    req.on('error', () => cb('other'));
+    req.setTimeout(2000, () => { req.destroy(); cb('other'); });
+  });
 }
 
 // ---- 起后端服务 ------------------------------------------------
@@ -89,7 +189,19 @@ function startBackend(isRestart) {
   const nodeBin = process.execPath; // Electron 自带运行时
   const entry = path.join(ROOT, 'start.js');
   log(isRestart ? '重启后端:' : '启动后端:', entry, 'port', PORT);
+  log('execPath=' + nodeBin);
+  log('PORTABLE_EXECUTABLE_DIR=' + (process.env.PORTABLE_EXECUTABLE_DIR || '(无)'));
+  if (!fs.existsSync(entry)) {
+    log('start.js 不存在，放弃启动');
+    if (!app.isQuitting) dialog.showErrorBox('找不到 start.js', entry + '\n请检查目录是否正确。');
+    starting = false;
+    return;
+  }
 
+  // 注意：这里必须用 pipe，不能把日志文件的 fd 直接塞给子进程。
+  // Windows 上给 spawn 传 fs.openSync 的 fd，Electron 子进程会拿不到有效句柄，
+  // 直接退出 code=5 且一个字都不输出——排查了半天才发现是这个。
+  // 防 EPIPE 的办法改成"绝不写主进程 stdout"，见下面的 echo。
   child = spawn(nodeBin, [entry, '--no-open'], {
     cwd: ROOT,
     env: {
@@ -105,8 +217,14 @@ function startBackend(isRestart) {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
-  child.stdout.on('data', (d) => process.stdout.write(d));
-  child.stderr.on('data', (d) => process.stderr.write(d));
+  // 只写日志文件。GUI 双击启动没有控制台，写 process.stdout 会抛 EPIPE，
+  // 管道一断子进程跟着 broken pipe 死掉——就是"双击闪一下就没了"。
+  const echo = (d) => {
+    try { fs.appendFileSync(logFile(), d.toString()); } catch {}
+    try { if (process.stdout && process.stdout.writable) process.stdout.write(d); } catch {}
+  };
+  child.stdout.on('data', echo);
+  child.stderr.on('data', echo);
 
   child.on('exit', (code, signal) => {
     log('后端退出', { code, signal });
@@ -115,7 +233,8 @@ function startBackend(isRestart) {
     if (app.isQuitting) return;
     if (!ready) {
       // 首次就起不来：这是环境问题（端口/依赖），重试没意义，直接报
-      dialog.showErrorBox('Nova 启动失败', `后端服务退出（code=${code}）。请查看终端日志。`);
+      dialog.showErrorBox('Nova 启动失败',
+        `后端服务退出（code=${code}，signal=${signal || '无'}）。\n\n日志：${logFile()}`);
       app.quit();
       return;
     }
@@ -170,6 +289,7 @@ function scheduleRestart() {
 
 // ---- 建窗口 ----------------------------------------------------
 function createWindow() {
+  log('创建窗口… URL=' + URL);
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -184,9 +304,20 @@ function createWindow() {
     },
   });
 
-  mainWindow.loadURL(URL);
+  mainWindow.loadURL(URL).catch((e) => log('loadURL 失败:', (e && e.message) || e));
+  mainWindow.webContents.on('did-fail-load', (_e, code, desc) => log('页面加载失败', code, desc));
   // 等首屏渲染完再显示，避免白屏闪一下
-  mainWindow.once('ready-to-show', () => mainWindow.show());
+  mainWindow.once('ready-to-show', () => { log('ready-to-show，显示窗口'); mainWindow.show(); });
+  // 兜底：ready-to-show 在个别环境（无 GPU/远程桌面）不触发，窗口就永远藏着。
+  // 3 秒后无论如何先显示出来，白屏也比"双击没反应"强。
+  setTimeout(() => {
+    try {
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+        log('ready-to-show 未触发，兜底显示窗口');
+        mainWindow.show();
+      }
+    } catch {}
+  }, 3000);
 
   // 外部链接用系统浏览器打开，别在应用窗口里跳走
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -202,33 +333,49 @@ function createWindow() {
 
 // ---- 应用生命周期 ----------------------------------------------
 app.whenReady().then(() => {
-  log('仓库根:', ROOT);
-  probe((state) => {
-    if (state === 'other') {
-      dialog.showErrorBox('端口被占用', `${HOST}:${PORT} 已被其它程序占用，但不是 Nova。请关闭后重试。`);
+  // 找不到仓库先让人指路，别带着一个空 ROOT 往下跑
+  // （原版直接兜底成 app.getAppPath() 的上级，那是个解压临时目录，
+  //  spawn 一个不存在的 start.js，最后只报「启动超时」，没人知道为什么）
+  if (!ROOT) {
+    ROOT = pickRoot();
+    if (!ROOT) {
+      if (!app.isQuitting) dialog.showErrorBox('找不到 Nova 代码', '没选到包含 start.js 的目录，无法启动。');
       app.quit();
       return;
     }
-    if (state === 'nova') {
-      log('检测到已有 Nova 服务，直接复用');
-      ready = true;
-      createWindow();
+  }
+  log('仓库根:', ROOT);
+  if (!fs.existsSync(path.join(ROOT, 'start.js'))) {
+    dialog.showErrorBox('Nova 代码不完整', `${ROOT}\n里没有 start.js。请在仓库目录执行 git pull 后重试。`);
+    app.quit();
+    return;
+  }
+  // 直接起后端，不再先探测"是不是已经有服务在跑"。
+  // 原因：这台机器上连本地回环端口会卡在 SYN_SENT（安全软件丢弃回包），
+  // net/http 的 timeout 都管不住挂起的握手，一次探测白等 20 多秒，
+  // 双击体验就像死机。后端自己会处理端口占用（避让到 53889），
+  // 重复双击最多多一个闲置进程，比每次等你半分钟强。
+  startBackend();
+  // 5 分钟上限：首次启动要建 venv、装 Python 依赖，30 秒根本不够。
+  // 后端进程真死了会由 child 的 exit 事件提前弹错，不用等到这里超时。
+  probe((s2) => {
+    if (s2 === 'other') {
+      starting = false;
+      dialog.showErrorBox('端口被占用', `${HOST}:${PORT} 被其它程序占用，但那个不是 Nova。\n请关掉它后重试，或用 NOVA_PORT 换一个端口。`);
+      app.quit();
       return;
     }
-    // state === 'none'：自己起后端，等就绪
-    startBackend();
-    probe((s2) => {
-      if (s2 !== 'nova') {
-        starting = false;
-        dialog.showErrorBox('Nova 启动超时', `30 秒内 ${URL} 未就绪，请查看终端日志。`);
-        app.quit();
-        return;
-      }
+    if (s2 !== 'nova') {
       starting = false;
-      ready = true;
-      createWindow();
-    });
-  });
+      dialog.showErrorBox('Nova 启动超时',
+        `5 分钟内 ${URL} 未就绪。\n\n请把这行路径下的日志发出来：\n${logFile()}`);
+      app.quit();
+      return;
+    }
+    starting = false;
+    ready = true;
+    createWindow();
+  }, 0, 600);
 });
 
 app.on('window-all-closed', () => {
