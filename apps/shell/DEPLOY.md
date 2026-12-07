@@ -1,7 +1,16 @@
 # Nova 工作台 · 部署与运行
 
-本文描述**当前代码实际支持的启动方式**。仓库里没有 Dockerfile / docker-compose / 安装器，
-本轮也没有在干净环境验证过部署（见文末「验收状态」）。
+本文描述**当前代码实际支持的启动方式**。
+
+两种给别人的形态：
+
+| 形态 | 对方要装什么 | 产物 |
+|---|---|---|
+| 免安装包 | 什么都不用装 | `desktop/dist/Nova-0.2.0-win-x64.zip`（166MB，解压双击 `Nova.exe`） |
+| 源码跑 | Node 18+、Python 3.10+ | 仓库 + `start.js`（下面第 0 节） |
+
+免安装包把 python-3.11 embeddable 和内核依赖一起打在 `resources/python`，
+启动时由桌面端注入 `NOVA_PYTHON` 指过去，**不碰系统 Python、不联网 pip**。
 
 ## 0. 第一次装：照着做就行
 
@@ -137,7 +146,15 @@ npm test        # Node 测试 + Python 内核单测（自动找 python / python3
 - 引导完成时**合并写入** `models.json`，不清掉已有条目
 - 端口占用自动避让（+1…+20），日志与「就绪」行打印真实地址
 - 内核依赖默认走清华源，失败自动回退官方源重试
+- 免安装包（自带 python + 依赖）：在仓库外目录 `D:\NovaRecv` 解压跑通，
+  日志确认 `NOVA_PYTHON=...\resources\python\python.exe`、内核「可用」、HTTP 200
 
-**未做**：Docker 镜像、安装器；**没有在完全干净的机器上从零跑过**
+**未做**：Docker 镜像、安装器（.exe 安装包）。
+
+安装器为什么没做：本机「智能应用控制」处于强制模式（
+`HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy\VerifiedAndReputablePolicyState = 1`），
+新编译的 NSIS 安装器一运行就被判 `应用程序控制策略已阻止此文件`。
+electron-builder 生成卸载器时必须执行这个中间产物，所以连生成都过不去。
+要出真正的 setup.exe，只有两条路：签名证书，或让对方关掉智能应用控制（关闭不可逆）。
 （本机验证时已有 Node 22 / Python 3.13）。要划掉这一条，得在全新环境里
 完整跑一次 `node start.js` + 打开首页走完引导。

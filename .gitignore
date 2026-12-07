@@ -58,6 +58,8 @@ apps/shell/web/uploads/
 # Electron 桌面端打包产物（71MB 的 exe，不入库；源码在 desktop/）
 desktop/dist/
 desktop/release/
+# 打包用的自带 Python 运行时（147MB，由 desktop/vendor/build-runtime.sh 现生成，不入库）
+desktop/vendor/
 
 # WorkBuddy 本地会话数据（不入库）
 .workbuddy/

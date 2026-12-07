@@ -6,6 +6,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "runtime": "node build-runtime.js",
     "dist": "electron-builder --win --x64"
   },
   "devDependencies": {
@@ -47,7 +48,31 @@
           "!docs/**",
           "!evals/**",
           "!tests/**",
-          "!**/*.log"
+          "!**/*.log",
+          "!apps/shell/models.json",
+          "!apps/shell/models.json.bak",
+          "!**/.env",
+          "!**/.env.local",
+          "!**/sessions.db",
+          "!apps/shell/web/uploads/**"
+        ]
+      },
+      {
+        "from": "vendor/python",
+        "to": "python",
+        "filter": [
+          "**",
+          "!Lib/site-packages/pip/**",
+          "!Lib/site-packages/pip-*",
+          "!Lib/site-packages/setuptools/**",
+          "!Lib/site-packages/setuptools-*",
+          "!Lib/site-packages/pkg_resources/**",
+          "!Lib/site-packages/__pycache__/**",
+          "!**/__pycache__/**",
+          "!**/*.pyc",
+          "!Scripts/**",
+          "!py-embed.zip",
+          "!get-pip.py"
         ]
       }
     ],
@@ -56,7 +81,8 @@
         "zip",
         "dir"
       ],
-      "signAndEditExecutable": false
+      "signAndEditExecutable": false,
+      "artifactName": "Nova-${version}-win-${arch}.${ext}"
     }
   }
 }

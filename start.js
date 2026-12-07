@@ -75,6 +75,31 @@ function venvPython() {
   return fs.existsSync(p) ? p : null;
 }
 
+// ── 包内自带的 Python ───────────────────────────────────────
+// 发行包把 python-3.11 embeddable 和内核依赖都打好了：有它就直接用，
+// 不找系统 python、不建 venv、不联网 pip —— 这是"双击就能用"的关键。
+// 顺序：NOVA_PYTHON（桌面端注入）> resources 里的兄弟目录（打包态）> desktop/vendor（开发态）
+function bundledPython() {
+  const rel = IS_WIN ? ['python.exe'] : ['bin', 'python'];
+  const cands = [
+    process.env.NOVA_PYTHON,
+    path.join(ROOT, '..', 'python', ...rel),
+    path.join(ROOT, 'desktop', 'vendor', 'python', ...rel),
+  ].filter(Boolean);
+  return cands.find((p) => { try { return fs.statSync(p).isFile(); } catch { return false; } }) || '';
+}
+
+const KERNEL_IMPORTS = 'import httpx, yaml, aiosqlite, git, pydantic, openai, mcp, paramiko';
+
+/** 这个 python 里内核依赖齐不齐？齐了就不用再装任何东西 */
+function pythonHasKernelDeps(py) {
+  try {
+    const r = spawnSync(py, ['-c', KERNEL_IMPORTS],
+      { stdio: 'ignore', timeout: 20000, windowsHide: true });
+    return !r.error && r.status === 0;
+  } catch { return false; }
+}
+
 function acpBin() {
   const p = IS_WIN
     ? path.join(KERNEL_DIR, '.venv', 'Scripts', 'nova-acp.exe')
@@ -101,6 +126,13 @@ async function probeIndex(url) {
 async function ensureKernel(py) {
   if (argv.includes('--reinstall')) {
     fs.rmSync(path.join(KERNEL_DIR, '.venv'), { recursive: true, force: true });
+  }
+  // 自带运行时：依赖已随包打好，这一支是"零环境"发行版走的路
+  const bp = bundledPython();
+  if (bp && pythonHasKernelDeps(bp)) {
+    process.env.NOVA_PYTHON = bp;
+    log(c.ok('  内核就绪') + c.dim('  自带运行时 ' + path.relative(ROOT, bp)));
+    return true;
   }
   if (acpBin()) {
     log(c.ok('  内核就绪') + c.dim('  ' + path.relative(ROOT, acpBin())));

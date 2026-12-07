@@ -108,7 +108,21 @@ function pickRoot() {
   return dir;
 }
 
+// ---- 包内自带的 Python ----------------------------------------
+// 发行包把 python-3.11 embeddable + 内核依赖一起塞进 resources/python，
+// 于是对方机器不需要装 Python、不需要联网 pip。找不到就返回空串，
+// 让 start.js 走原来的「找系统 python / 建 venv」老路。
+function findBundledPython() {
+  const ok = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+  const cands = [];
+  try { if (process.resourcesPath) cands.push(path.join(process.resourcesPath, 'python', 'python.exe')); } catch {}
+  // 开发态：desktop/ 旁边就是 vendor/python
+  cands.push(path.join(__dirname, '..', 'vendor', 'python', 'python.exe'));
+  return cands.find(ok) || '';
+}
+
 let ROOT = findRoot();
+const BUNDLED_PYTHON = findBundledPython();
 const PORT = Number(process.env.NOVA_PORT || 53888);
 const HOST = '127.0.0.1';
 const URL = `http://${HOST}:${PORT}`;
@@ -199,6 +213,7 @@ function startBackend(isRestart) {
   log(isRestart ? '重启后端:' : '启动后端:', entry, 'port', PORT);
   log('execPath=' + nodeBin);
   log('PORTABLE_EXECUTABLE_DIR=' + (process.env.PORTABLE_EXECUTABLE_DIR || '(无)'));
+  log('NOVA_PYTHON=' + (BUNDLED_PYTHON || '(未自带，用系统 python)'));
   if (!fs.existsSync(entry)) {
     log('start.js 不存在，放弃启动');
     if (!app.isQuitting) dialog.showErrorBox('找不到 start.js', entry + '\n请检查目录是否正确。');
@@ -221,6 +236,9 @@ function startBackend(isRestart) {
       NOVA_ROOT: ROOT,
       NOVA_PORT: String(PORT),
       NOVA_DESKTOP: '1',
+      // 自带运行时优先。kernel-entry.js 第一顺位就认这个变量，
+      // 指到包里的 python.exe 后，内核彻底不依赖用户机器上的 Python。
+      ...(BUNDLED_PYTHON ? { NOVA_PYTHON: BUNDLED_PYTHON } : {}),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
