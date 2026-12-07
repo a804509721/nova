@@ -26,6 +26,14 @@ const argv = process.argv.slice(2);
 const NO_OPEN = argv.includes('--no-open');
 const SKIP_KERNEL = argv.includes('--skip-kernel');
 
+// GitPython 在 import 那一刻就会去找 git 可执行文件，找不到直接抛异常退出。
+// 普通用户的机器（以及开发机上的桌面环境）根本没有 git：这台机器上 git 只是
+// WorkBuddy 自带的 Git for Windows，只活在它自己的 PATH 里。于是内核依赖明明
+// 装齐了，自检却被判成「不可用」，界面上写着「内核未接入」。
+// git 只是工作区能力之一，缺了不该连启动都拦。这里静音它的启动检查，
+// 真用到 git 时再在具体功能里报错。
+if (!process.env.GIT_PYTHON_REFRESH) process.env.GIT_PYTHON_REFRESH = 'quiet';
+
 const c = {
   dim: s => `\x1b[2m${s}\x1b[0m`,
   ok: s => `\x1b[32m${s}\x1b[0m`,
