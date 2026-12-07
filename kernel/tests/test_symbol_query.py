@@ -41,7 +41,12 @@ def _grep_lines(name: str) -> list[tuple[str, int]]:
         parts = raw.split(":", 2)
         if len(parts) < 2:
             continue
-        path = os.path.relpath(parts[0], KERNEL)
+        # grep 的 cwd 固定是 KERNEL，它给的是相对 KERNEL 的路径。
+        # 直接拿去 relpath 会按「当前工作目录」再解析一次：从仓库根跑 CI 时
+        # 路径带 .. 前缀，AST 子集断言必红（测试自身 bug，不是查询后端的问题）。
+        raw_path = parts[0]
+        full = raw_path if os.path.isabs(raw_path) else os.path.join(KERNEL, raw_path)
+        path = os.path.relpath(full, KERNEL)
         rows.append((path, int(parts[1])))
     return rows
 

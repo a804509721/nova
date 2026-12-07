@@ -1,0 +1,29 @@
+{
+  "_comment": "外部工具路径统一配置。再搬家只改这里，别改脚本里的字面量。环境变量 NOVA_TOOL_<键名大写> 可覆盖同名项，例如 NOVA_TOOL_QWEN。",
+  "roots": {
+    "repo": ["."],
+    "comfy": [
+      "D:\\02_AI应用\\Comfy-Desktop",
+      "D:\\Comfy-Desktop",
+      "D:\\Comfy-Desktop\\Comfy-Desktop",
+      "C:\\Comfy-Desktop"
+    ],
+    "qwen": [
+      "D:\\01_大模型\\Qwen3.8-27B",
+      "D:\\Qwen3.8-27B",
+      "C:\\Qwen3.8-27B"
+    ],
+    "ffmpeg": [
+      "ffmpeg",
+      "D:\\04_软件安装\\Tools\\ffmpeg\\ffmpeg.exe",
+      "D:\\package\\ffmpeg\\bin\\ffmpeg.exe"
+    ],
+    "git": ["git", "C:\\Program Files\\Git\\cmd\\git.exe", "C:\\Program Files (x86)\\Git\\cmd\\git.exe"]
+  },
+  "rel": {
+    "comfy_app": "ComfyUI-Installs/ComfyUI/ComfyUI",
+    "comfy_shared": "ComfyUI-Shared",
+    "comfy_installs": "ComfyUI-Installs",
+    "qwen_ctl": "qwenctl.py"
+  }
+}

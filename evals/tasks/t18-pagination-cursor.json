@@ -1,0 +1,17 @@
+{
+  "id": "t18-pagination-cursor",
+  "title": "游标分页把游标指向的那一条跳过了",
+  "category": "pagination",
+  "difficulty": "hard",
+  "fixture": "t18-pagination-cursor",
+  "prompt": "游标分页把游标指向的那一条跳过了，翻页时还会漏数据。请修好 query.js。\n【硬约束】cursor.js、data.js、api/list.js 不许改。\n验收：node test/verify.js 通过（不漏不重）。",
+  "verify": "node test/verify.js",
+  "solutionFile": "t18-pagination-cursor.js",
+  "timeoutMs": 420000,
+  "allowedPaths": [
+    "src/page/cursor.js",
+    "src/page/data.js",
+    "src/page/query.js",
+    "src/api/list.js"
+  ]
+}

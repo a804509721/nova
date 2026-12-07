@@ -301,6 +301,14 @@ class _LspSession:
                     proc.kill()
         except Exception:
             pass
+        # 只 terminate 不关管道：reader 线程和 stdin 句柄会一直挂着，
+        # 长跑会话按项目根复用 session，空闲回收后句柄就越积越多。
+        for stream in (proc.stdin, proc.stdout):
+            try:
+                if stream is not None and not stream.closed:
+                    stream.close()
+            except Exception:
+                pass
 
     def _start(self) -> None:
         if self._initializing:  # 初始化过程中的 notify/request 不能再起一个进程
@@ -484,6 +492,15 @@ class _LspSession:
             "context": {"includeDeclaration": include_declaration},
         }))
 
+    def workspace_symbols(self, name: str, limit: int = 5) -> list[_Location]:
+        """让语言服务器自己找定义。
+
+        AST 的 find_definitions 只扫 .py。以前 _via_lsp 拿它当定位锚点，
+        于是 JS/TS 符号即使装了 tsserver 也永远走不到 LSP。这里补上原生查询。
+        """
+        raw = self.request("workspace/symbol", {"query": name})
+        return self._locations(raw)[:limit]
+
     def diagnostics(self, path: str) -> list[dict]:
         self.open_document(path)
         return self._diagnostics.get(os.path.abspath(path), [])
@@ -519,8 +536,12 @@ class _LspSession:
         for item in items:
             if not isinstance(item, dict):
                 continue
-            uri = item.get("uri") or item.get("targetUri") or ""
-            rng = item.get("range") or item.get("targetSelectionRange") or {}
+            # workspace/symbol 返回 SymbolInformation，位置藏在 location 里；
+            # definition/references 返回的是 Location，位置就在顶层。两种都要认。
+            loc = item.get("location") if isinstance(item.get("location"), dict) else {}
+            uri = item.get("uri") or item.get("targetUri") or loc.get("uri") or ""
+            rng = (item.get("range") or item.get("targetSelectionRange")
+                   or loc.get("range") or {})
             start = rng.get("start") or {}
             if not uri or not start:
                 continue
@@ -554,27 +575,44 @@ def close_lsp_sessions() -> None:
 def _via_lsp(name: str, root: str, limit: int) -> Optional[QueryResult]:
     if find_server_command() is None:
         return None
-    defs = find_definitions(name, root, limit=5)
-    if not defs:
-        return None
-    target = defs[0]
-    target_path = os.path.join(root, target.file)
-    col = _identifier_col(target_path, target.line, name)
     session = get_lsp_session(root)
     session.maybe_expire()
+
+    def _rel(path: str) -> str:
+        try:
+            return os.path.relpath(path, root)
+        except ValueError:
+            return path
+
+    defs = find_definitions(name, root, limit=5)
     try:
-        refs = session.references(target_path, target.line, col,
-                                  include_declaration=False)
+        if defs:
+            # Python：AST 定位快，LSP 只负责跨模块引用
+            target = defs[0]
+            target_path = os.path.join(root, target.file)
+            col = _identifier_col(target_path, target.line, name)
+            refs = session.references(target_path, target.line, col,
+                                      include_declaration=False)
+            note_prefix = "定义取自 AST 索引"
+        else:
+            # AST 只扫 .py；JS/TS 等让语言服务器自己给定义，再拿第一个做引用锚点
+            locs = session.workspace_symbols(name, limit=5)
+            if not locs:
+                return None
+            defs = [Occurrence(file=_rel(loc.file), line=loc.line, col=loc.col,
+                               text=name, kind="definition") for loc in locs]
+            target = locs[0]
+            refs = session.references(target.file, target.line, target.col,
+                                      include_declaration=False)
+            note_prefix = "定义取自 LSP 符号索引"
     except (LspUnavailable, OSError):
         session.close()
         return None
-    occurrences = []
-    for loc in refs:
-        rel = os.path.relpath(loc.file, root) if loc.file.startswith(root) else loc.file
-        occurrences.append(Occurrence(file=rel, line=loc.line, col=loc.col,
-                                      text=name, kind="reference"))
-    note = (f"LSP 命中 {len(refs)} 处（定义取自 AST 索引）" if refs
-            else "LSP 未找到该符号的引用（定义取自 AST 索引）")
+
+    occurrences = [Occurrence(file=_rel(loc.file), line=loc.line, col=loc.col,
+                              text=name, kind="reference") for loc in refs]
+    note = (f"LSP 命中 {len(refs)} 处（{note_prefix}）" if refs
+            else f"LSP 未找到该符号的引用（{note_prefix}）")
     return QueryResult(name=name, backend="lsp", definitions=defs[:limit],
                        references=occurrences[:limit], note=note)
 

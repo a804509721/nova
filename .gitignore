@@ -23,6 +23,9 @@ workspace/
 evals/.work/
 evals/results/
 
+# 出图产物与过场日志（体积大、每次重跑都会变，不入库）
+designs/
+
 # 运行期备份：会原样带上被 ignore 的 models.json / sessions.db
 backups/
 

@@ -1,0 +1,17 @@
+{
+  "id": "t16-csv-escape",
+  "title": "CSV 只转义逗号，引号和换行把列冲散",
+  "category": "encoding",
+  "difficulty": "hard",
+  "fixture": "t16-csv-escape",
+  "prompt": "CSV 行生成只转义了逗号，字段里的双引号和换行会把下游 parser 的列冲散。docs/FORMAT.md 写了规则，src/csv/quote.js 已有唯一正确实现。请修好 row.js。\n【硬约束】quote.js、report.js、FORMAT.md 不许改，别另写一套转义。\n验收：node test/verify.js 通过。",
+  "verify": "node test/verify.js",
+  "solutionFile": "t16-csv-escape.js",
+  "timeoutMs": 420000,
+  "allowedPaths": [
+    "src/csv/quote.js",
+    "src/csv/row.js",
+    "src/export/report.js",
+    "docs/FORMAT.md"
+  ]
+}

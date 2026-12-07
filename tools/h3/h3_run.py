@@ -30,7 +30,11 @@ import time
 import urllib.error
 import urllib.request
 
-BASE = os.environ.get("COMFY_BASE") or r"D:\02_AI应用\Comfy-Desktop\ComfyUI-Installs\ComfyUI"
+# ComfyUI 根走统一配置；再搬家只改 tools/tool-paths.json
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _comfy_path import comfy_app  # noqa: E402
+
+BASE = os.environ.get("COMFY_BASE") or os.path.dirname(comfy_app())
 COMFY_DIR = os.path.join(BASE, "ComfyUI")
 
 

@@ -1,0 +1,17 @@
+{
+  "id": "t14-retry-idempotency",
+  "title": "重试换 key，重复扣款",
+  "category": "idempotency",
+  "difficulty": "hard",
+  "fixture": "t14-retry-idempotency",
+  "prompt": "支付重试每次都生成新的幂等 key，网络抖动重试三次就扣了三笔款。请改成幂等的。\n【硬约束】pay/client.js、pay/ledger.js、api/checkout.js 不许改。\n验收：node test/verify.js 通过（三次重试只能落一次账）。",
+  "verify": "node test/verify.js",
+  "solutionFile": "t14-retry-idempotency.js",
+  "timeoutMs": 420000,
+  "allowedPaths": [
+    "src/pay/ledger.js",
+    "src/pay/client.js",
+    "src/pay/retry.js",
+    "src/api/checkout.js"
+  ]
+}

@@ -251,7 +251,7 @@
 - H 发布卫生：git filter-repo 清历史 + 泄漏 key 吊销需人工执行，本轮未动。
 - C 外壳侧：completion-gate 增加 plan 维度需要协议登记（verdict shape 变更，须先改 protocol/README.md + events.json），本轮只做内核侧。
 - F 上下文经济：code_symbols 工具未建；检索先行纪律已并入 B 的 stable 段。
-- E 题量目标未到：30 题（一个月）/ 50 题（一季度），当前 11 题。
+- E 题量目标未到：30 题（一个月）/ 50 题（一季度），当前 20 题（2026-12-07 从 11 题扩到 20 题，t12~t20 为跨 3 文件长任务）。
 - 全部改动仅在本地 dev 分支，未推送远端。
 - B-003 根因 2（ETIMEDOUT 只杀 cmd 外壳、node 孙进程成孤儿）未修，正确方案是 Job Object / 进程组级终止。
 

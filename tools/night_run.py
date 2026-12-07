@@ -17,12 +17,13 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from newchar_poses import ACTS, BASE, NEG, REF, WORK, OUTDIR
+from tool_paths import REPO_ROOT
 
 PY = sys.executable
 HERE = os.path.dirname(os.path.abspath(__file__))
 COMFY_TOOL = os.path.join(HERE, "comfy_char.py")
 COMPOSE_TOOL = os.path.join(HERE, "mk_dance_webp.py")
-NOVA = r"D:\nova"
+NOVA = str(REPO_ROOT)
 LOG = os.path.join(WORK, "night.log")
 STATUS = os.path.join(WORK, "night_status.json")
 STEP_DANCE = 20

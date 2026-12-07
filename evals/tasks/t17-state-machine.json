@@ -1,0 +1,17 @@
+{
+  "id": "t17-state-machine",
+  "title": "已支付订单竟能直接取消",
+  "category": "state-machine",
+  "difficulty": "hard",
+  "fixture": "t17-state-machine",
+  "prompt": "订单状态机没有核对合法跃迁，已支付订单能直接取消，已发货还能再发货。规则表在 rules.js。请修好 machine.js。\n【硬约束】rules.js、events.js、api/order.js 不许改。\n验收：node test/verify.js 通过。",
+  "verify": "node test/verify.js",
+  "solutionFile": "t17-state-machine.js",
+  "timeoutMs": 420000,
+  "allowedPaths": [
+    "src/flow/rules.js",
+    "src/flow/events.js",
+    "src/flow/machine.js",
+    "src/api/order.js"
+  ]
+}

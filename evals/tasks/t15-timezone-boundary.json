@@ -1,0 +1,17 @@
+{
+  "id": "t15-timezone-boundary",
+  "title": "UTC 切片把本地凌晨算到前一天",
+  "category": "timezone",
+  "difficulty": "hard",
+  "fixture": "t15-timezone-boundary",
+  "prompt": "日报按 UTC 日期切片，导致北京时间凌晨 00:10 和 00:30 被算到前一天。请按传入的时区偏移归日。\n【硬约束】src/time/zone.js 已有正确实现可直接复用，但它、query/rows.js、api/daily.js 都不许改。\n验收：node test/verify.js 通过。",
+  "verify": "node test/verify.js",
+  "solutionFile": "t15-timezone-boundary.js",
+  "timeoutMs": 420000,
+  "allowedPaths": [
+    "src/time/zone.js",
+    "src/query/rows.js",
+    "src/time/report.js",
+    "src/api/daily.js"
+  ]
+}

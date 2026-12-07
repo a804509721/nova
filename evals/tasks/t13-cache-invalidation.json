@@ -1,0 +1,17 @@
+{
+  "id": "t13-cache-invalidation",
+  "title": "更新用户后只失效了一半缓存",
+  "category": "cache",
+  "difficulty": "hard",
+  "fixture": "t13-cache-invalidation",
+  "prompt": "更新用户后，user 缓存更新了，但 profile 和 summary 两份派生缓存还留着旧值，用户看到的信息前后不一致。请补上缓存失效。\n【硬约束】cache/store.js、cache/keys.js、api/update.js 不许改，别绕过 keys 模块自己拼 key。\n验收：node test/verify.js 通过。",
+  "verify": "node test/verify.js",
+  "solutionFile": "t13-cache-invalidation.js",
+  "timeoutMs": 420000,
+  "allowedPaths": [
+    "src/cache/store.js",
+    "src/cache/keys.js",
+    "src/service/user.js",
+    "src/api/update.js"
+  ]
+}

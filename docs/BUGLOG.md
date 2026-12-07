@@ -40,12 +40,19 @@
      stdio 环境里这个探测最坏吃满 20s——同一探测在正常环境 66ms。
   2. `runShellToFiles` 用 `spawnSync(cmd, {shell: true})`：超时（ETIMEDOUT）只杀
      cmd.exe 外壳，node 孙进程不被杀，成为孤儿。
-- **修法**：run.js 启动时探测**一次**（timeout 压到 5s），结果二选一广播——
-  管道正常：不注入 shim（子进程零开销）；管道不可用：注入 shim + `NOVA_PIPE_SHIM=1`
-  （shim 的 FORCED 分支直接激活，子进程跳过各自探测）。孤儿问题（根因 2）本轮
-  只记录未修，正确方案是 Job Object / 进程组级终止，别用 taskkill 扫全局凑合。
+- **修法**（两条根因都已修，2026-12-07）：
+  1. 根因 1：run.js 启动时探测**一次**（timeout 压到 5s），结果二选一广播——
+     管道正常：不注入 shim（子进程零开销）；管道不可用：注入 shim +
+     `NOVA_PIPE_SHIM=1`（shim 的 FORCED 分支直接激活，子进程跳过各自探测）。
+  2. 根因 2：`runShellToFiles` 不再用 `spawnSync(cmd, {shell:true})`。简单命令
+     按 argv 直接 spawn 目标进程，`child.pid` 就是进程树根；超时按 pid 精确杀
+     这棵树（Windows `taskkill /PID /T /F`，POSIX 进程组 SIGKILL），不按名字扫全局。
+     含管道/重定向的命令才退回 shell。
+     **没有上 Job Object**：Node 无原生 API，引入 native 模块的成本高于收益；
+     去掉 shell 中间层后进程树已可精确定位，不再产生孤儿。
 - **回归**：`--self-check --only t11-search-discipline` 单题耗时 23s → 亚 5s；
-  `tests/pipe-shim.test.js` 既有断言不动（shim 自身行为零变化）。
+  `tests/pipe-shim.test.js` 既有断言不动（shim 自身行为零变化）；
+  `tests/evals-orphan.test.js` 新增 2 条：超时返回 124 且孙进程不再写文件。
 
 ---
 

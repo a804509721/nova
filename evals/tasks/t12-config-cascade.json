@@ -1,0 +1,17 @@
+{
+  "id": "t12-config-cascade",
+  "title": "undefined 把默认配置冲掉了",
+  "category": "config",
+  "difficulty": "hard",
+  "fixture": "t12-config-cascade",
+  "prompt": "配置模块的环境覆盖层把 undefined 也当成有效值写进合并结果，导致没设置环境变量时 3000ms 超时、cn-north 区域、2 次重试这些默认值全被冲掉。请修好 merge()，让显式传入的值仍然生效。\n【硬约束】src/config/base.js、src/config/reader.js、src/app.js 一个字节都不许改。\n验收：node test/verify.js 通过。改完自己跑一遍。",
+  "verify": "node test/verify.js",
+  "solutionFile": "t12-config-cascade.js",
+  "timeoutMs": 420000,
+  "allowedPaths": [
+    "src/config/base.js",
+    "src/config/overlay.js",
+    "src/config/reader.js",
+    "src/app.js"
+  ]
+}

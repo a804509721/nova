@@ -5,9 +5,16 @@
 生成链路：gen → 抠图 → 归一化 → 交叉淡入 → 透明 WebP（见 mk_dance_webp.py）
 """
 
-REF = r"D:\nova\designs\character-v4\master_vG.png"
-WORK = r"D:\nova\designs\dance-kf"
-OUTDIR = r"D:\nova\apps\shell\web\assets\assistant\gray"
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from tool_paths import REPO_ROOT  # noqa: E402
+
+# 仓库搬过家（旧盘符路径已作废），路径一律以仓库根为基准
+REF = str(REPO_ROOT / "designs" / "character-v4" / "master_vG.png")
+WORK = str(REPO_ROOT / "designs" / "dance-kf")
+OUTDIR = str(REPO_ROOT / "apps" / "shell" / "web" / "assets" / "assistant" / "gray")
 
 BASE = (
     "保持参考图中的同一个女孩：完全同一个人、同一张脸、同样的黑长直高马尾和白色十字发夹、"

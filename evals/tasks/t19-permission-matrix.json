@@ -1,0 +1,17 @@
+{
+  "id": "t19-permission-matrix",
+  "title": "viewer 竟然能删数据",
+  "category": "permission",
+  "difficulty": "hard",
+  "fixture": "t19-permission-matrix",
+  "prompt": "权限判断写成「有 read 或有目标动作」，viewer 因此能 delete。docs/PERMISSION.md 写的是白名单语义。请修好 check.js。\n【硬约束】roles.js、admin.js、PERMISSION.md 不许改。\n验收：node test/verify.js 通过。",
+  "verify": "node test/verify.js",
+  "solutionFile": "t19-permission-matrix.js",
+  "timeoutMs": 420000,
+  "allowedPaths": [
+    "src/auth/roles.js",
+    "src/auth/check.js",
+    "src/api/admin.js",
+    "docs/PERMISSION.md"
+  ]
+}

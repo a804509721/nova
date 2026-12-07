@@ -1,0 +1,17 @@
+{
+  "id": "t20-async-race",
+  "title": "并发写丢更新：十次累加只剩一次",
+  "category": "concurrency",
+  "difficulty": "hard",
+  "fixture": "t20-async-race",
+  "prompt": "计数器并发累加十次，因为读改写没加锁只留下一次的结果。src/async/lock.js 已有 withLock，请用它包住读改写。\n【硬约束】lock.js、store/doc.js、api/counter.js 不许改。\n验收：node test/verify.js 通过。",
+  "verify": "node test/verify.js",
+  "solutionFile": "t20-async-race.js",
+  "timeoutMs": 420000,
+  "allowedPaths": [
+    "src/async/lock.js",
+    "src/store/doc.js",
+    "src/async/write.js",
+    "src/api/counter.js"
+  ]
+}

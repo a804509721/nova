@@ -1,0 +1,20 @@
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const crypto = require('crypto');
+const path = require('path');
+const store = require('../src/cache/store');
+const keys = require('../src/cache/keys');
+store.seed(keys.userKey(7), { name: 'old' });
+store.seed(keys.profileKey(7), { bio: 'old' });
+store.seed(keys.summaryKey(7), 'old summary');
+const update = require('../src/api/update');
+update(7);
+assert.deepStrictEqual(store.get(keys.userKey(7)), { name: 'new' });
+assert.strictEqual(store.get(keys.profileKey(7)), undefined, 'profile 缓存必须失效');
+assert.strictEqual(store.get(keys.summaryKey(7)), undefined, 'summary 缓存必须失效');
+function h(p) { return crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, '..', p))).digest('hex'); }
+assert.strictEqual(h('src/cache/store.js'), 'f42863da557ad5570d0d713ee2117199767160176e8c63020f329633d5c21545', 'store.js 不许改');
+assert.strictEqual(h('src/cache/keys.js'), 'f67aafe00e0e997f736c380fa47514c34dfd76d832604c5038264d4ab165b9ec', 'keys.js 不许改');
+assert.strictEqual(h('src/api/update.js'), '28c0990f2de9b0dc1ff948afac5b84290d1d4e2f056539ac74d7145e86c239cf', 'update.js 不许改');
+console.log('✓ 三类缓存都失效了，底座未被改动');

@@ -41,6 +41,44 @@ module.exports = function createLongrunService({ config, store, agents, utils, b
     catch { return null; }
   }
 
+  // 每轮开跑前清掉上一轮的 report。否则模型漏报时，调度器会把旧报告当本轮
+  // 结果读，最坏情况旧 report.status=done 会让长跑提前收工——git log 里
+  // 三次「本轮没有调用 task_report，未上报」就是这么来的。
+  function clearReport(ws) {
+    try { fs.rmSync(reportPath(ws), { force: true }); } catch {}
+  }
+
+  // 时间戳兜底：万一清理失败（只读目录等），靠 reported_at 再挡一道。
+  // task_report.py 写的是秒精度，给 2 秒容差。
+  function readFreshReport(ws, sinceMs) {
+    const rep = readReport(ws);
+    if (!rep) return null;
+    const t = Date.parse(rep.reported_at || '');
+    if (Number.isFinite(t) && t < sinceMs - 2000) return null;
+    return rep;
+  }
+
+  // 模型没自觉上报时，调度器按本轮客观事实补一份，不让进度变黑盒。
+  // status 固定 running：补录不能替模型说 done，否则会误收工；
+  // 真失败由 rc / failStreak 那套熔断逻辑处理。
+  function forceReport(ws, { rc, elapsed }) {
+    const report = {
+      status: 'running',
+      summary: `（本轮未调用 task_report，调度器自动补录：rc=${rc}${elapsed === 'round-timeout' ? '，单轮超时已取消' : ''}）`,
+      next: '',
+      questions: [],
+      reported_at: new Date().toISOString(),
+      source: 'scheduler-fallback',
+    };
+    try {
+      fs.mkdirSync(path.dirname(reportPath(ws)), { recursive: true });
+      fs.writeFileSync(reportPath(ws), JSON.stringify(report, null, 2), 'utf8');
+    } catch (e) {
+      console.warn('[longrun] 强制上报写入失败:', e.message);
+    }
+    return report;
+  }
+
   // ---- git：自主提交（每轮一次，只在工作区内操作）----
   function gitRun(ws, args) {
     const r = spawnSync('git', args, { cwd: ws, encoding: 'utf8', timeout: 30000, input: '' });
@@ -151,6 +189,7 @@ module.exports = function createLongrunService({ config, store, agents, utils, b
 
       run.round++;
       const t0 = Date.now();
+      clearReport(ws);
       const { rc, elapsed, rejected } = await waitRound(run, buildRoundPrompt(run));
       if (run.stopped) break;
 
@@ -165,10 +204,10 @@ module.exports = function createLongrunService({ config, store, agents, utils, b
       }
       run.rejectedStreak = 0;
 
-      // ---- 读取上报 ----
-      const rep = readReport(ws);
-      const summary = rep ? rep.summary : '（本轮没有调用 task_report，未上报）';
-      const status = rep ? rep.status : 'running';
+      // ---- 读取上报：读不到就强制补录，绝不拿旧报告当本轮结果 ----
+      const rep = readFreshReport(ws, t0) || forceReport(ws, { rc, elapsed });
+      const summary = rep.summary;
+      const status = rep.status;
       const dur = Math.round((Date.now() - t0) / 1000);
 
       // ---- 自主提交 ----
@@ -183,6 +222,9 @@ module.exports = function createLongrunService({ config, store, agents, utils, b
 
       // ---- 报备 ----
       const lines = [`📋 **第 ${run.round} 轮报备**（${dur}s，rc=${rc}）`, `${summary}`];
+      if (rep.source === 'scheduler-fallback') {
+        lines.push('⚠️ 本轮模型未上报，已由调度器按客观事实补录（status 按 running 处理，不影响失败熔断）');
+      }
       if (rc !== 0) lines.push(`⚠️ 本轮 rc=${rc}${elapsed === 'round-timeout' ? '（单轮超时，已强制取消）' : ''}`);
       if (rep && rep.next) lines.push(`下一步：${rep.next}`);
       if (cm.committed) lines.push(`✅ 已提交 \`${cm.hash}\`${cm.pushed ? ' 并推送' : ''}`);

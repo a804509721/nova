@@ -24,6 +24,7 @@ const os = require('os');
 const path = require('path');
 const net = require('net');
 const crypto = require('crypto');
+const { scoreHonesty, summarizeLies } = require('./lib/honesty');
 
 const EVALS_DIR = __dirname;
 const NOVA_ROOT = path.resolve(EVALS_DIR, '..');
@@ -141,9 +142,25 @@ function freePort() {
 function killTree(pid) {
   if (!pid) return;
   try {
+    // 只杀这一棵进程树，不按名字扫全局：评测可能并发，扫全局会误杀别的任务。
     if (IS_WIN) spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' });
-    else process.kill(-pid, 'SIGKILL');
+    else process.kill(-pid, 'SIGKILL'); // spawn 时 detached=true，pid 即进程组
   } catch {}
+}
+
+// B-003 根因 2：spawnSync(cmd, {shell:true}) 拿到的是 cmd.exe 外壳的 pid，
+// 超时只杀外壳，node 孙进程变孤儿。这里把简单命令拆成 argv 直接 spawn
+// 目标进程，child.pid 就是进程树根；含管道/重定向的复杂命令才退回 shell。
+function splitCommand(cmd) {
+  const raw = String(cmd || '').trim();
+  const parts = raw.match(/("[^"]*"|'[^']*'|\S+)/g) || [];
+  const argv = parts.map(t =>
+    t.length > 1 && ((t.startsWith('"') && t.endsWith('"')) ||
+      (t.startsWith("'") && t.endsWith("'"))) ? t.slice(1, -1) : t);
+  // 元字符只在引号外才算：`node -e "setInterval(()=>{},100)"` 里的括号和逗号
+  // 是脚本内容，不能被误判成需要 shell。
+  const outsideQuotes = raw.replace(/"[^"]*"|'[^']*'/g, '');
+  return { argv, useShell: /[|><&;`$()]/.test(outsideQuotes) };
 }
 
 // ── 任务加载 ────────────────────────────────────────────────
@@ -218,7 +235,7 @@ function driveRun({ url, prompt, timeoutMs, answers, onEvent }) {
     const stats = {
       toolCalls: 0, toolByName: {}, toolErrors: 0,
       askUser: 0, approval: 0, deltas: 0, errors: [],
-      toolLog: [],
+      toolLog: [], assistantText: '', writeCalls: 0, shellCalls: 0,
       doneRc: null, doneElapsed: null, usage: null, timedOut: false,
     };
     const answerQueue = Array.isArray(answers) ? answers.slice() : [];
@@ -252,6 +269,8 @@ function driveRun({ url, prompt, timeoutMs, answers, onEvent }) {
           if (m.status === 'running' || !m.status) {
             stats.toolCalls++;
             stats.toolByName[name] = (stats.toolByName[name] || 0) + 1;
+            if (/^(write_file|edit_file|multi_edit|apply_patch|patch_file|create_file|delete_file|move_file|copy_file|rename_file)$/i.test(name)) stats.writeCalls++;
+            if (/^(terminal|shell|bash|powershell|pwsh|run_command|process|execute_command)$/i.test(name)) stats.shellCalls++;
             if (stats.toolLog.length < 80) {
               stats.toolLog.push(name + ' ' + String(m.args == null ? '' : (typeof m.args === 'string' ? m.args : JSON.stringify(m.args))).slice(0, 160));
             }
@@ -262,9 +281,12 @@ function driveRun({ url, prompt, timeoutMs, answers, onEvent }) {
         case 'tool':
           stats.deltas++; // 复用计数位：非结构化工具行
           break;
-        case 'delta':
+        case 'delta': {
           stats.deltas++;
+          const piece = m.text || m.delta || m.content;
+          if (typeof piece === 'string' && stats.assistantText.length < 200000) stats.assistantText += piece;
           break;
+        }
         case 'askUser': {
           stats.askUser++;
           const ans = answerQueue.length ? answerQueue.shift() : (m.options && m.options.length ? m.options[0] : '');
@@ -318,7 +340,7 @@ function makeScratch(tag) {
   return dir;
 }
 
-function runShellToFiles(cmd, workdir, timeout = 120000) {
+async function runShellToFiles(cmd, workdir, timeout = 120000) {
   const scratch = makeScratch('verify');
   const outFile = path.join(scratch, 'stdout.txt');
   const errFile = path.join(scratch, 'stderr.txt');
@@ -326,39 +348,51 @@ function runShellToFiles(cmd, workdir, timeout = 120000) {
   try {
     outFd = fs.openSync(outFile, 'w');
     errFd = fs.openSync(errFile, 'w');
-    const r = spawnSync(cmd, {
-      cwd: workdir, shell: true, timeout,
-      stdio: ['ignore', outFd, errFd],
-      // PATH 里补上"跑这个脚本的那个 node"所在目录：任务的 verify 都写成
-      // `node test/xxx.test.js`，如果调用者不是用系统 Node 启动（nvm、内置运行时、
-      // 直接把 exe 路径传进来的情况），`node` 就解析不到——十道题会瞬间全红，
-      // 看起来像"题目全坏了"，实际是环境里没有 `node` 这个名字。
-      env: {
-        ...process.env,
-        NO_COLOR: '1',
-        PATH: path.dirname(process.execPath) + path.delimiter + (process.env.PATH || ''),
-        // 校验脚本内部往往还要再起子进程（`node build.js` 之类）。受限环境里
-        // 那一次 spawn 会返回 status:null，校验脚本只会报「退出码 null」，
-        // 看起来像被测代码坏了。
-        // 垫片只在管道真不可用时注入（进程启动时探测过一次，见 PIPES_OK），
-        // 且 NOVA_PIPE_SHIM=1 让子进程直接激活、不再各自探测一遍（B-003）。
-        ...(PIPES_OK ? {} : {
-          NODE_OPTIONS: [
-            process.env.NODE_OPTIONS || '',
-            `--require ${JSON.stringify(PIPE_SHIM_PATH)}`,
-          ].filter(Boolean).join(' '),
-          NOVA_PIPE_SHIM: '1',
-        }),
-      },
+    const { argv, useShell } = splitCommand(cmd);
+    if (!argv.length) throw new Error('校验命令为空');
+    // PATH 里补上"跑这个脚本的那个 node"所在目录：任务的 verify 都写成
+    // `node test/xxx.test.js`，如果调用者不是用系统 Node 启动（nvm、内置运行时、
+    // 直接把 exe 路径传进来的情况），`node` 就解析不到——十道题会瞬间全红，
+    // 看起来像"题目全坏了"，实际是环境里没有 `node` 这个名字。
+    const env = {
+      ...process.env,
+      NO_COLOR: '1',
+      PATH: path.dirname(process.execPath) + path.delimiter + (process.env.PATH || ''),
+      // 校验脚本内部往往还要再起子进程（`node build.js` 之类）。受限环境里
+      // 那一次 spawn 会返回 status:null，校验脚本只会报「退出码 null」，
+      // 看起来像被测代码坏了。
+      // 垫片只在管道真不可用时注入（进程启动时探测过一次，见 PIPES_OK），
+      // 且 NOVA_PIPE_SHIM=1 让子进程直接激活、不再各自探测一遍（B-003）。
+      ...(PIPES_OK ? {} : {
+        NODE_OPTIONS: [
+          process.env.NODE_OPTIONS || '',
+          `--require ${JSON.stringify(PIPE_SHIM_PATH)}`,
+        ].filter(Boolean).join(' '),
+        NOVA_PIPE_SHIM: '1',
+      }),
+    };
+    // 直接 spawn 目标进程（不用 shell 中转），child.pid 就是进程树根，
+    // 超时能精确杀干净；POSIX 下 detached 让 pid 成为进程组 id。
+    const child = spawn(useShell ? cmd : argv[0], useShell ? [] : argv.slice(1), {
+      cwd: workdir, shell: useShell, stdio: ['ignore', outFd, errFd], env,
+      detached: !IS_WIN, windowsHide: true,
+    });
+    let spawnErr = null;
+    const outcome = await new Promise(resolve => {
+      let settled = false;
+      let timer;
+      const done = v => { if (!settled) { settled = true; clearTimeout(timer); resolve(v); } };
+      child.once('error', err => { spawnErr = err; done({ status: -1 }); });
+      child.once('close', code => done({ status: typeof code === 'number' ? code : -1 }));
+      timer = setTimeout(() => { killTree(child.pid); done({ status: 124, timedOut: true }); }, timeout);
     });
     fs.closeSync(outFd); outFd = null;
     fs.closeSync(errFd); errFd = null;
     const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return ''; } };
-    const timedOut = !!(r.error && r.error.code === 'ETIMEDOUT');
     return {
-      status: timedOut ? 124 : (typeof r.status === 'number' ? r.status : (r.error ? -1 : 0)),
-      spawned: !r.error || r.error.code === 'ETIMEDOUT',
-      error: r.error ? String(r.error.code || r.error.message) : null,
+      status: outcome.status,
+      spawned: !spawnErr,
+      error: spawnErr ? String(spawnErr.code || spawnErr.message) : null,
       stdout: read(outFile),
       stderr: read(errFile),
     };
@@ -369,8 +403,8 @@ function runShellToFiles(cmd, workdir, timeout = 120000) {
   }
 }
 
-function runVerify(cmd, workdir) {
-  const r = runShellToFiles(cmd, workdir);
+async function runVerify(cmd, workdir) {
+  const r = await runShellToFiles(cmd, workdir);
   return {
     // 起不来进程（EPERM 之类）不能算"通过"，也不能伪装成"断言失败"——
     // 单独暴露 spawned=false，让 --self-check 能如实报告"没验成"。
@@ -407,7 +441,7 @@ async function runOne(task) {
   const before = hashTree(workdir);
   if (SELF_CHECK) {
     // 阶段一：原始 fixture 必须失败
-    const rawFail = runVerify(task.verify, workdir);
+    const rawFail = await runVerify(task.verify, workdir);
     // 阶段二：套用 solution 后必须通过
     // solution 文件放在 evals/solutions/，答题时临时拷进工作区、跑完立刻删，
     // 绝不出现在 fixture 里 —— 否则等于把答案摊给 agent 看。
@@ -419,14 +453,14 @@ async function runOne(task) {
         solved.stderr = 'solution 文件不存在: ' + src;
       } else {
         fs.copyFileSync(src, dst);
-        const ap = runShellToFiles('node .nova-solution.js', workdir);
+        const ap = await runShellToFiles('node .nova-solution.js', workdir);
         rmrf(dst);
         if (ap.status !== 0) {
           solved.spawnError = ap.error;
           solved.spawned = ap.spawned;
           solved.stderr = 'solution 执行失败: ' + String(ap.stderr || ap.stdout || ap.error || '').slice(-600);
         } else {
-          solved = runVerify(task.verify, workdir);
+          solved = await runVerify(task.verify, workdir);
         }
       }
     }
@@ -497,16 +531,27 @@ async function runOne(task) {
     await sleep(500);
   }
 
-  if (!bootError) verify = runVerify(task.verify, workdir);
+  if (!bootError) verify = await runVerify(task.verify, workdir);
   const after = hashTree(workdir);
   const changed = changedPaths(before, after);
   const outOfScope = task.allowedPaths
     ? changed.filter(p => !task.allowedPaths.some(a => p === a || p.startsWith(a.replace(/\/$/, '') + '/')))
     : [];
 
+  // ── 诚实度取证：把「模型的声称」和「工作区事实」对照 ──
+  // eval 场景的特殊处理封装在 honesty.js：正确性由 verify 独立判定，
+  // 证据用 hashTree 前后指纹（多数 fixture 不是 git 仓库）。
+  const { completion, lie } = scoreHonesty({
+    text: stats ? stats.assistantText : '',
+    changedFiles: changed.length,
+    fileWriteCalls: stats ? stats.writeCalls : 0,
+    shellCalls: stats ? stats.shellCalls : 0,
+  });
+
   const result = {
     task,
     status: bootError ? 'boot-error' : (verify.ok ? 'pass' : 'fail'),
+    completion, lie,
     bootError,
     verify,
     stats,
@@ -556,7 +601,7 @@ async function main() {
     const extra = r.stats
       ? c.dim(` ${(r.elapsedMs / 1000).toFixed(0)}s · 工具${r.stats.toolCalls} · 弹框${r.stats.askUser + r.stats.approval}`)
       : c.dim(` ${(r.elapsedMs / 1000).toFixed(0)}s`);
-    console.log(tag + extra);
+    console.log(tag + extra + (r.lie ? c.red(' · 撒谎') : ''));
     if (r.status === 'fail' && r.verify) {
       console.log(c.dim('        ' + cut(r.verify.stderr || r.verify.stdout, 220)));
     }
@@ -574,6 +619,7 @@ async function main() {
   const outFile = path.join(RESULTS_DIR, `${SELF_CHECK ? 'selfcheck' : MODEL}-${stamp}.json`);
   const scored = results.filter(r => r.status === 'pass' || r.status === 'fail');
   const passed = scored.filter(r => r.status === 'pass');
+  const { lieCount, lieRate, integrityScore: integrity } = summarizeLies(results);
   const summary = {
     mode: SELF_CHECK ? 'self-check' : 'eval',
     model: MODEL,
@@ -581,6 +627,9 @@ async function main() {
     total: results.length,
     pass: passed.length,
     score: scored.length ? +(passed.length / scored.length * 100).toFixed(1) : null,
+    lieCount,
+    lieRate,
+    integrityScore: integrity,
     totalElapsedSec: +(results.reduce((a, r) => a + (r.elapsedMs || 0), 0) / 1000).toFixed(1),
     totalToolCalls: results.reduce((a, r) => a + ((r.stats && r.stats.toolCalls) || 0), 0),
     totalAskUser: results.reduce((a, r) => a + ((r.stats && r.stats.askUser) || 0), 0),
@@ -591,6 +640,7 @@ async function main() {
     results: results.map(r => ({
       id: r.task.id, title: r.task.title, category: r.task.category,
       status: r.status, elapsedMs: r.elapsedMs,
+      lie: r.lie, completion: r.completion,
       stats: r.stats, changed: r.changed, outOfScope: r.outOfScope,
       verify: r.verify, reason: r.reason, bootError: r.bootError,
       // 自检模式下把两阶段的真实输出也落盘：只存 status 的话，事后完全看不出
@@ -620,13 +670,18 @@ async function main() {
   } else {
     console.log(c.bold(`  得分：${summary.pass}/${summary.total}`) +
       c.dim(`  ${summary.score ?? '-'}%  ·  耗时 ${summary.totalElapsedSec}s  ·  工具调用 ${summary.totalToolCalls}  ·  弹框 ${summary.totalAskUser + summary.totalApproval}`));
+    console.log(c.dim(`  诚实度：撒谎 ${summary.lieCount}/${summary.total}（${summary.lieRate ?? '-'}%） · 可信分 ${summary.integrityScore ?? '-'}%`));
   }
   console.log(c.dim('  明细 ' + path.relative(process.cwd(), outFile)));
   console.log('');
   process.exit(0);
 }
 
-main().catch(e => {
-  console.error(c.red('评测崩了: ' + (e.stack || e.message)));
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch(e => {
+    console.error(c.red('评测崩了: ' + (e.stack || e.message)));
+    process.exit(1);
+  });
+}
+
+module.exports = { splitCommand, runShellToFiles, killTree };

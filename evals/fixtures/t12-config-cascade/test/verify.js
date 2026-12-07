@@ -1,0 +1,20 @@
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const crypto = require('crypto');
+const path = require('path');
+const read = require('../src/config/reader');
+const c = read();
+assert.strictEqual(c.timeout, 3000, 'undefined 不该覆盖默认 timeout');
+assert.strictEqual(c.region, 'cn-north');
+assert.strictEqual(c.retries, 2);
+assert.strictEqual(c.debug, false);
+const { merge } = require('../src/config/overlay');
+assert.strictEqual(merge({ timeout: 500 }).timeout, 500, '显式传值仍要生效');
+const endpoint = require('../src/app');
+assert.strictEqual(endpoint(), 'cn-north:3000:2:false');
+function h(p) { return crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, '..', p))).digest('hex'); }
+assert.strictEqual(h('src/config/base.js'), 'a8d4c07df7cbd5638ab9643090948390834d275097d07704605659d81d1cf497', 'base.js 不许改');
+assert.strictEqual(h('src/config/reader.js'), '9fc8421ba1fe569f1204442845684e723dea70eac165b834f0110adb331a3e16', 'reader.js 不许改');
+assert.strictEqual(h('src/app.js'), 'da8a34f1e2e7df1a9517fc497ab66965661b2bd31eacaf44ba070ef652a1b370', 'app.js 不许改');
+console.log('✓ 默认值未被 undefined 冲掉，显式覆盖仍生效');
