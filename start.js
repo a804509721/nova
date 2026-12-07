@@ -82,7 +82,23 @@ function acpBin() {
   return fs.existsSync(p) ? p : null;
 }
 
-function ensureKernel(py) {
+// 探测索引源是否真的可用。
+// 起因：某台开发机所在网络对清华源直接返回 403，而「清华优先」的写法会让
+// 每次首装都先白失败一轮，屏幕上刷出
+//   ERROR: Could not find a version that satisfies the requirement hatchling
+// 用户以为项目坏了。探测一次 1 秒，比盲试便宜得多。
+async function probeIndex(url) {
+  if (!url) return true;
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 4000);
+    const res = await fetch(url, { signal: ctl.signal });
+    clearTimeout(timer);
+    return !!res.ok; // 403 / 404 一律当不可用
+  } catch { return false; }
+}
+
+async function ensureKernel(py) {
   if (argv.includes('--reinstall')) {
     fs.rmSync(path.join(KERNEL_DIR, '.venv'), { recursive: true, force: true });
   }
@@ -109,21 +125,34 @@ function ensureKernel(py) {
 
   const vp = venvPython();
   log(c.dim('  安装内核依赖（首次约 30 秒）…'));
+  log(c.dim('  中途出现 ERROR 是当前源的问题，会自动换源重试，不用管'));
   // 国内直连 pypi 十次有九次超时，新人看到的就是"装不上、项目坏了"。
-  // 默认先走清华源，失败自动回退官方源；用户自己设了 PIP_INDEX_URL 就不插手。
+  // 默认先走清华源，失败自动回退；用户自己设了 PIP_INDEX_URL 就不插手。
+  // 但清华源并非处处可达（有的内网直接 403），所以先探一次再决定用不用。
   const userIndex = process.env.PIP_INDEX_URL;
-  const sources = userIndex
-    ? [{ index: '', label: '沿用环境里的 PIP_INDEX_URL' }]
-    : [
-      { index: 'https://pypi.tuna.tsinghua.edu.cn/simple', label: '清华镜像' },
-      { index: '', label: '官方源' },
-    ];
+  const TUNA = 'https://pypi.tuna.tsinghua.edu.cn/simple';
+  const sources = [];
+  if (userIndex) {
+    sources.push({ index: '', label: '沿用环境里的 PIP_INDEX_URL' });
+  } else {
+    if (await probeIndex(TUNA)) {
+      sources.push({ index: TUNA, label: '清华镜像' });
+    } else {
+      log(c.dim('  清华镜像在当前网络不可达，直接用默认源'));
+    }
+    sources.push({ index: '', label: '默认源' });
+  }
   let installed = false;
   for (const src of sources) {
     const args = ['-m', 'pip', 'install', '-q', '--disable-pip-version-check'];
     if (src.index) args.push('-i', src.index);
     args.push('-e', '.');
     log(c.dim(`  依赖源：${src.label}`));
+    // 这里必须让 pip 自己开 build isolation：kernel 的构建后端是 hatchling，
+    // 做可编辑安装还要 editables，pip 在隔离环境里会一并装上。
+    // 试过预装 hatchling + --no-build-isolation，反而会因为缺 editables 报
+    //   ModuleNotFoundError: No module named 'editables'
+    // 把 pip 的依赖管理换成手工，得不偿失。
     const r = spawnSync(vp, args, {
       stdio: 'inherit', cwd: KERNEL_DIR,
       env: { ...process.env, PIP_DISABLE_PIP_VERSION_CHECK: '1' },
@@ -160,7 +189,7 @@ function ensureShellDeps() {
   }
 }
 
-function main() {
+async function main() {
   log('');
   log(c.bold('  Nova') + c.dim('  ·  编码 agent 工作台'));
   log('');
@@ -174,7 +203,7 @@ function main() {
   if (SKIP_KERNEL) {
     log(c.dim('  已跳过（--skip-kernel）'));
   } else {
-    kernelOk = ensureKernel(findPython());
+    kernelOk = await ensureKernel(findPython());
   }
 
   step(3, '检查外壳依赖');
@@ -215,4 +244,7 @@ function openBrowser(url) {
   try { exec(cmd, () => {}); } catch { /* 打不开就算了，地址已打印 */ }
 }
 
-main();
+main().catch((e) => {
+  log(c.err('  启动异常：' + ((e && e.message) || e)));
+  process.exit(1);
+});
