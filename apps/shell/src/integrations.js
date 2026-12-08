@@ -10,7 +10,9 @@ const path = require('path');
 
 const DEFS = [
   { id: 'appCenter', name: '应用中心', env: 'NOVA_APP_CENTER_URL', desc: '外部应用列表服务' },
-  { id: 'bookshelf', name: '书架反代', env: 'NOVA_BOOKSHELF_URL', desc: '书架 / 阅读服务反向代理' },
+  // 书架地址曾有两套名字：设置页写 NOVA_BOOKSHELF_URL，proxies 插件读
+  // NOVA_BOOKSHELF_UPSTREAM。两个都认，避免填了不生效。
+  { id: 'bookshelf', name: '书架反代', env: 'NOVA_BOOKSHELF_URL', aliases: ['NOVA_BOOKSHELF_UPSTREAM'], desc: '书架 / 阅读服务反向代理' },
   { id: 'mcp', name: 'MCP 服务', env: 'NOVA_MCP_CONFIG', desc: 'MCP 配置文件路径（留空则读用户目录默认配置）' },
 ];
 
@@ -19,7 +21,13 @@ module.exports = function createIntegrations({ config }) {
 
   function defaults() {
     const out = {};
-    for (const d of DEFS) out[d.id] = process.env[d.env] || '';
+    for (const d of DEFS) {
+      // 主名优先，别名兜底（历史遗留的两套变量名）
+      const names = [d.env, ...(d.aliases || [])];
+      let v = '';
+      for (const n of names) { if (process.env[n]) { v = process.env[n]; break; } }
+      out[d.id] = v || '';
+    }
     return out;
   }
 
@@ -45,7 +53,7 @@ module.exports = function createIntegrations({ config }) {
       id: d.id, name: d.name, desc: d.desc,
       value: cfg[d.id] || '',
       configured: !!String(cfg[d.id] || '').trim(),
-      fromEnv: !!process.env[d.env],
+      fromEnv: [d.env, ...(d.aliases || [])].some(n => !!process.env[n]),
     }));
   }
 

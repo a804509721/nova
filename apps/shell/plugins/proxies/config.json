@@ -48,6 +48,7 @@
     "prefix": "/api/library/",
     "mount": "/library",
     "upstream": "${NOVA_BOOKSHELF_UPSTREAM}",
+    "integration": "bookshelf",
     "errorText": "书架服务未启动（53890）"
   }
 ]

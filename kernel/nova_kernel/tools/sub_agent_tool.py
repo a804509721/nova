@@ -127,7 +127,7 @@ class DelegateTaskTool(Tool):
             parts.append(f"## Sub-Agent Result [{status}]")
             parts.append(f"**Task:** {result.goal}")
             parts.append(f"**Model:** {result.model}")
-            parts.append(f"**Iterations:** {result.iteration} | **Time:** {result.elapsed_seconds:.1f}s")
+            parts.append(f"**Iterations:** {result.iterations} | **Time:** {result.elapsed_seconds:.1f}s")
             parts.append(f"**Tokens:** {result.input_tokens:,}↓ / {result.output_tokens:,}↑")
             if result.error:
                 parts.append(f"**Error:** {result.error}")

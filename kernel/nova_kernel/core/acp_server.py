@@ -533,6 +533,32 @@ class ACPServer:
             task_reflector=task_reflector,
             rules_manager=rules_manager,
         )
+
+        # ── 子 agent：delegate_task / delegate_batch 真正可用 ────────────
+        # 这两个工具从一开始就注册在 ON_DEMAND 里，schema 有、描述有，模型也会调；
+        # 但 SubAgentManager 全仓零实例化、set_manager 全仓零调用，于是 execute 里
+        # `if not self._manager` 恒真，每次都回 "Error: Sub-agent system not
+        # initialized." —— 和 Soul 三件套一模一样的病：接口在，插头没插。
+        #
+        # 依赖都在作用域里（provider/tools/memory/config），接上就是几行。
+        # 失败不拖累主链路：没有子 agent 照样能对话，只是"派任务"不可用。
+        if os.environ.get("NOVA_SUBAGENT", "1") != "0":
+            try:
+                from nova_kernel.core.sub_agent import SubAgentManager
+
+                _sub_mgr = SubAgentManager(
+                    provider, self._tools, event_bus, memory, config
+                )
+                _wired = 0
+                for _tn in ("delegate_task", "delegate_batch"):
+                    _tool = self._tools.get(_tn)
+                    if _tool is not None and hasattr(_tool, "set_manager"):
+                        _tool.set_manager(_sub_mgr)
+                        _wired += 1
+                logger.info("子 agent 已接入（%d 个工具可派任务）", _wired)
+            except Exception as _e:
+                logger.warning("子 agent 接入失败（派任务不可用）：%s", _e)
+
         # 技能注入系统提示（稳定段，利于前缀缓存）。
         # 2026-11-18 起默认注入「索引」而不是全文：7 个技能全文 7653 字符占系统
         # 提示 37%，而单次任务平均只用到 1 个。正文由 load_skill 工具按需拉进对话，

@@ -39,6 +39,27 @@ function cleanHeaders(headers) {
   return out;
 }
 
+// 用户可能填 "http://127.0.0.1:53890/" 或 "127.0.0.1:53890"，proxyTo 只吃 host:port。
+function normalizeUpstream(v) {
+  return String(v || '').trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/+$/, '');
+}
+
+// 读设置页存的 data/integrations.json（与 src/integrations.js 同一份文件）。
+function readIntegration(ctx, id) {
+  if (!id) return '';
+  try {
+    const dir = ctx && ctx.config && ctx.config.dataDir;
+    if (!dir) return '';
+    const file = path.join(dir, 'integrations.json');
+    const obj = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return String((obj && obj[id]) || '').trim();
+  } catch {
+    return ''; // 没配过 / 文件坏了都当没配
+  }
+}
+
 module.exports = {
   name: 'proxies',
   version: '1.0.0',
@@ -46,12 +67,28 @@ module.exports = {
 
   init(ctx) {
     // upstream 支持 ${ENV_VAR} 占位；未配置就跳过该反代，不假装服务存在。
+    //
+    // 但只读环境变量会让「设置 / 集成」里填的地址失效：设置页把书架地址写进
+    // data/integrations.json（字段 id=bookshelf），代理却只认 process.env，
+    // 于是用户在界面填完、点保存、刷新 —— 书架还是 404，报错还让去配环境变量。
+    // 所以这里两级回退：环境变量 → integrations.json（按 config.json 里的
+    // integration 字段对应）。
     let entries = loadEntries().filter(e => {
       const m = String(e.upstream || '').match(/^\$\{([A-Z0-9_]+)\}$/);
       if (!m) return true;
-      const v = process.env[m[1]];
-      if (!v) { console.log(`[proxies] ${e.name} 未配置 ${m[1]}，已跳过`); return false; }
-      e.upstream = v;
+
+      let v = process.env[m[1]];
+      let src = `环境变量 ${m[1]}`;
+      if (!v && e.integration) {
+        v = readIntegration(ctx, e.integration);
+        src = `设置页 integrations.json:${e.integration}`;
+      }
+      if (!v) {
+        console.log(`[proxies] ${e.name} 未配置 ${m[1]}（设置页也未填 ${e.integration || '—'}），已跳过`);
+        return false;
+      }
+      e.upstream = normalizeUpstream(v);
+      console.log(`[proxies] ${e.name} 上游 ${e.upstream}（来自${src}）`);
       return true;
     });
     module.exports._entries = entries; // handleRaw / handleUpgrade / 兜底路由共用

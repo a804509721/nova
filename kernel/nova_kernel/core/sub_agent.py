@@ -345,7 +345,7 @@ class SubAgent:
         await self.event_bus.emit_async("subagent.done", {
             "agent_id": self.agent_id,
             "success": result.success,
-            "iterations": result.iteration,
+            "iterations": result.iterations,
             "elapsed": result.elapsed_seconds,
         })
 
@@ -574,7 +574,7 @@ class SubAgentManager:
             status = "✓" if result.success else "✗"
             parts.append(f"### Task {i}: {status} {result.goal}")
             parts.append(f"- **Model:** {result.model}")
-            parts.append(f"- **Iterations:** {result.iteration}")
+            parts.append(f"- **Iterations:** {result.iterations}")
             parts.append(f"- **Time:** {result.elapsed_seconds:.1f}s")
             parts.append(f"- **Tokens:** {result.input_tokens}↓ / {result.output_tokens}↑")
             if result.error:
