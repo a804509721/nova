@@ -64,14 +64,32 @@ try:
         _MCP_SSE_AVAILABLE = True
     except ImportError:
         _MCP_SSE_AVAILABLE = False
+    # SDK 改过名：streamablehttp_client -> streamable_http_client，
+    # 同时 headers= 参数被 http_client=（传入已配置的 AsyncClient）取代。
+    # 两套都要认：只认旧名会让所有 url 型服务静默退化到 SSE，而现代 MCP 服务
+    # （Cloudflare Workers 上的那类）只提供 streamable HTTP，退化即连不上。
+    _MCP_STREAMABLE_HTTP_AVAILABLE = False
+    _STREAMABLE_HTTP_API = None
     try:
-        from mcp.client.streamable_http import streamablehttp_client
+        from mcp.client.streamable_http import streamable_http_client as _sh_stream_client
+        from mcp.client.streamable_http import create_mcp_http_client as _sh_make_http
+        _STREAMABLE_HTTP_API = "http_client"
         _MCP_STREAMABLE_HTTP_AVAILABLE = True
     except ImportError:
-        _MCP_STREAMABLE_HTTP_AVAILABLE = False
+        try:
+            from mcp.client.streamable_http import streamablehttp_client as _sh_stream_client
+            _sh_make_http = None
+            _STREAMABLE_HTTP_API = "headers"
+            _MCP_STREAMABLE_HTTP_AVAILABLE = True
+        except ImportError:
+            _sh_stream_client = None
+            _sh_make_http = None
 except ImportError:
     _MCP_SSE_AVAILABLE = False
     _MCP_STREAMABLE_HTTP_AVAILABLE = False
+    _STREAMABLE_HTTP_API = None
+    _sh_stream_client = None
+    _sh_make_http = None
 
 # Sentinel for "not loaded"
 _NOT_LOADED = object()
@@ -239,6 +257,7 @@ class MCPServerConnection:
         self._shutdown_event = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._cm = None  # context manager for the transport
+        self._http_client = None  # 自建 AsyncClient 时由本类负责关闭（SDK 不接管）
 
     @property
     def is_connected(self) -> bool:
@@ -371,7 +390,17 @@ class MCPServerConnection:
         )
 
     async def _connect_streamable_http(self) -> None:
-        """Connect using StreamableHTTP transport."""
+        """Connect using StreamableHTTP transport.
+
+        两套 SDK API 的差异：
+          - 新：``streamable_http_client(url, http_client=<配好 headers 的 AsyncClient>)``，
+                返回 ``(read_stream, write_stream)`` 二元组
+          - 旧：``streamablehttp_client(url, headers=...)``，
+                返回 ``(read_stream, write_stream, get_session_id)`` 三元组
+
+        按返回元组实际长度取值，不写死解包数，避免换 SDK 版本时 "too many/not
+        enough values to unpack"。
+        """
         if not _MCP_STREAMABLE_HTTP_AVAILABLE:
             raise ImportError("MCP StreamableHTTP client not available.")
 
@@ -379,10 +408,18 @@ class MCPServerConnection:
         if not url:
             raise ValueError(f"MCP server '{self.name}': 'url' is required for streamable HTTP")
 
-        headers = self.config.get("headers", {})
+        headers = self.config.get("headers") or {}
 
-        self._http_cm = streamablehttp_client(url=url, headers=headers if headers else None)
-        read_stream, write_stream, _ = await self._http_cm.__aenter__()
+        if _STREAMABLE_HTTP_API == "http_client":
+            normalized = {str(k): str(v) for k, v in headers.items()} if headers else None
+            self._http_client = _sh_make_http(headers=normalized) if normalized else None
+            self._http_cm = _sh_stream_client(url=url, http_client=self._http_client)
+        else:
+            self._http_client = None
+            self._http_cm = _sh_stream_client(url=url, headers=headers or None)
+
+        entered = await self._http_cm.__aenter__()
+        read_stream, write_stream = entered[0], entered[1]
 
         self._session_cm = ClientSession(read_stream, write_stream)
         self._session = await self._session_cm.__aenter__()
@@ -568,6 +605,14 @@ class MCPServerConnection:
                 except Exception as e:
                     logger.debug("Error closing %s for '%s': %s", cm_attr, self.name, e)
                 setattr(self, cm_attr, None)
+
+        # transport 不管传入的 AsyncClient 生命周期，得自己关，否则连接池泄漏
+        if self._http_client is not None:
+            try:
+                await self._http_client.aclose()
+            except Exception as e:
+                logger.debug("Error closing http client for '%s': %s", self.name, e)
+            self._http_client = None
 
         self._session = None
         logger.info("MCP server '%s' disconnected", self.name)
