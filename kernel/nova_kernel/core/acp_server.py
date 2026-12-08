@@ -479,7 +479,60 @@ class ACPServer:
             auto_approve=auto_approve,
             workspace=self.workspace,
         )
-        agent = AgentRunLoop(provider, self._tools, event_bus, memory, config)
+        # ── Soul 三件套：经验库 / 反思 / 规则进化 ──────────────────────
+        # 这三样在 AgentRunLoop.__init__ 的签名里都有，但调用点只传了前 5 个
+        # 位置参数，剩下全走默认 None —— 于是 agent_loop 里 `if self.task_reflector`
+        # 恒假、`if self.experience_engine` 恒假、`if self.rules_manager` 恒假。
+        # 结果：296 行反思代码、597 行经验代码、513 行规则进化，一行没跑过；
+        # data/memory.json 一个月都是 2 字节的 []。
+        #
+        # 三者的分工（别让它们互相替代）：
+        #   experience_engine  纯代码记录硬事实（任务/结果/错误/修复/工具/文件），
+        #                      不调模型 → 零成本零延迟，每一轮都记。
+        #   task_reflector     用模型从对话里提炼"下次该注意什么"，有成本，
+        #                      所以只在真出意外时才触发（见 agent_loop 的条件）。
+        #   rules_manager      把提炼结果写成 .md 规则，下次自动加载 → 闭环。
+        #
+        # NOVA_SOUL=0 整体关掉（排查成本/延迟时用）。
+        experience_engine = None
+        task_reflector = None
+        rules_manager = None
+        if os.environ.get("NOVA_SOUL", "1") != "0":
+            try:
+                from nova_kernel.core.experience_engine import ExperienceEngine
+                from nova_kernel.core.rules_manager import RulesManager
+                from nova_kernel.core.task_reflection import TaskReflector
+
+                soul_dir = os.path.join(str(self.workspace), ".nova")
+                os.makedirs(soul_dir, exist_ok=True)
+
+                experience_engine = ExperienceEngine(
+                    os.path.join(soul_dir, "experiences.db")
+                )
+                # db_path 默认 ":memory:"，每次重建就丢光；必须落文件。
+                rules_manager = RulesManager(
+                    provider=provider,
+                    workspace=str(self.workspace),
+                    db_path=os.path.join(soul_dir, "rules.db"),
+                )
+                task_reflector = TaskReflector(
+                    provider=provider,
+                    memory=memory,
+                    event_bus=event_bus,
+                    rules_manager=rules_manager,
+                )
+                logger.info("Soul 已接入（经验/反思/规则进化），库在 %s", soul_dir)
+            except Exception as _e:
+                # Soul 挂了不能拖累主流程：没有记忆照样能对话。
+                logger.warning("Soul 初始化失败，降级为无记忆运行：%s", _e)
+                experience_engine = task_reflector = rules_manager = None
+
+        agent = AgentRunLoop(
+            provider, self._tools, event_bus, memory, config,
+            experience_engine=experience_engine,
+            task_reflector=task_reflector,
+            rules_manager=rules_manager,
+        )
         # 技能注入系统提示（稳定段，利于前缀缓存）。
         # 2026-11-18 起默认注入「索引」而不是全文：7 个技能全文 7653 字符占系统
         # 提示 37%，而单次任务平均只用到 1 个。正文由 load_skill 工具按需拉进对话，

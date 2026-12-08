@@ -415,6 +415,13 @@ class AgentRunLoop:
         # 超窗后是否已经压缩过一轮（每次 run 只尝试一次，避免压缩-重试死循环）
         self._overflow_compacted: bool = False
 
+        # 后台任务持引用。asyncio 官方文档明确要求：create_task 的返回值
+        # 若无人引用，可能在下一个 GC 周期被回收成 "Task was destroyed but
+        # it is pending"。反思就挂在这上面。
+        self._bg_tasks: set = set()
+        self._reflection_timeout: float = 25.0
+        self._healed_this_run: int = 0
+
         # Context compressor
         self._context_compressor: ContextCompressor | None = None
         self._auto_compress_enabled: bool = True
@@ -970,6 +977,14 @@ class AgentRunLoop:
             ev = self._evidence = {"written": set(), "commands": 0, "tools_ok": 0, "tools_err": 0}
         if getattr(result, "is_error", False):
             ev["tools_err"] += 1
+            # 留一份最后一条错误给经验库用。只有"失败了"这个事实没什么用；
+            # "哪个工具、报了什么"才能在下次遇到相似任务时被召回。
+            try:
+                _c = getattr(result, "content", "")
+                if _c:
+                    self._last_tool_error = f"[{name}] {str(_c)[:400]}"
+            except Exception:
+                pass
             return
         ev["tools_ok"] += 1
         args = args or {}
@@ -1067,6 +1082,8 @@ class AgentRunLoop:
         """
         self.iteration = 0
         self._state = AgentState.IDLE
+        # 本轮起始时刻：经验库要记 duration_ms，不然每条经验的耗时都是 0。
+        self._run_started_at = time.time()
         # 本次 run 的工具使用跟踪：纯问答（一次工具都没调）不该被"无工具调用"
         # 看门狗轰炸——那会逼着模型在闲聊场景里硬凑工具调用，并把警告原文
         # 泄漏进对话流。只有"干着干着活突然只动嘴"才值得提醒。
@@ -1089,6 +1106,8 @@ class AgentRunLoop:
         self._evidence: dict[str, Any] = {
             "written": set(), "commands": 0, "tools_ok": 0, "tools_err": 0,
         }
+        # 本轮自愈重试次数（只增不减，run 开始归零）
+        self._healed_this_run = 0
         self._healer.reset_no_tool_call_count()
 
         # Capture original task
@@ -1486,6 +1505,9 @@ class AgentRunLoop:
 
                     if was_recovered:
                         self._healer.record_recovery(f"auto-retry {tc.name}")
+                        # 单独计数：全局 healer 是单例、跨 run 累加，不能直接比。
+                        # 这个数只服务"本轮有没有踩过坑又爬出来"的判断。
+                        self._healed_this_run += 1
                         logger.info("Tool %s recovered after healing", tc.name)
 
                 except Exception as e:
@@ -1598,77 +1620,185 @@ class AgentRunLoop:
             "verdict": verdict,
         })
 
-        # === SOUL: Task reflection and experience sedimentation ===
-        reflection = None
-        if self.task_reflector and len(self.messages) >= 4:  # Lowered from 6 to 4
-            try:
-                task_summary = user_input[:200]
-                reflection = await self.task_reflector.reflect(
-                    messages=self.messages,
-                    task_summary=task_summary,
-                )
-                if reflection.has_insights:
-                    logger.info(
-                        "Task reflection: %d patterns, %d pitfalls, %d knowledge",
-                        len(reflection.patterns), len(reflection.pitfalls), len(reflection.knowledge),
-                    )
-                    
-                    # Evolve rules from reflection (the real learning loop)
-                    if self.rules_manager:
-                        try:
-                            await self.rules_manager.evolve_from_reflection(
-                                patterns=reflection.patterns,
-                                pitfalls=reflection.pitfalls,
-                                knowledge=reflection.knowledge,
-                                tags=reflection.tags,
-                            )
-                            logger.info("Rules evolved from reflection")
-                        except Exception as e:
-                            logger.warning("Rule evolution failed: %s", e)
-            except Exception as e:
-                logger.warning("Task reflection failed: %s", e)
+        # final_content 是 while 循环里才赋值的；走到这里循环可能一次都没执行过，
+        # 直接引用会 UnboundLocalError。兜一层，拿不到就当空串。
+        final_content = locals().get("final_content", "") or ""
 
-        # === SOUL: Record experience ===
+        # === SOUL: 经验沉淀（先记硬事实，再决定要不要花模型钱去反思） ===
+        # 顺序有讲究：经验是纯代码写库，零成本零延迟，每轮都该记；
+        # 反思要再调一次模型，只在真出意外时才做（见 _should_reflect）。
+        should_reflect, reflect_reason = self._should_reflect(verdict)
+        exp_id = ""
         if self.experience_engine:
             try:
-                outcome = "success" if self._consecutive_errors == 0 else "failure"
-                
-                # Check if we have a similar experience to reinforce
-                similar = self.experience_engine.retrieve_similar(user_input, limit=1)
-                if similar and similar[0].similarity > 0.2:
-                    # Reinforce existing experience (true learning loop)
-                    exp_id = similar[0].id
-                    self.experience_engine.update_weight(exp_id, outcome)
-                    logger.info("Reinforced experience %s (sim=%.2f), new weight=%.2f",
-                               exp_id, similar[0].similarity, similar[0].weight)
-                else:
-                    # Create new experience
-                    exp_id = self.experience_engine.record(
-                        task_summary=user_input[:200],
-                        outcome=outcome,
-                        approach=final_content[:500] if final_content else "",
-                        tools_used=[tc.name for tc in self.messages if hasattr(tc, 'name')],
-                        duration_ms=0,
-                        model_used=self.config.model,
-                        tokens_used=self.usage.total_tokens,
-                    )
-                    logger.info("Created new experience %s", exp_id)
-                
-                # If we had reflection, update experience with insights
-                if reflection and hasattr(reflection, 'has_insights') and reflection.has_insights:
-                    # Store reflection insights as tags
-                    insight_tags = []
-                    if reflection.patterns:
-                        insight_tags.extend([f"pattern:{p[:50]}" for p in reflection.patterns[:3]])
-                    if reflection.pitfalls:
-                        insight_tags.extend([f"pitfall:{p[:50]}" for p in reflection.pitfalls[:3]])
-                    
-                    logger.info("Experience %s recorded with %d insights, weight updated to %.2f",
-                               exp_id, len(insight_tags), 
-                               self.experience_engine.get_stats().get('total_experiences', 0))
-                
+                exp_id = self._record_experience(user_input, verdict, final_content)
+            except Exception as e:  # 记经验失败绝不能影响对话收尾
+                logger.warning("经验记录失败（不影响对话）：%s", e)
+
+        if should_reflect and self.task_reflector:
+            self._schedule_reflection(user_input, exp_id, reflect_reason)
+
+    # ------------------------------------------------------------------
+    # Soul: 经验沉淀与反思
+    # ------------------------------------------------------------------
+
+    def _should_reflect(self, verdict: dict) -> tuple[bool, str]:
+        """这一轮值不值得再花一次模型调用去反思。
+
+        原来的门槛是 ``len(messages) >= 4``，几乎每轮对话都命中：
+        每轮多烧一次 1024 tokens，产出的大概率是"要仔细检查文件""先验证再交付"
+        这类套话；写进记忆后稀释了真正有用的条目 —— 有记忆反而比没记忆更笨。
+
+        只在"真出过意外"时反思，因为意外里才有可迁移的因果：
+          - verdict 为 incomplete / claimed：动手了没成，或说做了但内核没看到证据
+          - 本轮有工具调用失败
+          - 本轮工具被自愈重试过（踩了坑又爬出来，坑本身值得记）
+          - 模型请求连续失败过
+        """
+        v = (verdict or {}).get("verdict", "")
+        if v in ("incomplete", "claimed"):
+            return True, v
+
+        ev = getattr(self, "_evidence", None) or {}
+        if int(ev.get("tools_err") or 0) > 0:
+            return True, "tool_error"
+
+        if getattr(self, "_healed_this_run", 0) > 0:
+            return True, "self_healed"
+
+        if self._consecutive_errors > 0:
+            return True, "model_retry"
+
+        return False, ""
+
+    def _record_experience(
+        self, user_input: str, verdict: dict, final_content: str
+    ) -> str:
+        """把这一轮落成一条经验（纯代码，不调模型）。
+
+        outcome 不能只看 ``_consecutive_errors``：那只能反映"模型请求"失败，
+        反映不了工具全挂、或模型嘴上说做完了但其实什么都没动。用 verdict 映射：
+          verified   → success（内核真看到了写入/命令）
+          incomplete → 有失败：tools_ok=0 时算 failure，否则 partial
+          claimed    → partial（说做了，但没证据）
+          chat       → success（纯聊天不值得记失败）
+        """
+        engine = self.experience_engine
+        v = (verdict or {}).get("verdict", "")
+        ev = getattr(self, "_evidence", None) or {}
+        tools_ok = int(ev.get("tools_ok") or 0)
+        tools_err = int(ev.get("tools_err") or 0)
+
+        if v == "incomplete":
+            outcome = "failure" if tools_ok == 0 else "partial"
+        elif v == "claimed":
+            outcome = "partial"
+        else:
+            outcome = "success"
+
+        # 工具名从本轮的 assistant 消息里取。原来写成
+        #   [tc.name for tc in self.messages if hasattr(tc, 'name')]
+        # —— messages 里是 Message 对象，没有 name 属性，永远得到空列表。
+        used_tools: list[str] = []
+        for m in self.messages:
+            for tc in (getattr(m, "tool_calls", None) or []):
+                name = getattr(tc, "name", "")
+                if name and name not in used_tools:
+                    used_tools.append(name)
+
+        written = list(ev.get("written") or [])
+        error_msg = str(getattr(self, "_last_tool_error", "") or "")[:500]
+
+        # 相似任务已有记录 → 加权而不是再存一条。
+        # 这是"越用越准"的关键：同一个坑踩五次，权重涨五次，而不是存五条一样的。
+        try:
+            similar = engine.retrieve_similar(user_input, limit=1)
+            if similar and similar[0].similarity > 0.55 and similar[0].outcome == outcome:
+                engine.update_weight(similar[0].id, outcome)
+                logger.info(
+                    "经验加权 %s（相似度 %.2f，outcome=%s）",
+                    similar[0].id, similar[0].similarity, outcome,
+                )
+                return similar[0].id
+        except Exception as e:
+            logger.debug("相似经验检索失败，直接新建：%s", e)
+
+        duration_ms = 0.0
+        try:
+            elapsed = time.time() - self._run_started_at
+            # 只接受 0 到 24 小时之间。超出说明 _run_started_at 没初始化（比如
+            # 单测里造的对象）或者系统时钟跳了，记成 1.7e12 毫秒没有任何意义。
+            if 0 <= elapsed <= 86400:
+                duration_ms = elapsed * 1000.0
+        except Exception:
+            duration_ms = 0.0
+
+        return engine.record(
+            task_summary=user_input[:200],
+            outcome=outcome,
+            approach=(final_content or "")[:500],
+            error_message=error_msg,
+            fix_applied="",
+            tools_used=used_tools,
+            files_involved=written[:20],
+            duration_ms=duration_ms,
+            model_used=self.config.model,
+            tokens_used=self.usage.total_tokens,
+            tags=[v] if v else [],
+        )
+
+    def _schedule_reflection(self, user_input: str, exp_id: str, reason: str) -> None:
+        """把反思丢到后台跑，不等它。
+
+        不能 ``await``：``chat/streamDone`` 是在 ``agent.run()`` 返回之后才发的
+        （acp_server.py 里 `async for chunk in agent.run(...)` 之后），
+        反思如果再等一次模型（3~8 秒），用户就会看到"字都出完了还在转圈"。
+        """
+        # 快照消息列表：后台任务跑的时候 self.messages 可能已经被下一轮改了。
+        snapshot = list(self.messages)
+        manager = getattr(self, "rules_manager", None)
+        reflector = self.task_reflector
+
+        async def _run() -> None:
+            try:
+                reflection = await asyncio.wait_for(
+                    reflector.reflect(messages=snapshot, task_summary=user_input[:200]),
+                    timeout=self._reflection_timeout,
+                )
+            except asyncio.TimeoutError:
+                logger.info("反思超时（>%.0fs），跳过本轮", self._reflection_timeout)
+                return
             except Exception as e:
-                logger.warning("Experience recording failed: %s", e)
+                logger.warning("反思失败：%s", e)
+                return
+
+            if not reflection or not reflection.has_insights:
+                logger.debug("反思无有效产出（原因=%s），不写记忆", reason)
+                return
+
+            logger.info(
+                "反思产出（%s）：%d 条模式 / %d 条坑 / %d 条知识",
+                reason,
+                len(reflection.patterns), len(reflection.pitfalls),
+                len(reflection.knowledge),
+            )
+            if manager:
+                try:
+                    await manager.evolve_from_reflection(
+                        patterns=reflection.patterns,
+                        pitfalls=reflection.pitfalls,
+                        knowledge=reflection.knowledge,
+                        tags=list(reflection.tags or []) + ([reason] if reason else []),
+                    )
+                except Exception as e:
+                    logger.warning("规则进化失败：%s", e)
+
+        try:
+            task = asyncio.create_task(_run())
+            self._bg_tasks.add(task)
+            task.add_done_callback(self._bg_tasks.discard)
+        except RuntimeError:
+            logger.debug("当前没有运行中的事件循环，跳过反思")
 
     # ------------------------------------------------------------------
     # Context Compression
