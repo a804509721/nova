@@ -1,7 +1,12 @@
 """Task anchor (step 2/4) acceptance tests.
 
-Anchor must land at a FIXED byte position in the context tier (right after the
-stable zone), never pollute stable, and never break "volatile is tail-only".
+Anchor must land at a FIXED byte position in the **tail** tier, never pollute
+stable, and never break "volatile is tail-only".
+
+注意它为什么不在 context：锚点每轮都带着"当前提问前 300 字"和轮次号，
+写进 system/context 就等于每轮把前缀缓存打掉（实测白读 9000 token、
+2.3~3.2 秒）。0a3bea9 把它挪到了 tail，测试当时没跟着改，于是一直红着。
+
 Drift detection is conservative: no false alarms on follow-ups with verbs.
 """
 from __future__ import annotations
@@ -31,24 +36,27 @@ class TestTaskAnchor(unittest.TestCase):
         cfg = AgentConfig(workspace=self._tmp)
         return PromptBuilder(MemoryManager(self._tmp), cfg)
 
-    def test_anchor_lands_in_context_at_fixed_position(self):
+    def test_anchor_lands_in_tail_at_fixed_position(self):
         b = self._builder()
         before = b.build_parts(tools=[])
         b.set_task_anchor("重构 harness 意图门", 42)
         after = b.build_parts(tools=[])
         self.assertEqual(before["stable"], after["stable"], "anchor must NOT touch stable")
-        self.assertIn("=== CURRENT TASK (turn 42, pinned) ===", after["context"])
-        self.assertIn("重构 harness 意图门", after["context"])
-        self.assertIn("=== END CURRENT TASK ===", after["context"])
-        # Fixed position: anchor block is the FIRST thing in context.
-        self.assertTrue(after["context"].startswith("=== CURRENT TASK"),
-                        "anchor must be first in context tier (fixed byte position)")
+        self.assertEqual(before["context"], after["context"], "anchor must NOT touch context")
+        self.assertIn("=== CURRENT TASK (turn 42, pinned) ===", after["tail"])
+        self.assertIn("重构 harness 意图门", after["tail"])
+        self.assertIn("=== END CURRENT TASK ===", after["tail"])
+        # Fixed position: anchor block is the FIRST thing in the tail tier.
+        self.assertTrue(after["tail"].startswith("=== CURRENT TASK"),
+                        "anchor must be first in tail tier (fixed byte position)")
 
     def test_anchor_clear_removes_block(self):
         b = self._builder()
         b.set_task_anchor("某任务", 1)
         b.set_task_anchor("")
-        self.assertNotIn("CURRENT TASK", b.build_parts(tools=[])["context"])
+        parts = b.build_parts(tools=[])
+        self.assertNotIn("CURRENT TASK", parts["tail"])
+        self.assertNotIn("CURRENT TASK", parts["context"])
 
     def test_volatile_still_tail_with_anchor_set(self):
         b = self._builder()

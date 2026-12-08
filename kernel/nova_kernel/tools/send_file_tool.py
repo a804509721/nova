@@ -48,6 +48,8 @@ class SendFileTool(Tool):
             "或者你刚生成/改好的产物需要交付时。"
             "path 用工作区相对路径（如 pages/x.html）或绝对路径；caption 是随附件的一句话说明。"
             "inline=true 让浏览器直接预览（html/pdf/图片），默认 false 走下载。"
+            "视频（mp4/webm/mov/ogv/m4v）不必传 inline：界面会直接渲染成带控制条的播放器，"
+            "不存在『要刷新才出现』这回事，也不要在正文里另贴一遍路径让用户点。"
             "注意：只是提到某个文件路径时不要调用本工具。"
         )
 

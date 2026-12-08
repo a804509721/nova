@@ -283,16 +283,32 @@ async function renderChangesCard(at){
   };
 }
 
-/* agent 回复里提到本地视频/图片文件名时，自动在对话里附加可看/可播放的媒体 */
+/* agent 回复里提到本地视频/图片文件名时，自动在对话里附加可看/可播放的媒体。
+   两个历史坑，都在这函数里：
+   1) 以前 append 到 `.at`（markdown 正文容器）。流式每来一个 token 都执行
+      `el.innerHTML = html`，收尾的 renderMarkdown 再来一次 —— 探测回来刚挂上的
+      <video> 当场被冲掉。用户看到的就是「只有一行路径，刷新后才冒出播放器」
+      （模型自己都学会了写「刷新后会出现播放器」来绕）。现在挂到 `.msg`，
+      renderMarkdown 只重写 `.at` 的 innerHTML，动不到这里。
+   2) 视频/图片分支里写的是 return，只认第一个候选。改成 continue，一条回复里
+      提到多个产物时全都挂上（上限 MAX_MEDIA，防一条消息堆出十几个播放器）。 */
+const _MEDIA_MAX = 4;
+const _mediaMounted = new WeakMap();   // host -> Set(src)，同一容器内不重复挂
 async function embedAgentMedia(at, text, meta){
   if(!at||!text)return;
+  // 挂在 .at 外面：正文容器会被反复重写，附属媒体不能跟它一起陪葬
+  const host = at.parentElement || at;
   const re=/(?:[^\s'\"`：:，。！？、；（）【】\/\\]+[\/\\])?([^\s'\"`：:，。！？、；（）【】\/\\]{1,120})\.(mp4|webm|mov|ogg|ogv|m4v|png|jpe?g|gif|webp)/gi;
   const cands=[];let m;
   while((m=re.exec(text))){ const full=(m[0]||'').trim(); if(full) cands.push(full); if(m[1]){ const baseOnly=m[1]+'.'+m[2]; if(baseOnly!==full) cands.push(baseOnly); } }
   if(!cands.length)return;
+  let mounted=_mediaMounted.get(host);
+  if(!mounted){ mounted=new Set(); _mediaMounted.set(host, mounted); }
+  const tok=(window.NOVA_TOKEN?'&token='+encodeURIComponent(window.NOVA_TOKEN):'');
   for(const base of cands){
+    if(mounted.size>=_MEDIA_MAX) break;
+    if(mounted.has(base)) continue;
     try{
-      const tok=(window.NOVA_TOKEN?'&token='+encodeURIComponent(window.NOVA_TOKEN):'');
       const src='/api/raw?path='+encodeURIComponent(base)+tok;
       const r=await fetch(src);
       if(!r.ok)continue;
@@ -300,12 +316,12 @@ async function embedAgentMedia(at, text, meta){
       if(ct.startsWith('video/')){
         const v=document.createElement('video');
         v.className='msgvideo';v.controls=true;v.preload='metadata';v.playsInline=true;
-        v.src=src;at.appendChild(v);scroll();return;
+        v.src=src;host.appendChild(v);mounted.add(base);scroll();
       } else if(ct.startsWith('image/')){
         const im=document.createElement('img');
         im.className='uimg';im.src=src;im.loading='lazy';im.alt='';im.style.cursor='zoom-in';
         im.onclick=(ev)=>{ev.stopPropagation();zoomMedia(src);};
-        at.appendChild(im);scroll();return;
+        host.appendChild(im);mounted.add(base);scroll();
       }
     }catch(e){}
   }
@@ -335,7 +351,9 @@ function _isVideoHref(href){
   if (!h) return false;
   if (/\.(mp4|webm|ogg|mov|m4v)([?#].*)?$/i.test(h)) return true;
   const RE = /\.(mp4|webm|ogg|mov|m4v)$/i;
-  if (/\/api\/files\/preview\b/i.test(h)) {
+  // preview 和 download 两条文件链都要认：路径都藏在参数里，结尾是 &sig= 或 &token=，
+  // 只按结尾判断会漏 —— 表现就是「模型给了视频链接，聊天里却只有一行字」。
+  if (/\/api\/files\/(preview|download)\b/i.test(h)) {
     try {
       const u = new URL(h, location.origin);
       const p = u.searchParams.get('p') || u.searchParams.get('path') || '';
@@ -352,6 +370,36 @@ function _isVideoHref(href){
     }
   }
   return false;
+}
+
+/* 视频要放进 <video> 就必须是 inline 响应：inline=0 时服务端回
+   Content-Disposition: attachment，浏览器一律当下载处理，播放器是个黑框点不动。
+   模型或旧链接给的 &inline=0 在这里就地改掉。 */
+function _forceInline(href){
+  const h = String(href || '');
+  if (!/\/api\/files\/(preview|download)\b/i.test(h)) return h;
+  if (!/[?&]inline=0(?:&|$)/i.test(h)) return h;
+  return h.replace(/([?&])inline=0(?=&|$)/i, '$1inline=1');
+}
+
+/* 把正文里的视频链接换成原生播放器。
+   只给 renderMarkdown（收尾 / 历史回放 / 切会话回来）用，流式 paintStream 不调：
+   流式期间每来一个 token 都会 innerHTML=html 重建一次，此时插 <video> 会被反复
+   销毁重挂，正在播的片子直接被打断。流式那段交给 embedAgentMedia 兜。
+   只处理 <a>：裸路径（`media/x.mp4` 写在反引号里）不会被 marked 变成链接，
+   那是 embedAgentMedia 的活儿，别在这里硬猜。 */
+function upgradeVideoLinks(root){
+  if(!root||!root.querySelectorAll) return 0;
+  let n=0;
+  root.querySelectorAll('a').forEach(a=>{
+    const href=(a.getAttribute('href')||'').trim();
+    if(!_isVideoHref(href)) return;
+    const v=document.createElement('video');
+    v.controls=true; v.preload='metadata'; v.playsInline=true;
+    v.src=_forceInline(href); v.className='msgvideo';
+    a.replaceWith(v); n++;
+  });
+  return n;
 }
 
 /* 点击图片/视频放大查看 */
@@ -466,9 +514,13 @@ export function addAttachment(tc) {
   const name = String(a.name || raw.split(/[\\/]/).pop() || '文件');
   const caption = String(a.caption || '');
   const inline = !!a.inline;
+  // 视频必须走 inline：inline=0 时服务端回 Content-Disposition: attachment，
+  // 浏览器拿到 <video> 的响应会直接拒绝播放（当成下载处理），
+  // 表现就是「播放器是个黑框，点了没反应」或「又变成下载了」。
+  const _isVid = /\.(mp4|webm|mov|ogv|m4v)$/i.test(name);
   // /api/* 要过令牌门禁，而 <a href> 带不了请求头 —— 只能走 ?token=（服务端 requestToken 认这个）
   const _tok = (typeof window !== 'undefined' && window.NOVA_TOKEN) ? window.NOVA_TOKEN : '';
-  const href = '/api/files/download?path=' + encodeURIComponent(raw) + '&inline=' + (inline ? 1 : 0)
+  const href = '/api/files/download?path=' + encodeURIComponent(raw) + '&inline=' + ((inline || _isVid) ? 1 : 0)
     + (_tok ? '&token=' + encodeURIComponent(_tok) : '');
 
   let box = (tc.id && _attNodes.get(tc.id)) || null;
@@ -476,20 +528,38 @@ export function addAttachment(tc) {
   box = document.createElement('div');
   box.className = 'msg att';
   const k = _attKind(name);
-  box.innerHTML =
-    '<div class="att-card">' +
-      '<div class="att-ico ' + k.cls + '">' + k.label + '</div>' +
-      '<div class="att-meta"><div class="att-name"></div>' +
-        '<div class="att-sub">' + (inline ? '点击预览' : '点击下载') + '</div></div>' +
-      '<a class="att-dl" target="_blank" rel="noopener">' + (inline ? '预览' : '下载') + '</a>' +
-    '</div>' +
-    (caption ? '<div class="att-cap"></div>' : '');
+  // 视频别画成「文件卡片，点一下才预览」——用户看到的就是「你把它当文件发我了」。
+  // 直接给带控制条的播放器，文件名和大小跟在下面一行。
+  if (_isVid) {
+    box.innerHTML =
+      '<video class="msgvideo" controls preload="metadata" playsinline '
+        + 'style="max-width:100%;max-height:70vh;border-radius:10px"></video>'
+      + '<div style="display:flex;gap:8px;align-items:center;margin-top:6px;font-size:12px;opacity:.8">'
+        + '<span class="att-name" style="font-weight:600"></span>'
+        + '<a class="att-dl" target="_blank" rel="noopener" '
+          + 'style="opacity:.75;text-decoration:underline">打开原文件</a>'
+        + '<span class="att-sub"></span>'
+      + '</div>'
+      + (caption ? '<div class="att-cap"></div>' : '');
+    const vEl = box.querySelector('video');
+    vEl.src = href;
+    box.querySelector('.att-dl').href = href;
+  } else {
+    box.innerHTML =
+      '<div class="att-card">' +
+        '<div class="att-ico ' + k.cls + '">' + k.label + '</div>' +
+        '<div class="att-meta"><div class="att-name"></div>' +
+          '<div class="att-sub">' + (inline ? '点击预览' : '点击下载') + '</div></div>' +
+        '<a class="att-dl" target="_blank" rel="noopener">' + (inline ? '预览' : '下载') + '</a>' +
+      '</div>' +
+      (caption ? '<div class="att-cap"></div>' : '');
+    const link = box.querySelector('.att-dl');
+    link.href = href;
+    if (!inline) link.setAttribute('download', name);
+  }
   const nameEl = box.querySelector('.att-name');
   nameEl.textContent = name;
   nameEl.title = raw;
-  const link = box.querySelector('.att-dl');
-  link.href = href;
-  if (!inline) link.setAttribute('download', name);
   if (caption) box.querySelector('.att-cap').textContent = caption;
   els.msgs.appendChild(box);
   scroll();
@@ -502,7 +572,7 @@ export function addAttachment(tc) {
     .then((info) => {
       if (!info || !info.ok) return;
       const sub = box.querySelector('.att-sub');
-      if (sub) sub.textContent = _attSize(info.size) + (inline ? ' · 点击预览' : ' · 点击下载');
+      if (sub) sub.textContent = _attSize(info.size) + (_isVid ? '' : (inline ? ' · 点击预览' : ' · 点击下载'));
     })
     .catch(() => {});
   return true;
@@ -1315,14 +1385,7 @@ export function renderMarkdown(el, srcOpt){
   el.innerHTML = html;
   enhanceMdDom(el, alreadyPainted);   // ```svg 围栏 → 真图（必须在 hljs 之前，替换掉就不再是 code）
   // 视频链接 → 原生播放器（mp4/webm/ogg/mov，含签名预览链 ?p=xxx.mp4&sig=..）
-  el.querySelectorAll("a").forEach(a => {
-    const href = (a.getAttribute("href") || "").trim();
-    if (_isVideoHref(href)) {
-      const v = document.createElement("video");
-      v.controls = true; v.preload = "metadata"; v.src = href; v.className = "msgvideo";
-      a.replaceWith(v);
-    }
-  });
+  upgradeVideoLinks(el);
   // 图片点击放大
   el.querySelectorAll("img").forEach(im => {
     const src = im.getAttribute("src") || "";

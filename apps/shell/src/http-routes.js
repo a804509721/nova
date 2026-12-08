@@ -33,13 +33,44 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       process.cwd(),
     ].filter(Boolean).map((p) => path.resolve(p));
   }
+  /* 相对路径要「每个根都试一遍，谁存在用谁」。
+     这里曾经只有一个基准：/api/raw 按工作区（<repo>/workspace）解析，
+     /api/files/download 按仓库根（<repo>）解析 —— 于是同一个 `media/x.mp4`
+     一条能读到、另一条 404，表现就是 send_file 的卡片画出来了、点开却打不开。
+     两个基准都是对的：模型嘴里的 `pages/x.html` 相对仓库根，
+     而它口中的 `media/x.mp4` 往往相对工作区。存在性判断才是可靠的裁判。 */
   function resolveAllowedFile(raw) {
     if (!raw) return '';
     const roots = fileRoots();
-    const cand = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(roots[0] || process.cwd(), raw);
-    if (!roots.some((r) => cand === r || cand.startsWith(r + path.sep))) return '';
-    try { if (!fs.statSync(cand).isFile()) return ''; } catch { return ''; }
-    return cand;
+    const inside = (p) => roots.some((r) => p === r || p.startsWith(r + path.sep));
+    const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+    if (path.isAbsolute(raw)) {
+      const a = path.resolve(raw);
+      return inside(a) && isFile(a) ? a : '';
+    }
+    let fallback = '';
+    for (const r of roots) {
+      const a = path.resolve(r, raw);
+      if (!inside(a)) continue;
+      if (isFile(a)) return a;
+      if (!fallback) fallback = a;   // 记下第一个合法候选，用于区分 403 和 404
+    }
+    return fallback && isFile(fallback) ? fallback : '';
+  }
+  /* 区分「越界」和「不存在」：越界要 403，找不到要 404。
+     resolveAllowedFile 一律返回 ''，直接把两者都报成 403 会让「文件没了」
+     看起来像「没权限」，排查时南辕北辙。 */
+  function resolveAllowedFileWhy(raw) {
+    const abs = resolveAllowedFile(raw);
+    if (abs) return { abs };
+    if (!raw) return { error: '缺少 path 参数' };
+    const roots = fileRoots();
+    const inside = (p) => roots.some((r) => p === r || p.startsWith(r + path.sep));
+    if (path.isAbsolute(raw)) {
+      return { error: inside(path.resolve(raw)) ? '文件不存在' : '路径不在允许范围内' };
+    }
+    const anyInside = roots.some((r) => inside(path.resolve(r, raw)));
+    return { error: anyInside ? '文件不存在' : '路径不在允许范围内' };
   }
   function previewSig(abs, exp) {
     return crypto.createHmac('sha256', String(config.authToken || 'nova'))
@@ -54,6 +85,50 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
     '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
     '.pdf': 'application/pdf', '.mp4': 'video/mp4',
   };
+
+  /* 带 Range 的文件流 —— 视频能不能播、能不能拖进度条全靠它。
+     以前这几处文件路由（/api/raw、/api/files/preview、/api/files/download、/uploads/）
+     全是 createReadStream 从头灌到尾：不回 Accept-Ranges、也不认 Range 头。
+     Chrome 上表现是进度条拖不动、seek 后一直转圈；Safari 直接拒绝播放。
+     同一个文件「有时候刷新一下就好了」多半就是这个 —— 重开请求时整段重新下，
+     恰好从头顺序读到尾，看起来就正常了。 */
+  function sendFileRange(req, res, abs, opts) {
+    const options = opts || {};
+    let st;
+    try { st = fs.statSync(abs); } catch { if (!res.headersSent) res.writeHead(404); res.end('not found'); return; }
+    if (!st.isFile()) { res.writeHead(400); res.end('not a file'); return; }
+    const size = st.size;
+    const base = Object.assign({
+      'Content-Type': options.mime || 'application/octet-stream',
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'no-store',
+    }, options.headers || {});
+    const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || '').trim());
+    if (m && (m[1] || m[2])) {
+      let start = m[1] === '' ? null : Number(m[1]);
+      let end = m[2] === '' ? null : Number(m[2]);
+      if (start === null) { start = Math.max(0, size - end); end = size - 1; }   // bytes=-500
+      else if (end === null || end >= size) end = size - 1;
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start >= size || start > end) {
+        res.writeHead(416, { 'Content-Range': 'bytes */' + size, 'Accept-Ranges': 'bytes' });
+        res.end();
+        return;
+      }
+      res.writeHead(206, Object.assign({}, base, {
+        'Content-Range': 'bytes ' + start + '-' + end + '/' + size,
+        'Content-Length': end - start + 1,
+      }));
+      const rs = fs.createReadStream(abs, { start, end });
+      rs.on('error', () => { try { res.destroy(); } catch {} });
+      rs.pipe(res);
+      return;
+    }
+    res.writeHead(200, Object.assign({}, base, { 'Content-Length': size }));
+    const rs = fs.createReadStream(abs);
+    rs.on('error', () => { try { res.destroy(); } catch {} });
+    rs.pipe(res);
+  }
+
   // 首次启动引导：新用户没有 models.json，需要一个不拦路的入口把模型/称呼配上
   const onboarding = createOnboarding({ config, models, llm, saveIdentity, osHomedir: () => os.homedir(), currentProjectRoot });
   // Webhook 入口：外部系统推消息进会话（自带令牌，见 hooks.js 注释）
@@ -347,14 +422,10 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       const cand = resolveAllowedFile(abs);
       if (!cand) { res.writeHead(404); res.end('not found'); return; }
       const ext = path.extname(cand).toLowerCase();
-      res.writeHead(200, {
-        'Content-Type': PREVIEW_MIME[ext] || 'application/octet-stream',
-        'Cache-Control': 'no-store',
-        'X-Content-Type-Options': 'nosniff',
+      sendFileRange(req, res, cand, {
+        mime: PREVIEW_MIME[ext] || 'application/octet-stream',
+        headers: { 'X-Content-Type-Options': 'nosniff' },
       });
-      const rs = fs.createReadStream(cand);
-      rs.on('error', () => { try { res.destroy(); } catch {} });
-      rs.pipe(res);
       return;
     }
 
@@ -1193,11 +1264,7 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       if (st.isDirectory()) { json(res, 400, { error: '是目录' }); return; }
       const ext = path.extname(abs).toLowerCase();
       const types = { '.mp4': 'video/mp4', '.webm': 'video/webm', '.ogg': 'video/ogg', '.ogv': 'video/ogg', '.mov': 'video/quicktime', '.m4v': 'video/mp4', '.gif': 'image/gif', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.pdf': 'application/pdf', '.mp3': 'audio/mpeg', '.wav': 'audio/wav' };
-      try {
-        const buf = fs.readFileSync(abs);
-        res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream', 'Content-Length': buf.length, 'Cache-Control': 'no-store' });
-        res.end(buf);
-      } catch (e) { json(res, 500, { error: '读取失败: ' + e.message }); }
+      sendFileRange(req, res, abs, { mime: types[ext] || 'application/octet-stream' });
       return;
     }
 
@@ -1415,21 +1482,16 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
     if ((urlPath === '/api/files/info' || urlPath === '/api/files/download') && method === 'GET') {
       const qf = qp(req.url);
       const raw = String(qf.path || '').trim();
-      // 根列表必须同时包含「仓库根」和「config 里的工作区」：
-      // 实测 config.defaultProject = <repo>/workspace，而 shell 的 cwd 与 NOVA_WORKSPACE
-      // 都是 <repo> 本身 —— 只认 config 的话，pages/x.html 会被解析到 workspace/pages/x.html
-      // 而 404，绝对路径又会被判越界。两个根都放进来才自洽。
-      const roots = [
-        process.env.NOVA_WORKSPACE,
-        path.resolve(__dirname, '../../..'),
-        config.defaultProject,
-        config.dataDir,
-        process.cwd(),
-      ].filter(Boolean).map((p) => path.resolve(p));
-      const base = roots[0] || process.cwd();
-      const cand = raw ? (path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(base, raw)) : '';
-      const allowed = !!cand && roots.some((r) => cand === r || cand.startsWith(r + path.sep));
-      if (!allowed) { json(res, 403, { ok: false, error: '路径不在允许范围内' }); return; }
+      // 这里以前自己又维护了一份 roots 列表，和 fileRoots() 各走各的 ——
+      // 两套解析基准不同，同一个相对路径在 /api/raw 能读、在这里 404。
+      // 现在统一交给 resolveAllowedFileWhy：多根顺序探测 + 分清 403/404。
+      const r0 = resolveAllowedFileWhy(raw);
+      if (r0.error) {
+        const code = r0.error === '路径不在允许范围内' ? 403 : (r0.error === '文件不存在' ? 404 : 400);
+        json(res, code, { ok: false, error: r0.error });
+        return;
+      }
+      const cand = r0.abs;
       fs.stat(cand, (err, st) => {
         if (err || !st || !st.isFile()) { json(res, 404, { ok: false, error: '文件不存在' }); return; }
         const name = path.basename(cand);
@@ -1455,15 +1517,7 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
         const disp = (inline ? 'inline' : 'attachment')
           + "; filename*=UTF-8''" + encodeURIComponent(name)
           + '; filename="' + ascii + '"';
-        res.writeHead(200, {
-          'Content-Type': mime,
-          'Content-Length': st.size,
-          'Content-Disposition': disp,
-          'Cache-Control': 'no-store',
-        });
-        const rs = fs.createReadStream(cand);
-        rs.on('error', () => { try { res.destroy(); } catch {} });
-        rs.pipe(res);
+        sendFileRange(req, res, cand, { mime, headers: { 'Content-Disposition': disp } });
       });
       return;
     }
@@ -1494,13 +1548,10 @@ module.exports = function createHttpRoutes({ config, store, storeV2, models, ski
       const upDir = path.join(config.dataDir, 'uploads');
       const filePath = path.join(upDir, fname);
       if (!filePath.startsWith(upDir)) { res.writeHead(403); res.end('Forbidden'); return; }
-      fs.readFile(filePath, (err, data) => {
-        if (err) { res.writeHead(404); res.end('Not Found'); return; }
-        const ext = path.extname(fname).toLowerCase();
-        const types = { '.mp4': 'video/mp4', '.webm': 'video/webm', '.ogg': 'video/ogg', '.ogv': 'video/ogg', '.mov': 'video/quicktime', '.m4v': 'video/mp4', '.gif': 'image/gif', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.pdf': 'application/pdf', '.mp3': 'audio/mpeg' };
-        res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream' });
-        res.end(data);
-      });
+      const ext = path.extname(fname).toLowerCase();
+      const types = { '.mp4': 'video/mp4', '.webm': 'video/webm', '.ogg': 'video/ogg', '.ogv': 'video/ogg', '.mov': 'video/quicktime', '.m4v': 'video/mp4', '.gif': 'image/gif', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.pdf': 'application/pdf', '.mp3': 'audio/mpeg' };
+      // 走 Range：readFile 整读会让播放器拖不动进度条，大视频还白占一次内存
+      sendFileRange(req, res, filePath, { mime: types[ext] || 'application/octet-stream' });
       return;
     }
 
