@@ -1,0 +1,174 @@
+{
+  "kinds": {
+    "code": {
+      "name": "源码踩坑",
+      "perWeek": 2
+    },
+    "model": {
+      "name": "模型动态",
+      "perWeek": 2
+    },
+    "news": {
+      "name": "科技要闻",
+      "perWeek": 1
+    },
+    "wb": {
+      "name": "WorkBuddy 实战",
+      "perWeek": 2
+    }
+  },
+  "_note": "每周配比 2+2+1+2=7。source/source2 均为实测可抓的RSS(2026-12-09验证)，抓到列表页后由模型挑条目并打开抓取正文；query 仅作兜底。",
+  "topics": [
+    {
+      "id": "crash-guard",
+      "kind": "code",
+      "title": "我给自托管 Agent 做崩溃自愈，踩了三个坑",
+      "file": "apps/shell/src/crash-guard.js",
+      "angle": "留证据/崩循环检测/SIGKILL留痕三件事，60秒5次的阈值为什么无效"
+    },
+    {
+      "id": "gateway",
+      "kind": "code",
+      "title": "我把 Agent 包成了 OpenAI 兼容网关，踩了协议对齐的坑",
+      "file": "apps/shell/src/gateway-endpoints.js",
+      "angle": "/v1/chat/completions 与 /v1/messages 双协议/流式对齐"
+    },
+    {
+      "id": "completion-gate",
+      "kind": "code",
+      "title": "Agent 说他做完了，我怎么知道他真的做完了",
+      "file": "apps/shell/src/completion-gate.js",
+      "angle": "完成判据/自检/避免自我宣称式完成"
+    },
+    {
+      "id": "memory-layer",
+      "kind": "code",
+      "title": "我把 AI 助手的记忆重做了三遍，才搞明白它为什么总是「忘事」",
+      "file": "apps/shell/src/memory-files.js",
+      "angle": "全量注入→自动沉淀→分层检索淘汰三遍踩坑"
+    },
+    {
+      "id": "ws-session",
+      "kind": "code",
+      "title": "Agent 工作台的 WebSocket，我重写了消息路由才不串会话",
+      "file": "apps/shell/src/ws-handler.js",
+      "angle": "多标签页抢活跃连接/带convId按会话广播/回包类型收敛"
+    },
+    {
+      "id": "event-bus",
+      "kind": "code",
+      "title": "自托管 Agent 的事件总线，我删掉了大部分监听",
+      "file": "apps/shell/src/event-bus.js",
+      "angle": "事件驱动的边界/什么时候不该用事件/同步直调"
+    },
+    {
+      "id": "model-frontier",
+      "kind": "model",
+      "title": "这个月旗舰模型又换榜了，我把官方发布页翻了一遍",
+      "angle": "不追参数跑分，盯三件真正影响工程选型的事：上下文窗口、价格、工具调用稳定性",
+      "source": "https://openai.com/news/rss.xml",
+      "source2": "https://rss.arxiv.org/rss/cs.AI",
+      "query": "旗舰大模型 发布 2026"
+    },
+    {
+      "id": "model-open",
+      "kind": "model",
+      "title": "开源模型追到什么程度了，我拿官方文档对了一遍",
+      "angle": "本地能跑的开源模型现在能干什么、还差什么，别被跑分骗了",
+      "source": "https://rss.arxiv.org/rss/cs.AI",
+      "query": "开源大模型 发布 2026",
+      "source2": "https://www.solidot.org/index.rss"
+    },
+    {
+      "id": "model-price",
+      "kind": "model",
+      "title": "同一个任务换了三个模型，成本差出一个数量级",
+      "angle": "从官方定价页算真实账：不是 token 单价，是一个完整任务的综合成本",
+      "source": "https://www.solidot.org/index.rss",
+      "query": "大模型 API 降价 定价 2026",
+      "source2": "https://www.ithome.com/rss/"
+    },
+    {
+      "id": "model-context",
+      "kind": "model",
+      "title": "长上下文卷到百万 token，实际用起来是什么体验",
+      "angle": "官方宣称的窗口 vs 真实可用的有效上下文，中间差着检索和注意力衰减",
+      "source": "https://rss.arxiv.org/rss/cs.AI",
+      "query": "长上下文 模型 2026",
+      "source2": "https://openai.com/news/rss.xml"
+    },
+    {
+      "id": "news-agent",
+      "kind": "news",
+      "title": "这周 AI Agent 圈又在卷什么，我挑了三件值得看的",
+      "angle": "不搬新闻通稿，每件讲清楚：发生了什么、对做 Agent 的人意味着什么、我怎么看",
+      "source": "https://www.solidot.org/index.rss",
+      "query": "AI Agent 智能体 发布",
+      "source2": "https://www.ithome.com/rss/"
+    },
+    {
+      "id": "news-tool",
+      "kind": "news",
+      "title": "开发工具这周的新动静，哪些是真能用上的",
+      "angle": "从发布源头看，筛掉营销噱头，只留能改变日常开发流程的",
+      "source": "https://www.ithome.com/rss/",
+      "query": "AI 开发工具 发布",
+      "source2": "https://www.oschina.net/news/rss"
+    },
+    {
+      "id": "wb-automation",
+      "kind": "wb",
+      "title": "我用 WorkBuddy 的定时任务，让日报周报自己生成",
+      "angle": "真实配置过程 + 踩坑：定时触发怎么设、产物往哪送、失败了怎么知道",
+      "source": "https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Automation-Guide",
+      "query": "WorkBuddy 定时任务 自动化"
+    },
+    {
+      "id": "wb-connector",
+      "kind": "wb",
+      "title": "把外部服务接进 WorkBuddy，连接器到底怎么配",
+      "angle": "从官方文档的 Connector 说明出发，讲授权、数据权限边界和最常见的配置坑",
+      "source": "https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Connector",
+      "query": "WorkBuddy 连接器 Connector 配置"
+    },
+    {
+      "id": "wb-skills",
+      "kind": "wb",
+      "title": "WorkBuddy 的 Skill 是什么，我为什么给它写了一个",
+      "angle": "从官方文档出发，讲清楚 Skill 解决什么问题、怎么把重复工作沉淀成一个",
+      "source": "https://www.workbuddy.cn/docs/workbuddy/Assistant-Guide",
+      "query": "WorkBuddy Skill 技能 自定义"
+    },
+    {
+      "id": "wb-publish",
+      "kind": "wb",
+      "title": "用 WorkBuddy 做个网页应用再一键发布，我走了一遍全流程",
+      "angle": "从官方文档的 Web App 发布说明出发，讲从想法到能访问的链接中间卡在哪",
+      "source": "https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/App-Publishing/Web-App",
+      "query": "WorkBuddy 网页应用 发布 上线"
+    },
+    {
+      "id": "wb-cloud",
+      "kind": "wb",
+      "title": "WorkBuddy 的云服务能给应用存数据吗，我实测了一下",
+      "angle": "官方文档的 Cloud-Services 说明 + 真实配置体验：数据库、登录、文件存储各自解决什么",
+      "source": "https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/App-Publishing/Cloud-Services",
+      "query": "WorkBuddy 云服务 数据库 登录"
+    },
+    {
+      "id": "wb-tips",
+      "kind": "wb",
+      "title": "用 WorkBuddy 半年，我把效率翻倍的几个笨办法",
+      "angle": "不吹功能，讲真实工作流：怎么提需求、怎么让它一次交付、怎么少踩上下文的坑",
+      "source": "https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Efficient-Tips",
+      "query": "WorkBuddy 使用技巧 高效"
+    }
+  ],
+  "used": [
+    "memory-layer",
+    "trace-store",
+    "pairing",
+    "gateway"
+  ],
+  "last_run": "2026-12-09"
+}
