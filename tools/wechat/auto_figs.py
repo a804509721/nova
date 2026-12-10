@@ -96,7 +96,7 @@ def fig_map(title: str, h2s: list[str], kind: str, path: str) -> str:
     """本文路线图：标题 + 编号小节卡片，让读者先看到骨架。"""
     th = KIND_THEME[kind]
     accent = th["accent"]
-    n = max(1, min(len(h2s), 4))
+    n = max(1, min(len(h2s), 6))
     H = 300 + n * 128
     img, d = _base(H, accent)
     ar, ag, ab = _hex(accent)
