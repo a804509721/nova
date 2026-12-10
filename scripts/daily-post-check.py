@@ -16,13 +16,18 @@ print(f'小节({len(h2)}): {h2[:6]}')
 print(f'代码块: {code_blocks}  加粗句: {bold}')
 
 # 安全扫描（所有方向通用）
+# 通配/回环/广播地址是代码报错里的常见字面量（如 EADDRINUSE 0.0.0.0:53988），
+# 不是真实主机 IP，不计入敏感串；只拦真正的公网 IP。
+IP_LOOPBACK = {'0.0.0.0', '127.0.0.1', '255.255.255.255', 'localhost'}
 secrets = []
 for pat, label in [(r'\bwx[0-9a-f]{16}\b', 'appid'),
                    (r'\b\w{32,}\b', '长串(token?)'),
-                   (r'\b\d{1,3}(\.\d{1,3}){3}\b', 'IP'),
+                   (r'\b\d{1,3}(?:\.\d{1,3}){3}\b', 'IP'),
                    (r'1[3-9]\d{9}', '手机号'),
                    (r'[\w.+-]+@[\w-]+\.[\w-]+', '邮箱')]:
     for m in re.findall(pat, s):
+        if label == 'IP' and m in IP_LOOPBACK:
+            continue
         secrets.append((label, m[:20]))
 if secrets:
     print('安全扫描: FAIL 发现疑似敏感串', secrets[:8])
