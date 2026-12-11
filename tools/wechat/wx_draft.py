@@ -55,32 +55,45 @@ S: dict[str, str] = {}
 
 
 def build_styles() -> None:
-    """按当前主题重建样式表（公众号内联样式，避免 flex/position/伪元素）。"""
+    """按当前主题重建样式表（编辑杂志风 v2）。
+
+    v1 是「胶囊标签 + 色块序号 + 浅底结论卡」，篇篇雷同；v2 换成
+    顶部渐变条 + 刊头 + 细线章节 + 竖线金句，视觉语言明显不同。
+    公众号内联样式，避开 flex/position/伪元素。
+    """
     global S
     S = {
-        "p": (f"margin:0 0 22px;font-size:16px;line-height:1.9;color:{INK};"
-              "letter-spacing:.4px;text-align:justify;"),
-        "lead": (f"margin:0 0 26px;padding:18px 20px;background:{SOFT};"
-                 f"border-left:4px solid {ACCENT};border-radius:0 8px 8px 0;"
-                 f"font-size:16px;line-height:1.9;color:{INK};letter-spacing:.3px;"),
-        "h2": (f"margin:38px 0 18px;padding:12px 16px;background:{SOFT};"
-               f"border-left:5px solid {ACCENT};border-radius:0 8px 8px 0;"
-               f"font-size:19px;font-weight:bold;color:{DEEP};line-height:1.5;"),
-        "h2num": (f"display:inline-block;margin-right:10px;padding:2px 9px;background:{ACCENT};"
-                  "color:#FFFFFF;border-radius:5px;font-size:14px;font-weight:bold;"),
+        # 顶部主题渐变细条 + 刊头（替代旧胶囊标签）
+        "topbar": (f"height:5px;border-radius:3px;margin:0 0 24px;"
+                   f"background:linear-gradient(90deg,{ACCENT},{DEEP});"),
+        "mast": (f"margin:0 0 30px;padding:0 0 14px;border-bottom:2px solid {ACCENT};"),
+        "masttag": (f"display:inline-block;padding:3px 0 3px 12px;border-left:4px solid {ACCENT};"
+                    f"font-size:13px;font-weight:bold;letter-spacing:2px;color:{ACCENT};"),
+        "mastsub": f"margin-top:8px;font-size:12px;letter-spacing:1px;color:{SUB};",
+        # 正文：去掉 justify（中英数字混排两端对齐会拉出参差感）
+        "p": (f"margin:0 0 20px;font-size:16px;line-height:1.9;color:{INK};"
+              "letter-spacing:.3px;"),
+        "lead": (f"margin:0 0 28px;padding:2px 0 2px 18px;border-left:2px solid {ACCENT};"
+                 f"font-size:16px;line-height:1.9;color:{DEEP};letter-spacing:.3px;"),
+        # 章节：细线分隔 + 大号主题色序号，无背景块
+        "h2": (f"margin:42px 0 20px;padding:0 0 10px;border-bottom:1px solid #E2E8F0;"
+               f"font-size:20px;font-weight:bold;color:{DEEP};line-height:1.5;"),
+        "h2num": (f"display:inline-block;margin-right:12px;color:{ACCENT};"
+                  f"font-size:22px;font-weight:bold;letter-spacing:1px;"),
         "h3": (f"margin:28px 0 14px;padding-left:12px;border-left:3px solid {ACCENT};"
                f"font-size:17px;font-weight:bold;color:{DEEP};line-height:1.5;"),
-        "quote": (f"margin:0 0 24px;padding:16px 20px;background:#F4F7FB;"
+        "quote": (f"margin:0 0 24px;padding:14px 18px;background:#F7F9FC;"
                   f"border-left:3px solid #C7D4E6;border-radius:0 6px 6px 0;"
                   f"color:{SUB};font-size:15px;line-height:1.85;"),
-        "key": (f"margin:0 0 26px;padding:16px 18px;background:{SOFT};"
-                f"border:1px solid {ACCENT};border-radius:8px;"
+        # 金句：竖线 + 极浅底 + 描边小标（替代旧实心标签卡）
+        "key": (f"margin:0 0 28px;padding:14px 18px;background:{SOFT};"
+                f"border-left:4px solid {ACCENT};border-radius:0 8px 8px 0;"
                 f"font-size:16px;line-height:1.85;color:{DEEP};font-weight:bold;"),
-        "keylabel": (f"display:inline-block;margin:0 8px 4px 0;padding:1px 8px;"
-                     f"background:{ACCENT};color:#FFFFFF;border-radius:4px;"
-                     "font-size:12px;font-weight:normal;"),
-        "li": f"margin:0 0 11px;font-size:16px;line-height:1.85;color:{INK};",
-        "ul": "margin:0 0 24px;padding-left:24px;",
+        "keylabel": (f"display:inline-block;margin:0 8px 4px 0;padding:1px 7px;"
+                     f"border:1px solid {ACCENT};border-radius:3px;"
+                     "font-size:11px;color:{ACCENT};font-weight:normal;letter-spacing:1px;"),
+        "li": f"margin:0 0 12px;font-size:16px;line-height:1.85;color:{INK};",
+        "ul": "margin:0 0 24px;padding-left:22px;",
         "code": (f"background:{SOFT};padding:2px 6px;border-radius:4px;"
                  f"font-size:14px;color:{DEEP};font-family:Menlo,Consolas,monospace;"),
         "prewrap": (f"margin:0 0 26px;background:{CODE_BG};border-radius:10px;overflow:hidden;"),
@@ -89,8 +102,8 @@ def build_styles() -> None:
         "pre": "margin:0;padding:16px 18px;overflow-x:auto;",
         "precode": (f"font-size:13px;line-height:1.7;color:{CODE_FG};"
                     "font-family:Menlo,Consolas,monospace;white-space:pre;"),
-        "hr": (f"margin:34px 0;border:none;height:2px;"
-               f"background:linear-gradient(90deg,{ACCENT},#FFFFFF);"),
+        "hr": (f"margin:34px auto;width:64px;border:none;height:3px;"
+               f"background:{ACCENT};border-radius:2px;"),
         "img": "max-width:100%;height:auto;display:block;margin:0 auto;border-radius:8px;",
         "cap": (f"margin:8px 0 26px;text-align:center;font-size:13px;"
                 f"color:{SUB};line-height:1.6;"),
@@ -98,8 +111,6 @@ def build_styles() -> None:
         "th": (f"padding:10px 12px;background:{DEEP};color:#FFFFFF;"
                "font-size:14px;font-weight:bold;text-align:left;"),
         "td": f"padding:10px 12px;border-bottom:1px solid #E6ECF4;font-size:14px;color:{INK};line-height:1.6;",
-        "tag": (f"display:inline-block;margin:0 0 18px;padding:4px 12px;background:{ACCENT};"
-                "color:#FFFFFF;border-radius:14px;font-size:13px;letter-spacing:1px;"),
         "sig": (f"margin:30px 0 0;padding-top:16px;border-top:1px solid #E6ECF4;"
                 f"color:{SUB};font-size:13px;line-height:1.8;"),
     }
@@ -137,16 +148,21 @@ def md_to_html(md: str, with_tag: bool = False) -> str:
     """把 Markdown 转成公众号能吃的内联样式 HTML。"""
     lines = md.replace("\r\n", "\n").split("\n")
     out: list[str] = []
-    if with_tag:  # H1 已在 main 里抽走做封面标题，这里补栏目标签
-        out.append(f'<section style="{S["tag"]}">{TAG}</section>')
+    if with_tag:  # H1 已在 main 里抽走做封面标题，这里补编辑风刊头
+        out.append(f'<section style="{S["topbar"]}"></section>')
+        out.append(f'<section style="{S["mast"]}">'
+                   f'<span style="{S["masttag"]}">{TAG}</span>'
+                   f'<div style="{S["mastsub"]}">NOVA · 每日技术贴</div></section>')
     i, n = 0, len(lines)
     h2no = 0
     lead_done = False
+    in_list = False  # 列表开合状态：修旧版用 out[-1] 判断导致每项新开一层 ul 的阶梯缩进
 
     def close_list():
-        if out and out[-1] == "__UL__":
-            out.pop()
+        nonlocal in_list
+        if in_list:
             out.append("</ul>")
+            in_list = False
 
     while i < n:
         ln = lines[i]
@@ -231,9 +247,9 @@ def md_to_html(md: str, with_tag: bool = False) -> str:
 
         # 无序列表
         if re.match(r"^[-*+]\s+", s):
-            if not (out and out[-1] == "__UL__"):
-                out.append("__UL__")
+            if not in_list:
                 out.append(f'<ul style="{S["ul"]}">')
+                in_list = True
             item = re.sub(r"^[-*+]\s+", "", s)
             out.append(f'<li style="{S["li"]}">{inline(item)}</li>')
             i += 1
@@ -289,7 +305,7 @@ def md_to_html(md: str, with_tag: bool = False) -> str:
         out.append(f'<p style="{S[style]}">{body}</p>')
 
     close_list()
-    return "\n".join(x for x in out if x != "__UL__")
+    return "\n".join(out)
 
 
 # ---------------------------------------------------------------- 封面
