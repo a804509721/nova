@@ -81,6 +81,9 @@ def parse(md: str):
     if m:
         title = _clean(m.group(1))
     h2s = [_clean(x) for x in re.findall(r"^##\s+(.+)$", md, re.M)]
+    # 辅助小节（来源/参考/附录）不是正文骨架，别塞进路线图
+    aux = ("信息来源", "参考资料", "参考来源", "附录", "引用来源", "资料来源")
+    h2s = [h for h in h2s if not any(a in h for a in aux)]
     h2s = [re.sub(r"^[一二三四五六七八九十]+[、.]\s*", "", h) for h in h2s]
     # 只取独占一行的加粗段落（作者写下的结论），不抓行内短语
     keys = []
