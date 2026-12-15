@@ -86,6 +86,46 @@ class PartialStreamNoRetryTest(unittest.TestCase):
         self.assertEqual(provider.calls, 1)
 
 
+class TruncationFlagTest(unittest.TestCase):
+    """流被掐断 / 撞 max_tokens 不能再当"完整回答"静默落库（2026-12-15 事故）。
+
+    现场：用户要一份单文件 HTML，第一轮 16384 token 全花在 reasoning 正文空，
+    第二轮源码断在半个 CSS 选择器上，run 却报 rc=0 ok=true，用户毫无察觉。
+    根因：provider 不管流怎么结束都 yield done=True（finish_reason=None），
+    上层无从分辨"说完"和"被掐断"。
+    """
+
+    def test_finish_reason_passes_through_retry(self):
+        # provider 的收尾 chunk 带 finish_reason，必须原样透给上层
+        from nova_kernel.core.interfaces import StreamChunk as SC
+        done = SC(done=True, finish_reason="length")
+        self.assertEqual(done.finish_reason, "length")
+
+        class DoneProvider(FlakyProvider):
+            async def stream(self, messages, tools, config):
+                self.calls += 1
+                yield SC(delta="半截源码")
+                yield SC(done=True, finish_reason="length")
+
+        loop = _make_loop(DoneProvider())
+
+        async def collect():
+            out = []
+            async for c in loop._stream_with_retry([], []):
+                out.append(c)
+            return out
+
+        out = asyncio.run(collect())
+        # 收尾 chunk 的 finish_reason 没被 _stream_with_retry 吃掉
+        self.assertEqual(out[-1].finish_reason, "length")
+        self.assertEqual(out[0].delta, "半截源码")
+
+    def test_default_finish_reason_is_none(self):
+        # 普通 delta 不带 finish_reason，不能误判成截断
+        from nova_kernel.core.interfaces import StreamChunk as SC
+        self.assertIsNone(SC(delta="x").finish_reason)
+
+
 class SoftCapDefaultTest(unittest.TestCase):
     def test_default_soft_cap_is_24k(self):
         # 4.8 万是"每步都在搬历史"的水位，默认值先收到 24K

@@ -56,6 +56,13 @@ class StreamChunk:
     tool_calls: list[ToolCall] = field(default_factory=list)
     done: bool = False
     usage: dict[str, int] = field(default_factory=dict)
+    # 收尾诊断：done=True 时说明这一路是怎么结束的。
+    #   'stop'      正常收到 [DONE] 且 finish_reason 为 stop
+    #   'length'    撞 max_tokens（正文/推理被硬截断）
+    #   'incomplete' 上游流提前断开，没收到 [DONE]
+    #   'tool_calls' 正常以工具调用结束
+    # None 表示未知/非收尾 chunk。上层据此判别"回答是否完整"。
+    finish_reason: str | None = None
 
 
 @dataclass

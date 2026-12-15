@@ -1227,6 +1227,7 @@ class AgentRunLoop:
             reasoning_text = ""
             tool_calls: list[ToolCall] = []
             chunk_usage: dict[str, Any] = {}
+            stream_finish: str | None = None  # 本轮流是怎么结束的（length/incomplete/stop）
 
             self._state = AgentState.THINKING
             self._start_thinking_clock()
@@ -1245,6 +1246,8 @@ class AgentRunLoop:
                         tool_calls.extend(chunk.tool_calls)
                     if chunk.usage:
                         chunk_usage = chunk.usage
+                    if chunk.done and chunk.finish_reason:
+                        stream_finish = chunk.finish_reason
             except PartialStreamError as e:
                 # 半截答案已经流给用户了。这里既不能重发（重复计费 + 重复正文），
                 # 也不该报"运行失败"——把已产出的正文落库，明确告诉用户怎么续。
@@ -1347,6 +1350,25 @@ class AgentRunLoop:
             # 正文只存 response_text；思维链单独存 reasoning（不兜底进正文，
             # 否则用户会看到推理模型的内部推理文本）。
             final_content = response_text
+            # ===== 截断诊断 =====
+            # 上游把流掐断 / 撞 max_tokens 时，provider 会在收尾 chunk 带上 finish_reason。
+            # 以前无论哪种都当正常回答落库，用户看到断在半个词上的源码、或撞了 16384
+            # 输出上限后正文全空（推理吃光预算）却一声不吭。这里把"不完整"明确说出来，
+            # 并且作为一段 delta 流给前端，保证屏幕上看到的和落库的完全一致。
+            # 只在没有工具调用的最终回答上加——中间步的截断由下一轮正常接续。
+            _truncated = (not tool_calls) and stream_finish in ("length", "incomplete")
+            if _truncated:
+                if not response_text.strip():
+                    _note = ("⚠️ 这一轮模型把输出额度用在了思考上，正文一个字都没生成。"
+                             "回一句「重试」我再来一次；要写长文档/源码的话，说一声我让它直接写进文件，不走对话正文。")
+                else:
+                    _note = ("\n\n⚠️ 上面的内容被截断了（模型输出到达上限或连接中断），不是完整结果。"
+                             "回一句「继续」我接着往下写；要是源码，建议让我直接写进文件更稳。")
+                final_content = response_text + _note
+                response_text = final_content  # 落库 / MODEL_DONE / 前端 delta 三处一致
+                yield _note
+                await self.event_bus.emit_async(EventBus.MODEL_CHUNK, {"text": _note})
+                logger.warning("[llm] 输出截断已标注：finish=%s 正文字数=%d", stream_finish, len(response_text) - len(_note))
             self._mask_tool_call_secrets(tool_calls)
             assistant_msg = Message(
                 role=Role.ASSISTANT,

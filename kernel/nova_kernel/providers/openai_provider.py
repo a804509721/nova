@@ -478,8 +478,10 @@ class OpenAIProvider(Provider):
 
         last_exc: Exception | None = None
         content_yielded = False
+        last_finish: str | None = None  # 跨 chunk 记住 finish_reason（可能在 [DONE] 前的 chunk 出现）
         for attempt in range(self.max_retries):
             try:
+                last_finish = None
                 async with client.stream(
                     "POST",
                     f"{self.base_url}/chat/completions",
@@ -526,7 +528,9 @@ class OpenAIProvider(Provider):
                         if not line:
                             continue
                         if line == "data: [DONE]":
-                            yield StreamChunk(done=True)
+                            # 正常收尾也要带 finish_reason：length 表示正文被 max_tokens 截断，
+                            # 上层据此提示用户，不能当"完整回答"静默落库。
+                            yield StreamChunk(done=True, finish_reason=last_finish or "stop")
                             return
                         if not line.startswith("data: "):
                             continue
@@ -580,6 +584,8 @@ class OpenAIProvider(Provider):
 
                         # --- Finish reason ---
                         finish = choice.get("finish_reason")
+                        if finish:
+                            last_finish = finish
                         if finish == "tool_calls":
                             for buf in tool_calls_buf.values():
                                 if buf["id"] and buf["name"]:
@@ -600,8 +606,15 @@ class OpenAIProvider(Provider):
                             content_yielded = True
                             yield chunk
 
-                    # Stream ended normally (no [DONE] received)
-                    yield StreamChunk(done=True)
+                    # 上游流没发 [DONE] 就断了——这是"被掐断"，不是"正常说完"。
+                    # 以前一律当成功，半截正文被当成完整回答落库、run 报 ok=true，
+                    # 用户看到断在半个 CSS 选择器上的源码还不自知。标记 incomplete
+                    # 交给上层收尾提示（不重发，避免重复计费）。
+                    logger.warning(
+                        "[llm] 流未收到 [DONE] 即结束（疑似上游掐断），是否出过内容=%s finish=%s",
+                        content_yielded, last_finish,
+                    )
+                    yield StreamChunk(done=True, finish_reason=last_finish or "incomplete")
                     return
 
             except (httpx.ConnectError, httpx.ReadTimeout, httpx.WriteTimeout) as exc:
