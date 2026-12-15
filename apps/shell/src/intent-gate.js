@@ -10,7 +10,7 @@
  */
 
 /** @typedef {'answer'|'execute'|'unclear'} Intent */
-/** @typedef {{intent: Intent, confidence: number, reason: string, source: 'rule'}} IntentResult */
+/** @typedef {{intent: Intent, confidence: number, reason: string, source: 'rule', stripTools?: boolean}} IntentResult */
 
 const QUESTION_RE = new RegExp([
   '^(是吗|对吗|对吧|真的吗|能不能|可以吗|有没有|是不是|是否|为啥|为什么|怎么|如何|什么|哪个|谁|何时|难道|你觉得|你怎么看|你说说|解释|讲讲|介绍一下|讲一下|说说|区别|什么意思|想问|想了解|问一下|顺便问|感觉|我认为|我怀疑|我好奇)',
@@ -86,7 +86,7 @@ function classifyIntent(prompt, ctx) {
     if (ctx && ctx.lastAssistantWorked) {
       return { intent: 'execute', confidence: CONF_MID, reason: '催促上一轮执行产出的纯标点', source: 'rule' };
     }
-    return { intent: 'answer', confidence: CONF_HIGH, reason: '空消息/纯标点', source: 'rule' };
+    return { intent: 'answer', confidence: CONF_HIGH, reason: '空消息/纯标点', source: 'rule', stripTools: true };
   }
   if ((ctx && ctx.lastAssistantWorked) && NUDGE_RE.test(p)) {
     return { intent: 'execute', confidence: CONF_MID, reason: '承接上一轮产物的短催促', source: 'rule' };
@@ -95,10 +95,14 @@ function classifyIntent(prompt, ctx) {
     return { intent: 'execute', confidence: CONF_HIGH, reason: '明确产物请求（HTML/网页/可视化）', source: 'rule' };
   }
   if (CHAT_RE.test(p) || EVAL_RE.test(p)) {
-    return { intent: 'answer', confidence: CONF_HIGH, reason: '寒暄/评价短句', source: 'rule' };
+    return { intent: 'answer', confidence: CONF_HIGH, reason: '寒暄/评价短句', source: 'rule', stripTools: true };
   }
   if (QUESTION_RE.test(p)) {
-    return { intent: 'answer', confidence: CONF_MID, reason: '确认/咨询句式', source: 'rule' };
+    // 咨询句里混着大量「能归档一些吗」「能弄成gif吗」「你能帮我找到免费的模型吗」——
+    // 这些是请求/求助，不是纯纯问答。线上 451 条真实样本里，answer 90 条中至少 20 条
+    // 属于这类误伤，被摘空工具后模型只能嘴上回答、干不了活。
+    // 判 answer 保留（语气是咨询），但 stripTools=false 放行工具，让模型自己判断要不要动手。
+    return { intent: 'answer', confidence: CONF_MID, reason: '确认/咨询句式', source: 'rule', stripTools: false };
   }
   if (IMPERATIVE_RE.test(p) || ACTION_RE.test(p)) {
     return { intent: 'execute', confidence: CONF_HIGH, reason: '明确祈使/动作动词', source: 'rule' };
@@ -113,18 +117,28 @@ function classifyIntent(prompt, ctx) {
   return { intent: 'unclear', confidence: 0.3, reason: '规则未覆盖，置信度不足', source: 'rule' };
 }
 
-/** 意图 → 工具掩码（T 层授权：answer 态传空集） */
-function toolMaskFor(intent) {
-  // 只给明确的「仅回答」摘工具。unclear 必须保留全工具：
-  // 摘空后模型仍要动手，就会退回文本协议（DSML）手写工具调用，
-  // 外壳只认结构化 tool_calls → 那坨标记直接当正文显示，比给工具危险得多。
-  return intent === 'answer' ? [] : null;
+/**
+ * 意图 → 工具掩码（T 层授权）。
+ * 传字符串（兼容旧调用）：'answer' → []，其余 → null。
+ * 传分类结果对象：只有 stripTools!==false 的 answer 才摘工具。
+ *   —— 咨询句（QUESTION_RE）虽判 answer，但里面混着「能归档吗」「能弄成gif吗」这类
+ *   求助，摘空后模型干不了活。放行工具由模型自己判断要不要动手。
+ * unclear/execute 一律保留全工具：摘空后模型想动手会退回文本协议（DSML）手写调用，
+ * 外壳只认结构化 tool_calls → 那坨标记当正文显示，比给工具危险得多。
+ */
+function toolMaskFor(result) {
+  const intent = (result && typeof result === 'object') ? result.intent : result;
+  if (intent !== 'answer') return null;
+  if (result && typeof result === 'object' && result.stripTools === false) return null;
+  return [];
 }
 
-/** answer 态注入的 system 约束（mask + 提示双保险） */
-function systemHintFor(intent) {
-  if (intent === 'answer') {
-    return '【本轮模式：仅回答】用户此举是确认/咨询/寒暄，请直接给结论，禁止调用任何工具、禁止修改文件或执行命令。'
+/** answer 态注入的 system 约束（mask + 提示双保险）；咨询类放行工具时不注入禁令 */
+function systemHintFor(result) {
+  const intent = (result && typeof result === 'object') ? result.intent : result;
+  const strip = !(result && typeof result === 'object' && result.stripTools === false);
+  if (intent === 'answer' && strip) {
+    return '【本轮模式：仅回答】用户此举是确认/寒暄，请直接给结论，禁止调用任何工具、禁止修改文件或执行命令。'
       // 工具表被摘空这件事本身不许说出来。线上原话：「陛下好。这轮没给我工具，就纯聊」
       // —— 用户只是打个招呼，却在听机器汇报自己的运行状态。
       + '不要提及工具是否可用、不要说明自己在什么模式，按平常说话即可。';

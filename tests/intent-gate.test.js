@@ -49,6 +49,44 @@ test('empty / punctuation-only input is answer mode (never starts a run project)
   assert.equal(classifyIntent('？？？！！！').intent, 'answer');
 });
 
+// 咨询句误伤修复：answer 拆成「摘工具」和「保留工具」两类。
+// 线上 451 条样本，answer 90 条里至少 20 条是「能归档吗」「能弄成gif吗」这类求助，
+// 旧规则一律摘空工具 → 模型只能嘴上回答。现在咨询句判 answer 但 stripTools=false。
+test('consultation answer keeps tools; chat/eval answer strips tools', () => {
+  const consult = [
+    '左侧的对话记录太多了 能归档一些吗',
+    '看不到啊 对话里面不能直接让我下载吗',
+    '能弄成gif吗',
+    '你能帮我找到免费的模型吗',
+    '现在有什么免费的模型呢',
+    '怎么才能测下改动的',
+    '设计上是这样 你改不了吗',
+  ];
+  for (const text of consult) {
+    const r = classifyIntent(text);
+    assert.equal(r.intent, 'answer', `consult intent "${text}"`);
+    assert.equal(r.stripTools, false, `consult keeps tools "${text}"`);
+    assert.equal(toolMaskFor(r), null, `consult toolMask null "${text}"`);
+    assert.equal(systemHintFor(r), '', `consult no no-tool hint "${text}"`);
+  }
+  // 规则没识别的求助落到 unclear/execute —— 这两类天然保留工具，同样达标。
+  // 关键是不再出现「判 answer 且摘空工具」的误伤。
+  for (const text of ['你把计划列出来吧', '左侧记录归档一些', '能弄成gif吗']) {
+    assert.equal(toolMaskFor(classifyIntent(text)), null, `request keeps tools "${text}"`);
+  }
+  // 纯寒暄/评价/纯标点仍是严格 answer，摘空工具
+  for (const text of ['你好', '不错', '是的', '你变成傻逼了', '？', '嗯？']) {
+    const r = classifyIntent(text);
+    assert.equal(r.intent, 'answer', `chat intent "${text}"`);
+    assert.equal(r.stripTools, true, `chat strips tools "${text}"`);
+    assert.deepEqual(toolMaskFor(r), [], `chat toolMask [] "${text}"`);
+    assert.match(systemHintFor(r), /禁止调用任何工具/, `chat hint "${text}"`);
+  }
+  // 兼容旧的字符串调用
+  assert.deepEqual(toolMaskFor('answer'), []);
+  assert.match(systemHintFor('answer'), /禁止调用任何工具/);
+});
+
 test('EVAL_RE matches derogatory evaluation but not an execute command', () => {
   assert.ok(EVAL_RE.test('你变成傻逼了'));
   assert.ok(!EVAL_RE.test('帮我改成傻逼模式'));

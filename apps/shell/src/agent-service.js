@@ -710,16 +710,19 @@ function startRun(ws, modelCfg, prompt, convId, images, opts) {
         const ig = classifyIntent(prompt, { lastAssistantAsked, lastAssistantWorked });
         runIntent = ig.intent;
         if (ig.intent !== 'execute') {
-          toolMask = toolMaskFor(ig.intent); // [] -> kernel discloses zero schemas
+          toolMask = toolMaskFor(ig); // [] -> kernel discloses zero schemas; null -> full tools
           const hint = ig.intent === 'unclear'
             // 原来这里写的是「先澄清，不要自作主张开始工作」——等于每轮都在教它反问。
             // 用户的真实反馈是「做一件事他一直问我」：这句注入的优先级高于系统提示，
             // 提示词里禁多少遍都没用。改成默认自行判断，做完一句话说明假设。
             ? '【本轮模式：自行判断】意图不够明确时不要反问用户，按最合理的一种理解直接做完。做完全部工作立刻结束，不要解释你的理解，不要补「如果你想…说一声/一句话我就改」这类提议。'
-            : systemHintFor(ig.intent);
+            : (ig.stripTools === false
+              // 咨询句放行工具：给模型判断空间，但提醒「能归档吗」这类其实是请求。
+              ? '【本轮提示】用户在咨询/确认。先判断这是不是个隐藏的请求（如「能归档一些吗」「能弄成gif吗」其实是想让你动手）：是就直接做，不是就简洁回答。不要长篇铺陈。'
+              : systemHintFor(ig));
           if (hint) basePrompt = hint + '\n\n' + prompt;
-          console.log('[intent] convId=' + convId + ' intent=' + ig.intent + ' conf=' + ig.confidence + ' reason=' + ig.reason + ' toolMask=' + JSON.stringify(toolMask));
-          try { emitRun('intent.classified', convId, { intent: ig.intent, confidence: ig.confidence, reason: ig.reason, toolMask }); } catch {}
+          console.log('[intent] convId=' + convId + ' intent=' + ig.intent + ' conf=' + ig.confidence + ' reason=' + ig.reason + ' stripTools=' + ig.stripTools + ' toolMask=' + JSON.stringify(toolMask));
+          try { emitRun('intent.classified', convId, { intent: ig.intent, confidence: ig.confidence, reason: ig.reason, stripTools: ig.stripTools, toolMask }); } catch {}
         } else {
           console.log('[intent] convId=' + convId + ' intent=execute conf=' + ig.confidence);
         }
