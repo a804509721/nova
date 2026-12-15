@@ -53,3 +53,29 @@ test('EVAL_RE matches derogatory evaluation but not an execute command', () => {
   assert.ok(EVAL_RE.test('你变成傻逼了'));
   assert.ok(!EVAL_RE.test('帮我改成傻逼模式'));
 });
+
+// 会话 6a42032412cb：「请制作一个单文件 HTML…」被判 unclear，用户催「？」被判 answer
+// 摘空工具，模型只能甩源码，用户再说「我要直接能预览的啊」。三类都必须判执行。
+test('artifact requests and follow-up nudges route to execute', () => {
+  for (const text of [
+    '请制作一个单文件 HTML，使用内嵌 SVG 绘制鹈鹕骑自行车',
+    '帮我做个网页',
+    '生成一个可视化小工具',
+    '写个html页面',
+    '画一个 SVG 动画',
+    '搭个看板',
+  ]) {
+    assert.equal(classifyIntent(text).intent, 'execute', `artifact request "${text}"`);
+  }
+  // 承接上一轮产物：纯标点催促、短催促都是 execute（有工具才能写画布）
+  const worked = { lastAssistantWorked: true };
+  for (const text of ['？', '我要直接能预览的啊', '源码呢', '继续']) {
+    assert.equal(classifyIntent(text, worked).intent, 'execute', `nudge "${text}"`);
+  }
+  // 没有上一轮产出时，这些仍是 answer / 咨询
+  assert.equal(classifyIntent('？').intent, 'answer');
+  assert.equal(classifyIntent('你好').intent, 'answer');
+  assert.equal(classifyIntent('预览这个功能怎么做').intent, 'answer');
+  assert.equal(classifyIntent('应用有哪些').intent, 'answer');
+  assert.equal(classifyIntent('网页应用是什么').intent, 'answer');
+});

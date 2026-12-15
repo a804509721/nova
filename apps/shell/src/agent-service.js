@@ -688,19 +688,26 @@ function startRun(ws, modelCfg, prompt, convId, images, opts) {
         // 上一轮助手是不是在提问（澄清）。若在问，用户这句短回答要继承「执行意图」：
         // 「临时的 我想看」本身没有动词，规则永远判 unclear（线上事故 1ed0b46d2f2f）。
         let lastAssistantAsked = false;
+        let lastAssistantWorked = false;
         try {
           const hist0 = store.getConversation(convId);
           const msgs0 = (hist0 && hist0.messages) || [];
+          // 上一轮是否"执行态且在产出产物"：用于承接「？」「直接能预览」这类短催促。
+          // 线上事故（6a42032412cb）：上一轮在写 HTML，用户催「？」被判 answer 摘空工具，
+          // 模型只能甩源码。判据：上一条 assistant 正文是否像"产物/工具活"（代码块、画布、
+          // 文件链接、命令小结），且不是纯提问。宁可漏判也别把普通寒暄当执行。
           for (let i = msgs0.length - 1; i >= 0; i--) {
             const m0 = msgs0[i];
             if (!m0 || m0.role !== 'assistant' || typeof m0.content !== 'string') continue;
             const text0 = m0.content.trim();
             lastAssistantAsked = /[?？]\s*$/.test(text0)
               || /(要不要|还是|请确认|确认一下|先确认|你想|您想|哪一个|哪种)/.test(text0.slice(-60));
+            const looksLikeWork = /```|save_artifact|api\/files\/(link|preview)|\.html|\.py|\.js|画布|本轮完成|已(写入|生成|保存|创建|修改)|执行 \d+ 条命令/.test(text0);
+            lastAssistantWorked = looksLikeWork && !lastAssistantAsked;
             break;
           }
         } catch {}
-        const ig = classifyIntent(prompt, { lastAssistantAsked });
+        const ig = classifyIntent(prompt, { lastAssistantAsked, lastAssistantWorked });
         runIntent = ig.intent;
         if (ig.intent !== 'execute') {
           toolMask = toolMaskFor(ig.intent); // [] -> kernel discloses zero schemas

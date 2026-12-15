@@ -115,6 +115,17 @@ export function initCanvas() {
   const listEl = document.getElementById('cvList');
   const addBtn = document.getElementById('cvNew');
   if (addBtn) addBtn.onclick = newCanvas;
+  // 产物落画布后由 ws.js 抛来事件：刷新列表、打开指定那块，并切到画布视图。
+  // 这条监听与 DOM 是否在场无关，单独只绑一次（用独立标记，别跟 stage 的绑定混在一起）。
+  if (!window.__novaArtifactOpenBound) {
+    window.__novaArtifactOpenBound = true;
+    window.addEventListener('nova-open-artifact', async (e) => {
+      const id = e.detail && e.detail.id;
+      if (!id) return;
+      try { await loadCanvas(); await openArtifact(id); } catch {}
+      window.dispatchEvent(new CustomEvent('nova-assistant-open', { detail: { view: 'Canvas' } }));
+    });
+  }
   if (!stage || stage.dataset.bound === '1') return;
   stage.dataset.bound = '1';
 

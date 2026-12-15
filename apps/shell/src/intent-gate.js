@@ -16,6 +16,8 @@ const QUESTION_RE = new RegExp([
   '^(是吗|对吗|对吧|真的吗|能不能|可以吗|有没有|是不是|是否|为啥|为什么|怎么|如何|什么|哪个|谁|何时|难道|你觉得|你怎么看|你说说|解释|讲讲|介绍一下|讲一下|说说|区别|什么意思|想问|想了解|问一下|顺便问|感觉|我认为|我怀疑|我好奇)',
   '怎么样了?\\s*[?？]?\\s*$',
   '(是吧|对吧|吗|呢|么)\\s*[?？]?\\s*$',
+  // 句中/句尾咨询：预览这个功能怎么做 / 应用有哪些 / 这个是什么功能
+  '(怎么|如何|怎样)(做|用|弄|实现|弄成)|(有哪些|都有什么|是什么功能|什么功能|有哪些功能)\\s*[?？]?\\s*$',
   '^(你是谁|你叫什么|你的名字|你是啥)',
 ].join('|'), 'i');
 
@@ -43,6 +45,29 @@ const ACTION_RE = new RegExp([
   '(一?个|一下|一下下|成|好|出来|掉|一幅|一张|一段|一份)',
 ].join(''), 'i');
 
+// 明确产物请求：做一个 HTML / 写个网页 / 生成动画 / 整个可视化小工具。
+// 线上事故（会话 6a42032412cb）：「请制作一个单文件 HTML…」——「制作」不在动词表、
+// 「请」也不在「请帮我」里，规则没命中 → unclear；用户催一句「？」→ answer 摘空工具，
+// 模型只能把源码当文本吐出来，用户还得再说「我要直接能预览的啊」。这类请求必须判执行。
+// 必须"产物动词 + 产物名词"同时出现才算，且排除疑问句（怎么/如何…做 是咨询不是下单）。
+// 用 lookahead 而非裸 |，避免「应用」「面板」这类常见词单独命中把咨询句误判成执行。
+const ARTIFACT_VERB = '(做|制作|写|生成|搞|整|搭|建|开发|画)';
+const ARTIFACT_NOUN = '(html|网页|页面|网站|动画|可视化|小工具|看板|面板|demo|演示|svg|canvas)';
+const ARTIFACT_RE = new RegExp(
+  '^(?=[\\s\\S]{0,40}' + ARTIFACT_NOUN + ')'
+  + '(?![\\s\\S]{0,12}(怎么|如何|啥|什么叫))'
+  + '[\\s\\S]{0,20}' + ARTIFACT_VERB,
+  'i');
+
+// 承接产物类短追问：「？」「直接能预览」「生成啊」「源码呢」——这些话本身没有动词，
+// 但它们是催促上一轮没做完的产物。上一轮是执行态就继承执行，别摘工具。
+const NUDGE_RE = new RegExp(
+  '^(？+|\\?+|嗯\\?+|(我(要|想)|给我|直接|怎么|为啥|为什么)?\\s*'
+  + '(直接)?(能|可以)?\\s*(直接)?预览|'
+  + '(生成|源码|结果|预览|页面|html)\\s*(啊呢吗嘛|呢|啊|出来没|好了没|弄好没|做完了吗)|'
+  + '出来没|好了没|弄好没|做完了吗|继续|then|go on)',
+  'i');
+
 const SHORT_PUNCT = /^[\s!！。.、~～?？,，]*$/;
 const CONF_HIGH = 0.9;
 const CONF_MID = 0.7;
@@ -50,13 +75,24 @@ const CONF_MID = 0.7;
 /**
  * 三态意图分类。
  * @param {string} prompt 本轮用户输入
- * @param {{lastAssistantAsked?: boolean}} [ctx] 上下文：上一轮助手是否在提问澄清
+ * @param {{lastAssistantAsked?: boolean, lastIntent?: string, lastAssistantWorked?: boolean}} [ctx]
+ *        上一轮助手是否在提问澄清 / 上一轮意图 / 上一轮是否在执行产出（用于承接催促）
  * @returns {IntentResult}
  */
 function classifyIntent(prompt, ctx) {
   const p = String(prompt == null ? '' : prompt).trim();
   if (!p || SHORT_PUNCT.test(p)) {
+    // 纯标点（多为「？」催促）：上一轮在执行产出就继承执行，别把工具摘空。
+    if (ctx && ctx.lastAssistantWorked) {
+      return { intent: 'execute', confidence: CONF_MID, reason: '催促上一轮执行产出的纯标点', source: 'rule' };
+    }
     return { intent: 'answer', confidence: CONF_HIGH, reason: '空消息/纯标点', source: 'rule' };
+  }
+  if ((ctx && ctx.lastAssistantWorked) && NUDGE_RE.test(p)) {
+    return { intent: 'execute', confidence: CONF_MID, reason: '承接上一轮产物的短催促', source: 'rule' };
+  }
+  if (ARTIFACT_RE.test(p)) {
+    return { intent: 'execute', confidence: CONF_HIGH, reason: '明确产物请求（HTML/网页/可视化）', source: 'rule' };
   }
   if (CHAT_RE.test(p) || EVAL_RE.test(p)) {
     return { intent: 'answer', confidence: CONF_HIGH, reason: '寒暄/评价短句', source: 'rule' };
@@ -96,4 +132,4 @@ function systemHintFor(intent) {
   return '';
 }
 
-module.exports = { classifyIntent, toolMaskFor, systemHintFor, QUESTION_RE, CHAT_RE, EVAL_RE, ACTION_RE, IMPERATIVE_RE };
+module.exports = { classifyIntent, toolMaskFor, systemHintFor, QUESTION_RE, CHAT_RE, EVAL_RE, ACTION_RE, IMPERATIVE_RE, ARTIFACT_RE, NUDGE_RE };

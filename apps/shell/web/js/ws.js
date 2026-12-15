@@ -464,6 +464,18 @@ export function connect(){
       state.runToolCount=(state.runToolCount||0)+1;
       setProgressLabel('执行中 · 已 '+state.runToolCount+' 步');
       addToolCall(m);
+      // 产物落画布后自动弹开预览：用户要 HTML/网页/看板时，不该再让他自己去找画布 tab。
+      // save_artifact 的 tool_call 回填(status 非 running)且未报错 → 通知画布打开指定的 id。
+      // 只认明确的完成态，避免"开始调用"就切走视图打断正在看的对话。
+      try{
+        const done = m.status && m.status!=='running' && m.status!=='error' && !m.isError;
+        if(done && /save_artifact/i.test(m.tool||'')){
+          let args = m.args;
+          if(typeof args==='string'){ try{ args=JSON.parse(args); }catch{} }
+          const id = (args&&args.id) || (m.output&&String(m.output).match(/id=([A-Za-z0-9_-]+)/)||[])[1];
+          if(id) window.dispatchEvent(new CustomEvent('nova-open-artifact',{detail:{id:id, convId:m.convId}}));
+        }
+      }catch{}
       bus('tool-call',{tool:m.tool||'',status:m.status||'',error:(m.status==='error'||!!m.isError)});
     }else if(m.type==='error'){
       hideThinking();
